@@ -1,0 +1,154 @@
+I'll perform an independent read-only review of the T-01 Rev 2 implementation plan. Let me start by fetching the authoritative materials and verifying the repository state at the specified baseline.
+Now let me independently verify the actual source code at the baseline commit. I'll fetch the key files in parallel.
+The raw fetches timed out (file is huge). Let me use the GitHub tools to fetch the source directly and verify the baseline commit.
+Confirmed: commit `648cb52` exists (ENV-01, dated 2026-11-28), `__init__.py` has `__version__ = "1.4.15"`, and all four targeted regression test modules exist on disk. Now I need to verify HEAD of main matches the baseline, inspect the actual `_update_empty_state_visibility` source, and check the symbol-index generator's clean-tree guard.
+HEAD of `main` is confirmed as `648cb52...` — matches the baseline. The symbol-index generator's `check_clean_indexed_sources` (calls `git status --porcelain` on indexed `.py` paths and raises `RuntimeError` on any dirty `.py`) is verified, so the post-commit deferral is technically correct. The `Indexed Source Revision` `ead65077...` matches the prior S11e commit, consistent with the plan.
+
+Now the critical piece: the actual source of `_update_empty_state_visibility()`. The file is ~23,912 lines so I'll fetch it locally and read only the relevant slices.
+Important finding: the downloaded baseline `misora.py` has **LF** line endings, `splitlines()` = **23912** (matches Rev 2's line count), and its CRLF-converted SHA-256 = `60c8ac82...` — **exactly matching** the fingerprint recorded in `MISORA_SYMBOL_INDEX.md`. This confirms the symbol index was generated on a Windows (CRLF) checkout, and that commit `648cb52` did not modify `misora.py` content relative to the indexed revision `ead65077`. The baseline is consistent.
+
+Now let me read the actual source of the method under review and the surrounding lifecycle code.
+The source **exactly matches** Rev 2's description: `_update_empty_state_visibility()` spans lines 9763–9786 with exactly 8 `winfo_ismapped()` calls at the cited lines (9767, 9769, 9771, 9774, 9778, 9780, 9783, 9785), and `_update_views()` calls it at line 9790. The `_on_toggle_continuous_view()` pack operations and `_update_views()` call are confirmed at 8961–8987.
+
+Now let me verify the critical "pack-only invariant" claim (that none of the three containers are ever `grid`/`place` managed) and the init lifecycle claims.
+**Pack-only invariant VERIFIED**: the grep for all geometry-manager calls on the three containers (`empty_state_frame`, `gd_scroll_wrap`, `continuous_wrap`) returns **only** `pack`/`pack_forget` — zero `grid` or `place` occurrences anywhere in `misora.py`. The init lifecycle (lines 2036, 2306, 2314, 2362, 2423) is also confirmed verbatim.
+
+Now let me verify the widget creation points and confirm `open_file()` drives `_update_views()`.
+Confirmed: `empty_state_frame` (6123) and `continuous_wrap` (6447) are created **not packed**; `gd_scroll_wrap` (6161) is **immediately packed** (6162). `empty_center.place(...)` at 6125 is *inside* `empty_state_frame` (not the frame itself) — consistent with Rev 2. `open_file` (9516) calls `_update_views()` at line 9748. Let me verify `close_file` also drives `_update_views` (guards 4/5 depend on it) and spot-check that the targeted regression modules are stdlib `unittest`-based.
+Confirmed: `close_file` (16168) calls `_update_views()` at line 16533, so guards 4/5 are driven correctly. All four targeted regression modules are stdlib `unittest`-based (zero pytest references) and importable. Let me verify the `MisoraApp.__init__` signature accepts the kwargs used by the probes and inspect `_deferred_restore` to confirm it calls `open_file`.
+Confirmed end-to-end:
+- `MisoraApp.__init__` (line 2026) signature `(self, initial_path=None, show_splash=True, _progress_callback=None, restore_session=True)` — accepts the kwargs used by all probes.
+- `_deferred_restore` (2367–2424) loops `self.open_file(fp)` at line 2400 for each saved file, then `self.deiconify()` at 2423 — exactly the withdrawn-during-restore mechanism Rev 2 describes.
+
+Let me confirm the patch covers **all** `winfo_ismapped` usages on these three widgets (no other buggy call sites outside the patched method), and check for any direct callers of `_update_empty_state_visibility`.
+I now have complete independent verification. All 8 `winfo_ismapped()` calls on the three containers are confined to the single patched method (no other call sites), and `_update_empty_state_visibility()` has exactly two callers (line 2314 init, line 9790 `_update_views`). The mechanism, patch, invariant, and lifecycle are all verified against source. Here is my independent review.
+
+---
+
+# INDEPENDENT TECHNICAL REVIEW — T-01 Rev 2
+**Reviewer:** Z.ai (GLM) — Independent Senior Technical Reviewer
+**Document reviewed:** `T-01_Implementation_Plan.md` (Rev 2)
+**Baseline audited:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` on `main` (Misora-Editor)
+**Review mode:** Read-only. No files created, edited, committed, or pushed.
+
+---
+
+## Part 1 — Executive ruling
+
+**`CLEARED FOR PROCEED`**
+
+I independently verified the baseline commit identity, the exact source of `_update_empty_state_visibility()` (lines 9763–9786), the 8 `winfo_ismapped()` call sites (all confined to that one method), the `pack`-only geometry-manager invariant (zero `grid`/`place` calls on the three containers anywhere in `misora.py`), the init/splash/deferred-restore lifecycle, and the symbol-index generator's clean-tree guard. The proposed 8-line substitution is logically correct: each predicate preserves the intended forget-if-pack-managed / pack-if-not-pack-managed semantic while removing the withdrawn-root false-negative that causes the dual-pack defect. The change is behavior-preserving in all mapped states (where `winfo_ismapped()` and `winfo_manager()=="pack"` coincide) and diverges only in the withdrawn state — precisely where the bug lives. The test strategy is internally consistent, the arithmetic `475 + 11 = 486` is sound, and the authorization boundary is explicit and enforceable.
+
+This ruling means I consider the plan acceptable for the Project Lead's authorization decision. It does **not** itself authorize execution.
+
+---
+
+## Part 2 — Previous findings verification
+
+| # | Previous finding (GPT-6 Rev 1) | Rev 2 correction | Independent assessment | Status |
+|---|---|---|---|---|
+| 1 | Replace `pytest` with stdlib `unittest` | §5 mandates Python 3.12 stdlib `unittest` only; all commands use `py -3.12 -B -m unittest`. The 4 targeted regression modules on disk (`test_p3_s15…`, `test_v15_s11e…`, `test_p3_s04…`, `test_v15_s04…`) all `import unittest` with **0** `pytest` references (verified). | PASS |
+| 2 | Reclassify Q-05 splash test as a defect probe using genuine `MisoraApp` | Probe 4 (`test_probe_4_q05_splash_lifecycle_withdrawn_transitions`) uses `MisoraApp(restore_session=True, show_splash=True)` with 2 saved files; asserts `state()=="withdrawn"` + splash alive pre-`update()`, `state()=="normal"` + splash closed post-`update()`, plus exclusivity. `MisoraApp.__init__` (line 2026) accepts these kwargs (verified). | PASS |
+| 3 | Correct symbol-index regeneration sequencing (clean-tree guard) | §4.2/§5.3.5 defer `MISORA_SYMBOL_INDEX.md` regeneration to **post-commit**. I verified `tools/generate_symbol_index.py`: `render()` calls `check_clean_indexed_sources()` which runs `git status --porcelain --` on `(__init__.py, misora.py, core/*.py, assets/*.py)` and raises `RuntimeError` on any dirty `.py`. Both `--check` and `--write` invoke `render()`, so neither can run on dirty `misora.py`. Deferral is technically correct. | PASS |
+| 4 | Separate confirmed root-cause / automated fix verification / Windows manual QA closure | §1/§6.2 separate `Evidence: CONFIRMED`, `Automated fix & TDD verification: PASS`, `Windows manual QA M-1..M-12: MANUAL-PENDING`, `Lifecycle: ACTIVE`. Full closure explicitly deferred until manual QA passes. No premature `CONFIRMED + FIXED`. | PASS |
+| 5 | Replace permissive test-count acceptance with exact discovery arithmetic | §5.1.4/§5.3.4 require `countTestCases: 486` (`475 + 11 = 486`); "any other count is a STOP condition." Arithmetic is correct. Baseline 475 corroborated independently by the `ead65077` commit message ("475 tests, 0 regressions"). | PASS |
+| 6 | Explicitly separate T-01 execution authority from ENV-01 | §4.1 establishes a dedicated **T-01 Execution Charter**, distinct from ENV-01; ENV-01 remains 100% read-only; only `Proceed` unlocks the charter's file list. | PASS |
+| 7 | Map all seven reproduction states to automated tests | §5.4 matrix maps State 1→Probe 1; State 4(splash)→Probe 2 & 4; State 2/3→Probe 3; State 2→Guard 1; State 3→Guard 2; State 4(no-splash)→Guard 3; State 5→Guard 4; State 6→Guard 5; State 7(a–h)→Guard 6; invariants→Guard 7. All seven states covered. | PASS |
+
+**Added `pack`-only invariant (Gemini's addition):** I grepped the entire 23,912-line `misora.py` for `(empty_state_frame|gd_scroll_wrap|continuous_wrap)\.(pack|grid|place|pack_forget|grid_forget|place_forget|grid_remove)\(`. Results: **12 matches, all `pack`/`pack_forget` — zero `grid` or `place`.** The only `place` near these widgets is `empty_center.place(...)` at line 6125, which places a child *inside* `empty_state_frame` (not the frame itself). The invariant holds. **PASS.**
+
+---
+
+## Part 3 — Technical findings
+
+### F-1 — NO FINDING (root-cause mechanism)
+**Location:** §2.1–§2.2; `misora.py:2036, 2314, 6162, 9767-9786, 2400, 2423`.
+**Assessment:** The mechanism is real and correctly diagnosed. `super().withdraw()` (2036) is unconditional; `_update_empty_state_visibility()` runs at 2314 while withdrawn; `gd_scroll_wrap` was packed at 6162 so `winfo_manager()=="pack"` but `winfo_ismapped()==0`. With 0 docs, line 9767 skips `pack_forget()` and line 9771 packs `empty_state_frame` → both packed. For splash+restore, `_deferred_restore` (2367–2424) calls `open_file(fp)` (2400) → `_update_views()` (9748) → `_update_empty_state_visibility()` (9790) with `has_docs=True` while still withdrawn; line 9774 `winfo_ismapped()==0` skips `pack_forget()` on `empty_state_frame` → it stays packed below `gd_scroll_wrap` after `deiconify()` (2423). Verified verbatim.
+
+### F-2 — NO FINDING (patch correctness)
+**Location:** §3.2 diff; lines 9767–9785.
+**Assessment:** Each of the 8 substitutions preserves intended semantics:
+- Forget branches (`9767, 9769, 9774, 9778, 9783`): `winfo_ismapped()` → `winfo_manager() == "pack"`. Correct — forget only if currently pack-managed.
+- Pack branches (`9771, 9780, 9785`): `not winfo_ismapped()` → `winfo_manager() != "pack"`. Correct — pack only if not already pack-managed (covers `""`, `grid`, `place`).
+`winfo_manager()` returns the manager name from the widget's manager field, assigned synchronously by `.pack()` and independent of root mapped state. This is standard Tk semantics. The patch fixes the withdrawn-state false-negative without altering mapped-state behavior.
+
+### F-3 — NO FINDING (zero impact outside the method)
+**Location:** §3.3; whole-file grep.
+**Assessment:** I grepped for `(empty_state_frame|gd_scroll_wrap|continuous_wrap)\.winfo_ismapped\(\)` across the entire file. **Exactly 8 matches, all at lines 9767–9785 inside `_update_empty_state_visibility()`.** No other method uses `winfo_ismapped()` on these three containers. `_on_toggle_continuous_view()` (8961–8987) uses *unconditional* `pack_forget()`/`pack()` then delegates reconciliation to `_update_views()` → the patched method; the patch's no-op behavior when the toggle already established correct state was verified by reasoning. The "zero impact outside this method" claim is justified.
+
+### F-4 — MINOR — Probe 4 "at no point simultaneous" is stronger than the assertion can prove
+**Location:** §5.4, Probe 4.
+**Problem:** The probe asserts "at no point are `empty_state_frame` and `gd_scroll_wrap` simultaneously pack-managed." A test that calls `update()` and then inspects final state can only prove the *post-`update()`* state, not the absence of a transient dual-pack *during* the idle-queue processing.
+**Reasoning:** The dual-pack defect persists into the final post-`deiconify()` state (Rev 2's own State 4 splash reproduction confirms `pack_slaves=['gd_scroll_wrap','empty_state_frame']` after `update()`), so a final-state assertion is sufficient to detect it. The "at no point" phrasing overstates what is testable without hooking intermediate scheduler steps.
+**Required correction:** None blocking. Recommend softening the assertion description to "after `update()` completes, `empty_state_frame` and `gd_scroll_wrap` are not simultaneously pack-managed" to match what the test actually proves.
+
+### F-5 — NON-BLOCKING — Symbol-index SHA-256 is line-ending-dependent
+**Location:** §1 (symbol-index fingerprints); `tools/generate_symbol_index.py:parse_file`.
+**Problem:** `parse_file` hashes `path.read_bytes()`. On the Project Lead's Windows checkout (git `autocrlf`), `misora.py` is materialized with CRLF; on a Linux/raw-git checkout, with LF. I verified: the LF blob SHA is `5121946f…`, while the CRLF-converted SHA is `60c8ac82…` — **exactly** the fingerprint recorded in `MISORA_SYMBOL_INDEX.md`. The index is therefore consistent within the Windows environment but would fail `--check` on a Linux checkout.
+**Reasoning:** This is an environment-portability property of the symbol-index design, not a T-01 defect. T-01 does not touch the generator. Post-commit regeneration on Windows will produce a consistent CRLF-based fingerprint.
+**Required correction:** None for T-01. Flag for a future tooling-hardening item (normalize line endings before hashing) outside T-01 scope.
+
+### F-6 — NON-BLOCKING — Test execution requires a Tk display server
+**Location:** §5 (all probes/guards instantiate genuine `MisoraApp`).
+**Problem:** The 4 probes and several guards construct real `Tk` root windows, which require a display server. Rev 2 does not address headless execution.
+**Reasoning:** The existing 475-test suite already runs Tk-based tests (the S11e commit reports "475 tests, 0 regressions"), so the project's execution environment already satisfies this. The new tests follow established project practice. Not a new requirement introduced by T-01.
+**Required correction:** None.
+
+### F-7 — NO FINDING (layout regression risk)
+**Assessment:** In mapped (deiconified) states, for pack-managed widgets whose ancestors are mapped, `winfo_ismapped()` ⇔ `winfo_manager()=="pack"`. Rev 2's own State 2/3/5/6/7 reproduction output confirms the current code already produces correct exclusive packing in all mapped states. Therefore the patch changes behavior *only* in the withdrawn state (States 1 and 4-splash), where it fixes the bug. Layout-regression risk in mapped states is negligible.
+
+---
+
+## Part 4 — Test and verification assessment
+
+- **Four defect probes:** Logically sound. Each asserts the post-patch expected state, so each genuinely fails pre-patch (the bug leaves the wrong manager in place) and passes post-patch. I traced Probe 1 (State 1, 0-doc → `gd_scroll_wrap` stays `pack` pre-patch, becomes `""` post-patch), Probe 2 (State 4 splash → `empty_state_frame` stays `pack` pre-patch, `""` post-patch), Probe 3 (withdrawn `open_file` → same skip-forget failure), and Probe 4 (Q-05 splash transition + exclusivity). All four instantiate genuine `MisoraApp` with `CONFIG_PATH`/`messagebox` patched to a temp dir.
+- **Seven regression guards:** Each maps to a mapped-state scenario where the current code already behaves correctly; they pass both pre- and post-patch, guarding against future regressions. Guard 7 explicitly asserts the `pack`-only invariant and `clean_scroll_x` parent/manager contract.
+- **Seven-state mapping:** Complete (see Part 2, Finding 7). States 1–7(a–h) all covered.
+- **Exact count 486:** `475 + 11 = 486` is arithmetically correct. Baseline 475 is corroborated by the `ead65077` commit message. The "any other count is a STOP condition" gate is appropriately strict.
+- **Targeted regression suites:** All four named modules exist on disk (`tests/test_p3_s15_selection_drawer_open.py`, `tests/test_v15_s11e_polish_splash_menu_tooltips.py`, `tests/test_p3_s04_ast_mutations.py`, `tests/test_v15_s04_layout_drawer_controls.py`), all `import unittest`, none reference `pytest`, with 4/9/6/8 `test_*` methods respectively. The `unittest tests.test_t01_empty_state_overlay` module path is valid (`tests/__init__.py` exists).
+- **Compilation:** `compileall misora.py __init__.py` is a valid gate.
+- **Symbol-index procedure:** Correctly deferred to post-commit (F-3 above). Pre-commit invariance checks (line count 23912, method span 9763–9786, `git diff` touches only 8 lines) are valid given the patch is 8 pure substitutions with no line add/remove (diff header `@@ -9764,24 +9764,24 @@`).
+- **Windows manual QA M-1..M-12:** Properly `MANUAL-PENDING`; full closure deferred until QA passes. The 12 cases cover all 7 states plus DPI scaling.
+
+**Still-insufficient condition:** None that would block authorization. The one inherent limitation is that the new test file `tests/test_t01_empty_state_overlay.py` does **not yet exist** (it is authorized to be created post-`Proceed`), so its exact `tearDown`/isolation implementation cannot be reviewed now. Rev 2 mitigates this by specifying exact assertions per method and by gating on exact discovery count and pre-patch-fails/post-patch-passes behavior at execution time.
+
+---
+
+## Part 5 — Scope and authorization
+
+| Property | Preserved? | Evidence |
+|---|---|---|
+| Product version `1.4.15` | **YES** | `__init__.py` verified: `__version__ = "1.4.15"`. `__init__.py` is in the FORBIDDEN list (§4.3). |
+| `v1.5.0` CANCELLED / NOT AUTHORIZED | **YES** | §1 and §4.3 confirm no version promotion. |
+| Zero Antigravity commits/pushes | **YES** | Review is read-only; I created/edited/committed nothing. Plan authorizes no commit — execution is a separate Project Lead action. |
+| Dedicated T-01 charter boundary | **YES** | §4.1 separates ENV-01 (read-only) from T-01 Execution Charter. §4.2 file matrix lists exactly 5 files (2 modify, 1 create, 2 deferred-status), §4.3 forbids everything else. |
+| Existing source/test files READ-ONLY | **YES** | `__init__.py`, `core/`, `assets/`, all existing `tests/*.py`, `tools/`, `README.md`, etc. are in FORBIDDEN. Only `misora.py` (8 lines) and the new test file are writable post-Proceed. |
+| Project Lead owns `Proceed` authorization | **YES** | §4.1 and §8 explicitly reserve `Proceed` to the Project Lead. |
+
+The authorization boundary is sufficiently explicit and enforceable.
+
+---
+
+## Part 6 — UNKNOWN / NOT VERIFIED
+
+1. **Runtime test execution:** I could not execute the probe/guard suite in this review environment (no Tk display server, no full working-tree checkout). My assessment of probe pre-patch-fails / post-patch-passes is based on static source reasoning plus Rev 2's verbatim reproduction output, not on running the tests myself. The plan mandates runtime verification at execution time.
+2. **The not-yet-created `tests/test_t01_empty_state_overlay.py`:** Its exact `tearDown`, fixture, and isolation implementation cannot be reviewed because the file does not exist (authorized for creation post-`Proceed`). The described assertions are logically correct; implementation fidelity is pending.
+3. **Baseline `countTestCases: 475`:** Corroborated by the `ead65077` commit message ("475 tests, 0 regressions") but not independently re-discovered by me.
+4. **`PROJECT_STATE.md` current byte size:** Not inspected; the ≤15,360-byte post-modification constraint is a Project Lead execution-time check.
+5. **Tk `winfo_manager()` runtime return value while root is withdrawn:** Verified by Tk documentation/semantics (manager field is set synchronously by `.pack()`, independent of mapped state) and consistent with Rev 2's own reproduction output, but not executed by me in this sandbox.
+
+None of these are upgraded into confirmed facts beyond their stated support.
+
+---
+
+## Part 7 — Final recommendation
+
+1. **Rev 2 is technically sufficient.** The root cause is correctly identified and verified against source; the 8-line patch is minimal, correct, and behavior-preserving outside the withdrawn state; the `pack`-only invariant holds; the TDD strategy is internally consistent with exact arithmetic and a strict STOP gate; the symbol-index deferral is correct; the authorization boundary is explicit; and lifecycle statuses are properly separated with closure deferred to Windows manual QA.
+2. **Remaining conditions (none blocking authorization):**
+   - At execution time, enforce the plan's own STOP gates: exact `countTestCases: 486`; all 4 probes FAIL pre-patch; all 7 guards PASS pre-patch; all 11 PASS post-patch; `git diff -- misora.py` touches exactly 8 lines; line count remains 23912; method span remains 9763–9786.
+   - Ensure each probe/guard `tearDown` destroys the `MisoraApp` instance and restores `CONFIG_PATH`/`messagebox` to prevent Tk state contamination (implementation detail of the to-be-created test file).
+   - Regenerate `MISORA_SYMBOL_INDEX.md` and run `--check` **after** committing T-01, on the Windows working tree (per F-5).
+   - Soften Probe 4's "at no point simultaneous" wording to match the final-state assertion actually performed (F-4).
+3. **Exact next action for the Project Lead:** The plan is acceptable for authorization. If you accept this review, issue the explicit T-01 Execution Charter (`Proceed`) to unlock the five-file scope in §4.2, then execute §5.1 → §5.2 → §5.3 in order, enforcing every STOP gate. Do **not** promote version, do **not** release, and keep `Lifecycle: ACTIVE` until Windows manual QA M-1..M-12 passes.
+
+This review does not authorize execution. Only your explicit `Proceed` does.

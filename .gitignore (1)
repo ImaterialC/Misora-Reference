@@ -1,0 +1,15 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.tmp
+*.ini
+__pycache__/
+.vscode/
+.agents/
+*.tmp
+*.tmp*
+# Local splitter tool & output (keep outside repo)
+split_output/
+split_code_for_ai.bat

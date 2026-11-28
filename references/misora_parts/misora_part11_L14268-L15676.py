@@ -1,605 +1,6 @@
-# misora.py PART 08/12 | ORIG L10143-L11633/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L10143:MisoraApp.on_toggle_lock_current_box, L10179:MisoraApp._resync_box_indices_from_uids, L10193:MisoraApp._get_dialogue_measure_font, L10210:MisoraApp._measure_dialogue_metrics, L10275:MisoraApp._apply_overflow_highlights, L10291:MisoraApp._apply_gutter_overflow_tag, L10306:MisoraApp._draw_single_pixel_ruler, L10349:MisoraApp._redraw_pixel_rulers, L10371:MisoraApp.on_revert_box, L10375:MisoraApp.on_insert_playername, L10378:MisoraApp._sync_modified_boxes_to_xuat, L10452:MisoraApp.on_save, L10600:MisoraApp._save_active_document_state, L10636:MisoraApp._find_open_doc_key, L10653:MisoraApp._save_document_entry, L10735:MisoraApp.on_reload, L10742:MisoraApp.on_start_search, L10876:MisoraApp._reset_search_results_state, L10888:MisoraApp.on_cancel_search, L10895:MisoraApp._run_background_search, L10946:MisoraApp._process_search_queue, L11043:MisoraApp._render_search_results, L11106:MisoraApp._on_results_click, L11125:MisoraApp._on_results_step, L11138:MisoraApp._select_result_index, L11225:MisoraApp.on_clear_search, L11236:MisoraApp._sync_recent_files_menu, L11257:MisoraApp._clear_recent_files, L11262:MisoraApp.on_open_file, L11300:MisoraApp.on_open_folder, L11309:MisoraApp._get_project_display_path, L11325:MisoraApp._on_folder_path_var_trace, L11342:MisoraApp._sync_scope_widgets, L11376:MisoraApp.on_browse_scope_path, L11384:MisoraApp.on_browse_project_folder, L11399:MisoraApp.on_show_find, L11410:MisoraApp.on_show_find_in_files, L11414:MisoraApp.on_show_replace, L11424:MisoraApp._hide_search_bar, L11431:MisoraApp._apply_compiled_replacement, L11478:MisoraApp._confirm_closed_files_for_op, L11518:MisoraApp.on_replace_next
+# misora.py PART 11/17 | ORIG L14268-L15676/24004 | SHA:cae07e6eef41
+# SYMS: L14268:MisoraApp.on_start_search, L14414:MisoraApp._reset_search_results_state, L14426:MisoraApp.on_cancel_search, L14438:MisoraApp._run_background_search, L14530:MisoraApp._process_search_queue, L14642:MisoraApp._render_search_results, L14705:MisoraApp._on_results_click, L14724:MisoraApp._on_results_step, L14737:MisoraApp._select_result_index, L14825:MisoraApp.on_clear_search, L14838:MisoraApp._sync_recent_files_menu, L14859:MisoraApp._clear_recent_files, L14864:MisoraApp.on_open_file, L14902:MisoraApp.on_open_folder, L14911:MisoraApp._get_project_display_path, L14927:MisoraApp._on_folder_path_var_trace, L14944:MisoraApp._sync_scope_widgets, L14978:MisoraApp.on_browse_scope_path, L14986:MisoraApp.on_browse_project_folder, L15001:MisoraApp.on_show_find, L15012:MisoraApp.on_show_find_in_files, L15016:MisoraApp.on_show_replace, L15026:MisoraApp._hide_search_bar, L15033:MisoraApp._apply_compiled_replacement, L15080:MisoraApp._confirm_closed_files_for_op, L15120:MisoraApp.on_replace_next, L15237:MisoraApp.on_replace_all, L15588:MisoraApp.on_undo, L15617:MisoraApp.on_redo, L15646:MisoraApp._restore_bundle_atomic
 
-    def on_toggle_lock_current_box(self) -> None:
-        """Toggle Translation Lock on active dialogue box (Ctrl+L / Rule 20 D8 / S06)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            return
-        if getattr(self, "is_box0_active", False):
-            self.show_toast("Box 0 metadata cannot be locked.")
-            return
-        b_idx = self.current_box_idx
-        if not (0 <= b_idx < len(self.current_doc.boxes)):
-            return
-        box = self.current_doc.boxes[b_idx]
-        b_uid = _get_box_uid(box)
-
-        if not hasattr(self, "_locked_box_uids"):
-            self._locked_box_uids = set()
-        if not hasattr(self, "_locked_boxes"):
-            self._locked_boxes = set()
-
-        is_currently_locked = (b_uid is not None and b_uid in self._locked_box_uids) or (b_idx in self._locked_boxes)
-        if is_currently_locked:
-            if b_uid is not None:
-                self._locked_box_uids.discard(b_uid)
-            self._locked_boxes.discard(b_idx)
-            self.show_toast(f"🔓 Box {b_idx + 1} unlocked")
-        else:
-            if b_uid is not None:
-                self._locked_box_uids.add(b_uid)
-            self._locked_boxes.add(b_idx)
-            self.show_toast(f"🔒 Box {b_idx + 1} locked from batch/paste edits")
-
-        if self.current_file_path:
-            cur_p = Path(self.current_file_path).resolve()
-            if cur_p in self.open_documents:
-                self.open_documents[cur_p]["locked_box_uids"] = set(self._locked_box_uids)
-        self._update_views()
-
-    def _resync_box_indices_from_uids(self) -> None:
-        """Re-sync positional indices (_locked_boxes, _modified_boxes, _original_box_texts) from authoritative UIDs (S06 / S07)."""
-        if self.current_doc and self.current_doc.boxes:
-            if hasattr(self, "_locked_box_uids"):
-                self._locked_boxes = {i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
-            if hasattr(self, "_modified_box_uids"):
-                self._modified_boxes = {i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
-            if hasattr(self, "_original_jp_by_uid"):
-                self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(self.current_doc.boxes)}
-        else:
-            self._locked_boxes = set()
-            self._modified_boxes = set()
-            self._original_box_texts = {}
-
-    def _get_dialogue_measure_font(self) -> tkfont.Font:
-        """Return a cached tkfont.Font matching the active dialogue editor font."""
-        d_fam = getattr(self, "dialogue_font_family", "Consolas")
-        d_sz = int(getattr(self, "dialogue_font_size", 11))
-        cached = getattr(self, "_dialogue_measure_font", None)
-        if cached is None:
-            cached = tkfont.Font(root=self, family=d_fam, size=d_sz)
-            self._dialogue_measure_font = cached
-        else:
-            try:
-                if cached.cget("family") != d_fam or int(cached.cget("size")) != d_sz:
-                    cached.configure(family=d_fam, size=d_sz)
-            except Exception:
-                cached = tkfont.Font(root=self, family=d_fam, size=d_sz)
-                self._dialogue_measure_font = cached
-        return cached
-
-    def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
-        """Shared pixel-calibrated dialogue measurement helper (S17 / BUG-40, FEAT-09).
-
-        Uses active editor font to compute `safe_w = font.measure('1234567890' * 5)`
-        (50 digit-widths, an estimate of the in-game font). Strips NGUI tags to 0px,
-        preserves ruby base text, and gives `{playername}`/`{N}` placeholders a realistic
-        non-zero width. Measures rendered prefixes with `font.measure(prefix)` for
-        kerning-accurate width and exact raw-index overflow mapping.
-        """
-        f = self._get_dialogue_measure_font()
-        safe_w = max(1, int(f.measure("1234567890" * 5)))
-        digit_w = safe_w / 50.0
-        placeholder_sample = "PlayerName"
-
-        raw_lines = text.split("\n") if text else [""]
-        line_metrics: List[Dict[str, Any]] = []
-
-        for line_no, raw_line in enumerate(raw_lines, start=1):
-            units: List[Tuple[int, str]] = []
-            pos = 0
-            for m in NGUI_TOKEN_RE.finditer(raw_line):
-                if m.start() > pos:
-                    for j in range(pos, m.start()):
-                        units.append((j, raw_line[j]))
-                tok = m.group(0)
-                ruby_m = RUBY_RE.fullmatch(tok)
-                if ruby_m:
-                    base_start = m.start(3)
-                    base_end = m.end(3)
-                    if base_start >= 0 and base_end >= base_start:
-                        for j in range(base_start, base_end):
-                            units.append((j, raw_line[j]))
-                elif PLACEHOLDER_RE.fullmatch(tok):
-                    units.append((m.start(), placeholder_sample))
-                pos = m.end()
-            if pos < len(raw_line):
-                for j in range(pos, len(raw_line)):
-                    units.append((j, raw_line[j]))
-
-            rendered_parts: List[str] = []
-            overflow_raw_start: Optional[int] = None
-            pixel_width = 0
-            for raw_idx, piece in units:
-                rendered_parts.append(piece)
-                pixel_width = int(f.measure("".join(rendered_parts)))
-                if overflow_raw_start is None and pixel_width > safe_w:
-                    overflow_raw_start = raw_idx
-
-            line_metrics.append({
-                "line_no": line_no,
-                "pixel_width": pixel_width,
-                "overflow_raw_start": overflow_raw_start,
-                "raw_len": len(raw_line),
-            })
-
-        line_count = len(raw_lines)
-        return {
-            "safe_w": safe_w,
-            "digit_w": digit_w,
-            "line_count": line_count,
-            "has_line_overflow": line_count >= 4,
-            "has_width_overflow": any(l["overflow_raw_start"] is not None for l in line_metrics),
-            "lines": line_metrics,
-        }
-
-    def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
-        """Apply inline pixel-calibrated horizontal overflow highlights on a Text widget."""
-        if not widget or not widget.winfo_exists():
-            return
-        try:
-            widget.tag_remove("line_overflow", "1.0", tk.END)
-            text = widget.get("1.0", "end-1c")
-            metrics = self._measure_dialogue_metrics(text)
-            for info in metrics["lines"]:
-                ov_start = info["overflow_raw_start"]
-                if ov_start is not None:
-                    ln = info["line_no"]
-                    widget.tag_add("line_overflow", f"{ln}.{ov_start}", f"{ln}.end")
-        except Exception:
-            pass
-
-    def _apply_gutter_overflow_tag(self, gutter_widget: Optional[tk.Text]) -> None:
-        """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
-        if not gutter_widget or not gutter_widget.winfo_exists():
-            return
-        try:
-            ov_fg = "#ff5c7c" if not self._is_light_theme() else "#c9184a"
-            d_sz = int(getattr(self, "dialogue_font_size", 11))
-            gutter_widget.tag_configure("gutter_overflow", foreground=ov_fg, font=("Consolas", max(8, d_sz - 1), "bold"))
-            gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
-            total_lines = int(gutter_widget.index("end-1c").split(".")[0])
-            if total_lines >= 4:
-                gutter_widget.tag_add("gutter_overflow", "4.0", tk.END)
-        except Exception:
-            pass
-
-    def _draw_single_pixel_ruler(self, canvas: tk.Canvas, x0: int) -> None:
-        """Render tick marks and 50 digit-width (est.) overflow zone on a Canvas ruler."""
-        if not canvas or not canvas.winfo_exists():
-            return
-        t = self.theme
-        light = self._is_light_theme()
-        gutter_bg = "#e8e8e8" if light else "#2d2d30"
-        gutter_fg = "#707070" if light else "#858585"
-        red_zone_bg = "#ffd6dc" if light else "#4a1c24"
-        red_fg = "#c9184a" if light else "#ff5c7c"
-        marker_fg = t["misora_pink"]
-
-        canvas.configure(bg=gutter_bg)
-        canvas.delete("all")
-
-        metrics = self._measure_dialogue_metrics("")
-        safe_w = metrics["safe_w"]
-        digit_w = metrics["digit_w"]
-        ch = max(20, int(canvas.winfo_height() or 20))
-        cw = max(int(canvas.winfo_width() or 0), int(x0 + safe_w + 180))
-
-        # Red overflow zone past 50 digit-widths
-        ov_x = x0 + safe_w
-        canvas.create_rectangle(ov_x, 0, cw, ch, fill=red_zone_bg, outline="")
-        canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
-
-        col = 0
-        while True:
-            tx = x0 + int(round(col * digit_w))
-            if tx > cw - 8:
-                break
-            is_major = (col % 10 == 0)
-            tick_h = 8 if is_major else 4
-            tick_col = red_fg if col > 50 else (marker_fg if col == 50 else gutter_fg)
-            canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=tick_col, width=2 if col == 50 else 1)
-            if is_major:
-                lbl = "50d" if col == 50 else str(col)
-                canvas.create_text(tx + 2, 2, text=lbl, anchor="nw", fill=tick_col, font=("Segoe UI", 7, "bold" if col == 50 else "normal"))
-            col += 5
-
-        canvas.create_line(ov_x, 0, ov_x, ch, fill=marker_fg, width=2)
-        canvas.create_text(ov_x + 4, 2, text="est. >50d", anchor="nw", fill=red_fg, font=("Segoe UI", 7, "bold"))
-
-    def _redraw_pixel_rulers(self) -> None:
-        """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
-        if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
-            x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
-            try:
-                if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
-                    x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
-            except Exception:
-                pass
-            self._draw_single_pixel_ruler(self.ruler_clean, max(0, x0_clean))
-
-        if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
-            x0_cont = (24 if getattr(self, "show_line_numbers", True) else 0) + 17
-            try:
-                cards = getattr(self, "_card_widgets", {})
-                first_txt = next((c.get("txt") for c in cards.values() if c.get("txt") and c["txt"].winfo_ismapped()), None)
-                if first_txt is not None and self.ruler_cont.winfo_ismapped():
-                    x0_cont = (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx()) + int(first_txt.cget("bd") or 1) + int(first_txt.cget("padx") or 8)
-            except Exception:
-                pass
-            self._draw_single_pixel_ruler(self.ruler_cont, max(0, x0_cont))
-
-    def on_revert_box(self) -> None:
-        if self.current_file_path:
-            self.open_file(self.current_file_path, reload_from_disk=True)
-
-    def on_insert_playername(self) -> None:
-        self.apply_ngui_wrapper("{playername}", "")
-
-    def _sync_modified_boxes_to_xuat(
-        self,
-        doc: Any,
-        boxes_or_indices: Iterable[Any],
-        orig_jp_map: Dict[int, str],
-        backup_dir: Optional[Path] = None,
-    ) -> Set[str]:
-        """
-        Synchronize modified boxes to XUAT dictionaries with immutable b_uid JP key resolution
-        and conflict preview gate (BUG-25 / DEP-7).
-        Returns set of synced file names.
-        """
-        if not self.var_sync_xuat.get() or not self.xuat_search_roots or not doc or not getattr(doc, "boxes", None):
-            return set()
-
-        synced_files: Set[str] = set()
-        for item in boxes_or_indices:
-            if isinstance(item, int):
-                if not (0 <= item < len(doc.boxes)):
-                    continue
-                box_obj = doc.boxes[item]
-                b_idx = item
-            else:
-                box_obj = item
-                b_idx = getattr(box_obj, "index", -1)
-
-            b_uid = _get_box_uid(box_obj)
-            orig_key = ""
-            if b_uid is not None:
-                # Prefer document's orig_jp_map before global sync_manager cache
-                orig_key = orig_jp_map.get(b_uid, "") or self.sync_manager.get_jp_key(b_uid, "")
-                if not orig_key:
-                    # Newly inserted or untracked box with b_uid: skip XUAT sync, NO positional fallback!
-                    continue
-            else:
-                # b_uid is None: only then fall back to positional lookup
-                if hasattr(self, "_original_box_texts") and 0 <= b_idx < len(doc.boxes):
-                    orig_key = self._original_box_texts.get(b_idx, "")
-                if not orig_key:
-                    continue
-
-            # Preview matches and gate with conflict confirmation
-            previews = self.sync_manager.preview_matches(
-                japanese_key=orig_key,
-                search_roots=self.xuat_search_roots,
-            )
-            has_conflict = any(p.is_conflict for p in previews)
-            if has_conflict:
-                conflict_files = ", ".join(sorted({p.file_path.name for p in previews if p.is_conflict}))
-                prompt_msg = (
-                    f"Conflicting translations found in XUAT dictionaries for:\n"
-                    f"'{orig_key}'\n\n"
-                    f"Conflicting file(s): {conflict_files}\n\n"
-                    f"Do you want to overwrite all occurrences with:\n"
-                    f"'{box_obj.clean_text}'?"
-                )
-                if not messagebox.askyesno("XUAT Translation Conflict", prompt_msg):
-                    continue
-
-            matches = self.sync_manager.find_and_update(
-                japanese_key=orig_key,
-                new_english_text=box_obj.clean_text,
-                search_roots=self.xuat_search_roots,
-                backup=True,
-                backup_dir=backup_dir,
-            )
-            for m in matches:
-                synced_files.add(m.file_path.name)
-
-        return synced_files
-
-    # -------------------------------------------------------------------------
-    # Save & Patch Actions (Byte-Exact In-Place Repack)
-    # -------------------------------------------------------------------------
-    def on_save(self) -> bool:
-        """Repack and save the active file in-place, with optional XUAT dictionary sync.
-
-        Returns True on successful primary save, False on failure or no active file (S2).
-        Secondary XUAT failure logs a warning, retains _modified_boxes, and returns True.
-        """
-        if not self.current_file_path:
-            messagebox.showinfo("Nothing to Save", "No active file is open.")
-            return False
-
-        try:
-            backup_dir = self._get_backup_dir()
-            cur_p = Path(self.current_file_path).resolve()
-
-            if not self.is_bundle_file and not self.current_doc:
-                if self.current_file_path.is_file() and backup_dir:
-                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
-                    shutil.copy2(self.current_file_path, bak_path)
-                if not getattr(self, "var_preview_compiled", None) or not self.var_preview_compiled.get():
-                    content = self.txt_continuous.get("1.0", "end-1c") if self.var_continuous_view.get() else self.txt_dialogue.get("1.0", "end-1c")
-                    self._plain_text_content = content
-                else:
-                    content = self._plain_text_content
-                doc_entry = self.open_documents.get(cur_p, {})
-                enc = doc_entry.get("encoding", "utf-8")
-                has_bom = bool(doc_entry.get("has_bom", False))
-                nl = doc_entry.get("newline", None)
-                write_atomic_encoded(self.current_file_path, content, encoding=enc, has_bom=has_bom, newline=nl)
-                if cur_p in self.open_documents:
-                    self.open_documents[cur_p]["dirty"] = False
-                    self.open_documents[cur_p]["plain_text"] = content
-                self.is_dirty = False
-                self._record_saved_checkpoint(self.current_file_path, None, content)
-                self.undo_journal.mark_saved(str(self.current_file_path))
-                self._dirty_state_changed()
-                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
-                self.logger.info("File I/O", f"Saved plain text file '{self.current_file_path}' (backup in {backup_dir.name if backup_dir else 'none'})")
-                return True
-
-            if getattr(self, "is_box0_active", False):
-                self._on_box0_metadata_edited()
-            elif not self.current_doc.boxes:
-                # 0-box metadata-only story (BUG-19)
-                pass
-            elif self.var_preview_compiled.get():
-                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                    new_sp = self.speaker_var.get()
-                    cur_tx = self.current_doc.boxes[self.current_box_idx].clean_text
-                    self.current_doc.inject_box(self.current_box_idx, new_sp, cur_tx)
-            elif self.var_continuous_view.get():
-                self._sync_continuous_box_from_widget()
-                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                    new_sp = self.speaker_var.get()
-                    cur_tx = self.current_doc.boxes[self.current_box_idx].clean_text
-                    self.current_doc.inject_box(self.current_box_idx, new_sp, cur_tx)
-            else:
-                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                    new_sp = self.speaker_var.get()
-                    new_tx = self.txt_dialogue.get("1.0", "end-1c")
-                    self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
-                    self._modified_boxes.add(self.current_box_idx)
-                    box = self.current_doc.boxes[self.current_box_idx]
-                    b_uid = _get_box_uid(box)
-                    if b_uid is not None:
-                        if not hasattr(self, "_modified_box_uids"):
-                            self._modified_box_uids = set()
-                        self._modified_box_uids.add(b_uid)
-
-            if self.is_bundle_file:
-                if self.current_file_path.is_file() and backup_dir:
-                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
-                    shutil.copy2(self.current_file_path, bak_path)
-                written_size = save_bundle_story(
-                    self.current_unity_env,
-                    self.current_text_obj,
-                    self.current_doc,
-                    self.current_file_path,
-                    backup_dir=None
-                )
-                if cur_p in self.open_documents:
-                    self.open_documents[cur_p]["dirty"] = False
-                self.is_dirty = False
-                self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
-                self.undo_journal.mark_saved(str(self.current_file_path))
-                self._dirty_state_changed()
-                self.lbl_status.config(text=f"[SAVED & PATCHED] {self.current_file_path.name} ({written_size / 1024:.1f} KB) in-place successfully!")
-                self.logger.info("File I/O", f"Patched bundle '{self.current_file_path}' ({written_size} bytes)")
-            else:
-                if self.current_file_path.is_file() and backup_dir:
-                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
-                    shutil.copy2(self.current_file_path, bak_path)
-                v2_text = self.current_doc.to_v2_text()
-                doc_entry = self.open_documents.get(cur_p, {})
-                enc = doc_entry.get("encoding", "utf-8")
-                has_bom = bool(doc_entry.get("has_bom", False))
-                nl = doc_entry.get("newline", None)
-                write_atomic_utf8(self.current_file_path, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
-                if cur_p in self.open_documents:
-                    self.open_documents[cur_p]["dirty"] = False
-                self.is_dirty = False
-                self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
-                self.undo_journal.mark_saved(str(self.current_file_path))
-                self._dirty_state_changed()
-                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
-                self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
-
-            if self.var_sync_xuat.get() and self.xuat_search_roots:
-                try:
-                    if self.current_doc and getattr(self.current_doc, "boxes", None) and not getattr(self, "_original_jp_by_uid", None):
-                        self._original_jp_by_uid = {
-                            _get_box_uid(b): b.clean_text for b in self.current_doc.boxes if _get_box_uid(b) is not None
-                        }
-                        for b_uid, jp in self._original_jp_by_uid.items():
-                            self.sync_manager.register_jp_key(b_uid, jp)
-
-                    boxes_to_sync = sorted(self._modified_boxes) if self._modified_boxes else [self.current_box_idx]
-                    synced_files = self._sync_modified_boxes_to_xuat(
-                        doc=self.current_doc,
-                        boxes_or_indices=boxes_to_sync,
-                        orig_jp_map=getattr(self, "_original_jp_by_uid", {}),
-                        backup_dir=backup_dir,
-                    )
-                    if synced_files:
-                        files_str = ", ".join(sorted(synced_files))
-                        self.lbl_status.config(text=self.lbl_status.cget("text") + f" | Synced XUAT file(s): {files_str}")
-                        self.logger.info("XUAT Sync", f"Synced XUAT file(s): {files_str}")
-                    self._modified_boxes.clear()
-                    if hasattr(self, "_modified_box_uids"):
-                        self._modified_box_uids.clear()
-                    if cur_p in self.open_documents:
-                        self.open_documents[cur_p]["modified_box_uids"] = set()
-                except Exception as xuat_err:
-                    self.logger.warning("XUAT", f"Secondary XUAT sync failed (primary save succeeded): {xuat_err}")
-                    self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT sync failed: {xuat_err})")
-            else:
-                self._modified_boxes.clear()
-                if hasattr(self, "_modified_box_uids"):
-                    self._modified_box_uids.clear()
-                if cur_p in self.open_documents:
-                    self.open_documents[cur_p]["modified_box_uids"] = set()
-
-            return True
-
-        except Exception as e:
-            self.logger.exception(f"Save/Patch failed for '{self.current_file_path}':", e)
-            messagebox.showerror("Save Failed", f"Failed to repack or save:\n{e}")
-            return False
-
-    def _save_active_document_state(self) -> None:
-        """Save mutable UI/view state for active document into open_documents cache (S06 / BUG-12)."""
-        if not self.current_file_path:
-            return
-        cur_p = Path(self.current_file_path).resolve()
-        if cur_p not in self.open_documents:
-            return
-
-        if not hasattr(self, "_modified_box_uids"):
-            self._modified_box_uids = set()
-        if not hasattr(self, "_locked_box_uids"):
-            self._locked_box_uids = set()
-
-        if self.current_doc and self.current_doc.boxes:
-            for idx in getattr(self, "_modified_boxes", set()):
-                if 0 <= idx < len(self.current_doc.boxes):
-                    b_uid = _get_box_uid(self.current_doc.boxes[idx])
-                    if b_uid is not None:
-                        self._modified_box_uids.add(b_uid)
-            for idx in getattr(self, "_locked_boxes", set()):
-                if 0 <= idx < len(self.current_doc.boxes):
-                    b_uid = _get_box_uid(self.current_doc.boxes[idx])
-                    if b_uid is not None:
-                        self._locked_box_uids.add(b_uid)
-
-        entry = self.open_documents[cur_p]
-        entry["current_box_idx"] = getattr(self, "current_box_idx", 0)
-        entry["is_box0_active"] = getattr(self, "is_box0_active", False)
-        entry["locked_box_uids"] = set(getattr(self, "_locked_box_uids", set()))
-        entry["modified_box_uids"] = set(getattr(self, "_modified_box_uids", set()))
-        if hasattr(self, "_original_jp_by_uid"):
-            entry["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-        if not self.current_doc:
-            entry["plain_text"] = getattr(self, "_plain_text_content", "")
-        entry["dirty"] = getattr(self, "is_dirty", False)
-
-    def _find_open_doc_key(self, path: Union[str, Path]) -> Optional[Path]:
-        """Find matching canonical Path key in open_documents normalized for Windows path casing (BUG-24)."""
-        if not path or not hasattr(self, "open_documents") or not self.open_documents:
-            return None
-        try:
-            target_norm = os.path.normcase(str(Path(path).resolve()))
-        except Exception:
-            target_norm = os.path.normcase(str(path))
-        for k in self.open_documents.keys():
-            try:
-                k_norm = os.path.normcase(str(Path(k).resolve()))
-            except Exception:
-                k_norm = os.path.normcase(str(k))
-            if k_norm == target_norm:
-                return k if isinstance(k, Path) else Path(k)
-        return None
-
-    def _save_document_entry(self, path: Union[str, Path]) -> bool:
-        """Save an open document entry to disk without switching active UI context (S06 / BUG-12)."""
-        cur_p = Path(path).resolve()
-        if cur_p == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-            return self.on_save()
-
-        matched_k = self._find_open_doc_key(cur_p)
-        if matched_k is None or matched_k not in self.open_documents:
-            self.logger.warning("File I/O", f"Cannot save non-open document: {cur_p}")
-            return False
-
-        entry = self.open_documents[matched_k]
-        backup_dir = self._get_backup_dir()
-        modified_uids = set(entry.get("modified_box_uids", set()))
-
-        try:
-            if entry.get("is_bundle", False):
-                env = entry.get("env")
-                obj = entry.get("obj")
-                doc = entry.get("doc")
-                if not doc:
-                    return False
-                if cur_p.is_file() and backup_dir:
-                    bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
-                    shutil.copy2(cur_p, bak_path)
-                written_size = save_bundle_story(
-                    env, obj, doc, cur_p, backup_dir=None
-                )
-                entry["dirty"] = False
-                entry["modified_box_uids"] = set()
-                self._record_saved_checkpoint(cur_p, doc, "")
-                self.undo_journal.mark_saved(str(cur_p))
-                self.logger.info("File I/O", f"Saved inactive bundle '{cur_p}' ({written_size} bytes)")
-            elif entry.get("doc") is not None:
-                doc = entry.get("doc")
-                if cur_p.is_file() and backup_dir:
-                    bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
-                    shutil.copy2(cur_p, bak_path)
-                v2_text = doc.to_v2_text()
-                enc = entry.get("encoding", "utf-8")
-                has_bom = bool(entry.get("has_bom", False))
-                nl = entry.get("newline", None)
-                write_atomic_encoded(cur_p, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
-                entry["dirty"] = False
-                entry["modified_box_uids"] = set()
-                self._record_saved_checkpoint(cur_p, doc, "")
-                self.undo_journal.mark_saved(str(cur_p))
-                self.logger.info("File I/O", f"Saved inactive v2 script '{cur_p}'")
-            else:
-                if cur_p.is_file() and backup_dir:
-                    bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
-                    shutil.copy2(cur_p, bak_path)
-                content = entry.get("plain_text", "")
-                enc = entry.get("encoding", "utf-8")
-                has_bom = bool(entry.get("has_bom", False))
-                nl = entry.get("newline", None)
-                write_atomic_encoded(cur_p, content, encoding=enc, has_bom=has_bom, newline=nl)
-                entry["dirty"] = False
-                self._record_saved_checkpoint(cur_p, None, content)
-                self.undo_journal.mark_saved(str(cur_p))
-                self.logger.info("File I/O", f"Saved inactive plain text file '{cur_p}'")
-
-            if self.var_sync_xuat.get() and self.xuat_search_roots and entry.get("doc") and modified_uids:
-                doc = entry.get("doc")
-                orig_by_uid = entry.get("original_jp_by_uid", {})
-                try:
-                    boxes_to_sync = [b for b in doc.boxes if _get_box_uid(b) in modified_uids]
-                    self._sync_modified_boxes_to_xuat(
-                        doc=doc,
-                        boxes_or_indices=boxes_to_sync,
-                        orig_jp_map=orig_by_uid,
-                        backup_dir=backup_dir,
-                    )
-                except Exception as e:
-                    self.logger.warning("UI / Theme / Config", f"Secondary XUAT sync failed for inactive doc: {e}")
-
-            self._refresh_opened_files_list()
-            return True
-        except Exception as exc:
-            self.logger.exception(f"Failed saving document entry '{cur_p}':", exc)
-            return False
-
-    def on_reload(self) -> None:
-        if self.current_file_path:
-            self.open_file(self.current_file_path, reload_from_disk=True)
-
-    # -------------------------------------------------------------------------
-    # Search Engine, Background Worker & Substring Result Highlighting
-    # -------------------------------------------------------------------------
     def on_start_search(self) -> None:
         if getattr(self, "_is_searching", False) and getattr(self, "_search_thread", None) and self._search_thread.is_alive():
             return
@@ -666,12 +67,14 @@
         self.lbl_results_title.config(text="Searching...")
         self.btn_find.config(state="disabled")
         self.btn_cancel.config(state="normal")
-        self.progress_bar.pack(fill="x", padx=8, pady=(0, 2))
-        self.progress_bar["value"] = 0
+        cancel_event = threading.Event()
+        self._search_cancel_event = cancel_event
         self.search_cancel_flag = False
         self._search_seq = getattr(self, "_search_seq", 0) + 1
         current_seq = self._search_seq
         self._is_searching = True
+        if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+            self._progress_mgr.start("search", current_seq, f"Searching '{query}'...", cancel_event=cancel_event)
         self.logger.info("Search", f"Started search query='{query}' scope={scope} roots={len(target_paths)}")
 
         mem_docs: Dict[Path, Any] = {}
@@ -711,18 +114,26 @@
             has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
             has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
 
-            if has_varargs or len(params) >= 6:
-                t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped)
+            if has_varargs or len(params) >= 7:
+                t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped, cancel_event)
                 t_kwargs = {}
+            elif len(params) == 6:
+                t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped)
+                t_kwargs = {"cancel_event": cancel_event} if has_varkw else {}
             elif has_varkw:
                 t_args = (target_paths, opts, mem_docs)
-                t_kwargs = {"search_seq": current_seq, "skip_paths": skip_paths, "initial_skipped": initial_skipped}
+                t_kwargs = {
+                    "search_seq": current_seq,
+                    "skip_paths": skip_paths,
+                    "initial_skipped": initial_skipped,
+                    "cancel_event": cancel_event,
+                }
             else:
-                avail_args = [target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped]
+                avail_args = [target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped, cancel_event]
                 t_args = tuple(avail_args[:len(params)])
                 t_kwargs = {}
         except Exception:
-            t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped)
+            t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped, cancel_event)
             t_kwargs = {}
 
         t = threading.Thread(
@@ -733,6 +144,8 @@
         )
         self._search_thread = t
         t.start()
+        if getattr(self, "_search_poll_job", None) is None and self.winfo_exists():
+            self._search_poll_job = self.after(100, self._process_search_queue)
 
     def _reset_search_results_state(self) -> None:
         self.active_search_results.clear()
@@ -748,9 +161,14 @@
 
     def on_cancel_search(self) -> None:
         self.search_cancel_flag = True
+        if hasattr(self, "_search_cancel_event") and self._search_cancel_event is not None:
+            self._search_cancel_event.set()
         self._is_searching = False
         self.btn_cancel.config(state="disabled")
-        self.lbl_status.config(text="Cancelling search...")
+        if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+            self._progress_mgr.cancel("search", getattr(self, "_search_seq", 0), "Cancelling search...")
+        else:
+            self.lbl_status.config(text="Cancelling search...")
         self.logger.info("Search", "Search cancelled by user.")
 
     def _run_background_search(
@@ -761,20 +179,44 @@
         search_seq: int = 1,
         skip_paths: Optional[set] = None,
         initial_skipped: Optional[List[Tuple[Path, str]]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> None:
-        """Executed inside a background daemon thread (Rule 15, Part B.8)."""
+        """Executed inside a background daemon thread (Rule 15, Part B.8, BUG-01)."""
         total_found = 0
         skipped_entries: List[Tuple[Path, str]] = list(initial_skipped or [])
 
+        if cancel_event is not None:
+            def _is_cancelled() -> bool:
+                return cancel_event.is_set() or bool(getattr(self, "_destroyed", False))
+        else:
+            def _is_cancelled() -> bool:
+                ev = getattr(self, "_search_cancel_event", None)
+                return (
+                    (ev is not None and ev.is_set())
+                    or bool(getattr(self, "search_cancel_flag", False))
+                    or bool(getattr(self, "_destroyed", False))
+                )
+
         def on_prog(cur, tot, filename):
-            self.search_queue.put(("progress", cur, tot, filename, search_seq))
+            if _is_cancelled():
+                return
+            if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                frac = (cur / tot) if tot > 0 else -1.0
+                self._progress_mgr.post_progress("search", search_seq, frac, f"Searching ({cur}/{tot}): {filename}")
+                return
+            _put_queue_cancellable(
+                self.search_queue,
+                ("progress", cur, tot, filename, search_seq),
+                cancel_event=cancel_event,
+                legacy_flag_getter=_is_cancelled if cancel_event is None else None,
+            )
 
         def on_err(fp, reason):
             skipped_entries.append((Path(fp), str(reason)))
 
         try:
             for target in paths:
-                if self.search_cancel_flag:
+                if _is_cancelled():
                     break
                 try:
                     if not target.exists():
@@ -787,22 +229,39 @@
                         mem_doc = None
                         if mem_docs:
                             mem_doc = mem_docs.get(target) or mem_docs.get(resolved_target)
-                        results = self.search_engine.search_file(target, options, doc=mem_doc, on_error=on_err)
+                        results = self.search_engine.search_file(
+                            target,
+                            options,
+                            doc=mem_doc,
+                            on_error=on_err,
+                            should_cancel=_is_cancelled,
+                        )
                     else:
                         results = self.search_engine.search_directory(
                             target, options, recursive=True,
                             on_progress=on_prog,
-                            should_cancel=lambda: self.search_cancel_flag,
+                            should_cancel=_is_cancelled,
                             in_memory_docs=mem_docs,
                             on_error=on_err,
                             skip_paths=skip_paths,
                         )
                     total_found += len(results)
-                    self.search_queue.put(("batch", results, search_seq))
+                    if not _put_queue_cancellable(
+                        self.search_queue,
+                        ("batch", results, search_seq),
+                        cancel_event=cancel_event,
+                        legacy_flag_getter=_is_cancelled if cancel_event is None else None,
+                    ):
+                        break
                 except Exception as ex:
                     skipped_entries.append((Path(target), str(ex)))
         finally:
-            self.search_queue.put(("finished", total_found, skipped_entries, search_seq))
+            _put_queue_cancellable(
+                self.search_queue,
+                ("finished", total_found, skipped_entries, search_seq),
+                cancel_event=cancel_event,
+                legacy_flag_getter=_is_cancelled if cancel_event is None else None,
+            )
 
     def _process_search_queue(self) -> None:
         """Polls results from background worker thread and renders highlighted hits."""
@@ -825,10 +284,8 @@
 
                 if kind == "progress":
                     _, cur, tot, fname, *_ = msg
-                    if tot > 0:
-                        pct = int((cur / tot) * 100)
-                        self.progress_bar["value"] = pct
-                        self.lbl_status.config(text=f"Searching ({cur}/{tot}): {fname}")
+                    if tot > 0 and hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                        self._progress_mgr.update("search", seq or getattr(self, "_search_seq", 0), cur / tot, f"Searching ({cur}/{tot}): {fname}")
 
                 elif kind == "batch":
                     batch_results: List[SearchResult] = msg[1]
@@ -855,27 +312,36 @@
                     total = len(self.active_search_results)
                     skipped = msg[2] if len(msg) > 2 else []
                     skip_count = len(skipped)
-                    is_cancelled = getattr(self, "search_cancel_flag", False)
+                    cancel_ev = getattr(self, "_search_cancel_event", None)
+                    is_cancelled = (cancel_ev is not None and cancel_ev.is_set()) or bool(getattr(self, "search_cancel_flag", False))
 
                     if is_cancelled:
                         skip_info = f" ({skip_count} skipped)" if skip_count else ""
                         self.lbl_results_title.config(text=f"Search Cancelled ({total} matches{skip_info})")
-                        self.lbl_status.config(text=f"Search cancelled. Found {total} matches{skip_info}.")
+                        status_msg = f"Search cancelled. Found {total} matches{skip_info}."
                     elif total == 0:
                         if skip_count:
                             self.lbl_results_title.config(text=f"Search Results (0 matches, {skip_count} skipped)")
-                            self.lbl_status.config(text=f"Search complete. 0 matches ({skip_count} skipped).")
+                            status_msg = f"Search complete. 0 matches ({skip_count} skipped)."
                         else:
                             self.lbl_results_title.config(text="Search Results (0 matches)")
-                            self.lbl_status.config(text="Search complete. No matches found.")
+                            status_msg = "Search complete. No matches found."
                     else:
                         skip_info = f" ({skip_count} skipped)" if skip_count else ""
                         self.lbl_results_title.config(text=f"Search Results ({total} matches{skip_info})")
-                        self.lbl_status.config(text=f"Search complete. Found {total} matches{skip_info}.")
+                        status_msg = f"Search complete. Found {total} matches{skip_info}."
 
                     self.btn_find.config(state="normal")
                     self.btn_cancel.config(state="disabled")
-                    self.progress_bar.pack_forget()
+                    if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                        msg_seq = seq if seq is not None else getattr(self, "_search_seq", 0)
+                        if is_cancelled:
+                            self._progress_mgr.cancel("search", msg_seq, status_msg)
+                        else:
+                            self._progress_mgr.complete("search", msg_seq, status_msg)
+                    else:
+                        self.progress_bar.pack_forget()
+                        self.lbl_status.config(text=status_msg)
                     if skipped:
                         formatted_skipped = [
                             f"{p.name if isinstance(p, Path) else p} ({reason})"
@@ -894,10 +360,18 @@
         except queue.Empty:
             pass
 
+        self._search_poll_job = None
         try:
             if getattr(self, "_destroyed", False) or not self.winfo_exists():
                 return
-            self._search_poll_job = self.after(100, self._process_search_queue)
+            search_th = getattr(self, "_search_thread", None)
+            keep_polling = (
+                bool(getattr(self, "_is_searching", False))
+                or (search_th is not None and search_th.is_alive())
+                or (not self.search_queue.empty())
+            )
+            if keep_polling:
+                self._search_poll_job = self.after(100, self._process_search_queue)
         except Exception:
             pass
 
@@ -1020,6 +494,7 @@
         if not jump:
             return
 
+        self._flush_quick_edit_session()
         if self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
 
@@ -1089,6 +564,8 @@
         self._reset_search_results_state()
         self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
         self.txt_continuous.tag_remove("search_hit", "1.0", tk.END)
+        if hasattr(self, "_highlight_continuous_matches"):
+            self._highlight_continuous_matches()
         self.lbl_results_title.config(text="Search Results (0 matches)")
 
     # -------------------------------------------------------------------------
@@ -1407,6 +884,7 @@
             return
 
         if self.current_doc and self.current_doc.boxes:
+            self._flush_quick_edit_session()
             box = self.current_doc.boxes[self.current_box_idx]
             matches = matcher(box.clean_text)
             if matches:
@@ -1491,4 +969,444 @@
                 self.lbl_status.config(text=f"Replaced 1 occurrence in {self.current_file_path.name}")
             else:
                 messagebox.showinfo("Replace", f"'{find_text}' not found in current file.")
+
+    def on_replace_all(self) -> None:
+        """Replace all occurrences in current file or across project/folder (BUG-24)."""
+        find_text = self.search_var.get()
+        replace_text = self.replace_var.get()
+        if not find_text:
+            return
+
+        match_case = bool(getattr(self, "var_case", None) and self.var_case.get())
+        use_regex = bool(getattr(self, "var_regex", None) and self.var_regex.get())
+        ignore_ws = bool(getattr(self, "var_ignore_ws", None) and self.var_ignore_ws.get()) if getattr(self, "var_ignore_ws", None) is not None else False
+
+        try:
+            opts = SearchOptions(
+                query=find_text,
+                match_case=match_case,
+                use_regex=use_regex,
+                ignore_whitespace=ignore_ws,
+            )
+            search_engine = getattr(self, "search_engine", None)
+            compile_fn = search_engine._compile_matcher if search_engine else ProjectSearchEngine._compile_matcher
+            matcher = compile_fn(opts)
+        except Exception as e:
+            self.set_status(f"Invalid search pattern: {e}", is_error=True)
+            messagebox.showerror("Search Error", f"Invalid search pattern:\n{e}")
+            return
+
+        self._flush_quick_edit_session()
+        scope = self.scope_var.get()
+        if scope == "current":
+            if not self.current_file_path:
+                messagebox.showinfo("Replace All", "No active file open.")
+                return
+            if self.current_doc and self.current_doc.boxes:
+                count = 0
+                skipped_locked = 0
+                self.undo_journal.begin_batch(f"Replace All '{find_text}' in {self.current_file_path.name}")
+                for idx, box in enumerate(self.current_doc.boxes):
+                    matches = matcher(box.clean_text)
+                    if matches:
+                        if self.is_box_locked(idx):
+                            skipped_locked += 1
+                            continue
+                        old_sp = box.speaker
+                        old_tx = box.clean_text
+                        new_tx, _ = self._apply_compiled_replacement(
+                            box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
+                        )
+                        self.undo_journal.record(
+                            BoxEditDelta(
+                                box_index=idx,
+                                old_speaker=old_sp,
+                                new_speaker=old_sp,
+                                old_text=old_tx,
+                                new_text=new_tx,
+                                file_path=str(self.current_file_path),
+                                box_uid=box.uid,
+                                source="replace",
+                            )
+                        )
+                        self.current_doc.inject_box(idx, None, new_tx)
+                        self._modified_boxes.add(idx)
+                        count += 1
+                self.undo_journal.end_batch()
+                if count > 0:
+                    self._mark_document_dirty(self.current_file_path)
+                    self._dirty_state_changed()
+                    self._update_views()
+                    msg = f"Replaced in {count} box(es) in {self.current_file_path.name}"
+                    if skipped_locked > 0:
+                        msg += f" ({skipped_locked} locked boxes preserved)"
+                    self.lbl_status.config(text=msg)
+                    self.show_toast(f"✓ {msg}")
+                    self.logger.info("Search", f"Replaced all '{find_text}' -> '{replace_text}' in {count} boxes of {self.current_file_path.name}")
+                elif skipped_locked > 0:
+                    self.lbl_status.config(text=f"All matching boxes ({skipped_locked}) are locked.")
+                    messagebox.showinfo("Replace All", f"Matches were found in {skipped_locked} box(es), but they are all protected by Translation Lock.")
+                else:
+                    messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
+            elif not self.current_doc and self.current_file_path:
+                cur_tx = self._plain_text_content
+                matches = matcher(cur_tx)
+                if matches:
+                    occurrences = len(matches)
+                    new_tx, _ = self._apply_compiled_replacement(
+                        cur_tx, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
+                    )
+                    self.undo_journal.record(
+                        PlainTextDelta(
+                            file_path=str(self.current_file_path),
+                            old_content=cur_tx,
+                            new_content=new_tx,
+                        ),
+                        label=f"Replace All in {self.current_file_path.name}"
+                    )
+                    self._plain_text_content = new_tx
+                    matched_k = self._find_open_doc_key(self.current_file_path)
+                    if matched_k and matched_k in self.open_documents:
+                        self.open_documents[matched_k]["plain_text"] = new_tx
+                    self._mark_document_dirty(self.current_file_path)
+                    self._dirty_state_changed()
+                    self._update_views()
+                    self.lbl_status.config(text=f"Replaced {occurrences} occurrence(s) in {self.current_file_path.name}")
+                else:
+                    messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
+        else:
+            # Multi-file Replace All
+            target_roots: List[Path] = []
+            if scope == "folder":
+                fp = self.folder_path_var.get().strip() or (str(self.selected_search_folder) if self.selected_search_folder else "")
+                if fp and Path(fp).exists():
+                    target_roots = [Path(fp)]
+                else:
+                    messagebox.showerror("Replace All", "Please select a valid folder for Folder scope.")
+                    return
+            else:
+                target_roots = list(self.xuat_search_roots)
+                active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+                if active_proj and active_proj.exists():
+                    text_dir = active_proj / "Text"
+                    root = text_dir if text_dir.exists() else active_proj
+                    if root not in target_roots:
+                        target_roots.insert(0, root)
+
+            inc_bdl = bool(getattr(self, "var_inc_bundles", None) and self.var_inc_bundles.get())
+            inc_txt = bool(getattr(self, "var_inc_text", None) and self.var_inc_text.get()) if getattr(self, "var_inc_text", None) is not None else True
+
+            seen_paths: Set[Path] = set()
+            candidate_files: List[Path] = []
+            for root in target_roots:
+                root_p = Path(root).resolve()
+                if root_p.is_file():
+                    if root_p not in seen_paths:
+                        seen_paths.add(root_p)
+                        candidate_files.append(root_p)
+                elif root_p.is_dir():
+                    if inc_bdl:
+                        for pat in ("*.unity3d", "*.asset"):
+                            for f in root_p.rglob(pat):
+                                fp = f.resolve()
+                                if fp not in seen_paths and fp.is_file():
+                                    seen_paths.add(fp)
+                                    candidate_files.append(fp)
+                    if inc_txt:
+                        for f in root_p.rglob("*.txt"):
+                            fp = f.resolve()
+                            if fp not in seen_paths and fp.is_file():
+                                seen_paths.add(fp)
+                                candidate_files.append(fp)
+
+            matching_files: Dict[Path, int] = {}
+            total_matches = 0
+
+            for cf in candidate_files:
+                try:
+                    if cf.suffix.lower() in (".unity3d", ".asset"):
+                        bundle_env = None
+                        try:
+                            b_doc, bundle_env, _, _ = load_bundle_story(cf)
+                            open_k = self._find_open_doc_key(cf)
+                            locked_uids: Set[int] = set()
+                            if open_k and open_k in self.open_documents:
+                                locked_uids = set(self.open_documents[open_k].get("locked_box_uids", set()))
+                            elif open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
+                                locked_uids = set(getattr(self, "_locked_box_uids", set()))
+
+                            c = 0
+                            for box in b_doc.boxes:
+                                b_uid = _get_box_uid(box)
+                                if b_uid is not None and b_uid in locked_uids:
+                                    continue
+                                c += len(matcher(box.clean_text))
+                            if c > 0:
+                                matching_files[cf] = c
+                                total_matches += c
+                        finally:
+                            if bundle_env is not None:
+                                dispose_unity_env(bundle_env)
+                    else:
+                        decoded = read_text_file_strictly(cf)
+                        c = len(matcher(decoded.text))
+                        if c > 0:
+                            matching_files[cf] = c
+                            total_matches += c
+                except Exception:
+                    pass
+
+            if not matching_files:
+                messagebox.showinfo("Replace All", f"No matches for '{find_text}' found across {len(candidate_files)} files.")
+                return
+
+            # Refuse/prompt before overwriting dirty open documents (BUG-24)
+            dirty_open: List[Path] = []
+            for fp in matching_files:
+                open_k = self._find_open_doc_key(fp)
+                if open_k and open_k in self.open_documents:
+                    is_active_dirty = (open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None) and getattr(self, "is_dirty", False))
+                    if self.open_documents[open_k].get("dirty", False) or is_active_dirty:
+                        dirty_open.append(open_k)
+
+            if dirty_open:
+                dirty_list = "\n".join(f"  • {p.name} ({p})" for p in dirty_open)
+                ans = messagebox.askyesno(
+                    "Unsaved Changes in Open Files",
+                    f"The following {len(dirty_open)} open document(s) have unsaved changes that would be overwritten by Replace All:\n\n"
+                    f"{dirty_list}\n\n"
+                    f"Proceed and overwrite these unsaved changes?",
+                    default=messagebox.NO,
+                    icon=messagebox.WARNING,
+                )
+                if not ans:
+                    self.lbl_status.config(text="Replace All cancelled: open documents have unsaved changes.")
+                    return
+
+            confirm_msg = (
+                f"Replace All across multiple files:\n\n"
+                f"Search query: '{find_text}'\n"
+                f"Replacement:  '{replace_text}'\n\n"
+                f"Found ~{total_matches} match(es) across {len(matching_files)} file(s).\n\n"
+                f"Proceed with replacement?"
+            )
+            ans = messagebox.askyesno(
+                "Confirm Multi-File Replace All",
+                confirm_msg,
+                default=messagebox.NO,
+                icon=messagebox.WARNING
+            )
+            if not ans:
+                return
+
+            replaced_files_count = 0
+            per_file_deltas: List[Any] = []
+
+            for fpath in matching_files:
+                try:
+                    if fpath.suffix.lower() in (".unity3d", ".asset"):
+                        bundle_env = None
+                        try:
+                            doc, bundle_env, obj, _ = load_bundle_story(fpath)
+                            open_k = self._find_open_doc_key(fpath)
+                            locked_uids = set()
+                            if open_k and open_k in self.open_documents:
+                                locked_uids = set(self.open_documents[open_k].get("locked_box_uids", set()))
+                            elif open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
+                                locked_uids = set(getattr(self, "_locked_box_uids", set()))
+
+                            modified = False
+                            for idx, box in enumerate(doc.boxes):
+                                b_uid = _get_box_uid(box)
+                                if b_uid is not None and b_uid in locked_uids:
+                                    continue
+                                if matcher(box.clean_text):
+                                    new_box_tx, _ = self._apply_compiled_replacement(
+                                        box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
+                                    )
+                                    doc.inject_box(idx, None, new_box_tx)
+                                    modified = True
+                            if modified:
+                                bak_dir = self._get_backup_dir()
+                                orig_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
+                                shutil.copy2(fpath, orig_bak_path)
+
+                                save_bundle_story(bundle_env, obj, doc, fpath, backup_dir=None)
+
+                                mod_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
+                                shutil.copy2(fpath, mod_bak_path)
+
+                                per_file_deltas.append((str(fpath), str(orig_bak_path), str(mod_bak_path), True))
+                                replaced_files_count += 1
+                        finally:
+                            if bundle_env is not None:
+                                dispose_unity_env(bundle_env)
+                    else:
+                        decoded = read_text_file_strictly(fpath)
+                        old_txt = decoded.text
+                        if matcher(old_txt):
+                            new_txt, _ = self._apply_compiled_replacement(
+                                old_txt, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
+                            )
+                            bak_dir = self._get_backup_dir()
+                            bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="bak")
+                            shutil.copy2(fpath, bak_path)
+                            if decoded.has_bom or (decoded.newline and decoded.newline != "\n"):
+                                write_atomic_utf8(
+                                    fpath,
+                                    new_txt,
+                                    encoding=decoded.encoding,
+                                    has_bom=decoded.has_bom,
+                                    newline=decoded.newline,
+                                )
+                            else:
+                                write_atomic_utf8(fpath, new_txt, encoding=decoded.encoding)
+                            per_file_deltas.append((str(fpath), old_txt, new_txt))
+                            replaced_files_count += 1
+                except Exception as ex:
+                    self.logger.error("Search", f"Failed replacing in {fpath}: {ex}")
+
+            # Refresh ALL affected open document caches (including inactive tabs) & do NOT mark disk-saved files dirty
+            for item in per_file_deltas:
+                fpath_str = item[0]
+                fp = Path(fpath_str).resolve()
+                open_k = self._find_open_doc_key(fp)
+                if open_k and open_k in self.open_documents:
+                    entry = self.open_documents[open_k]
+                    is_bdl = len(item) >= 4 and bool(item[3])
+                    if is_bdl:
+                        try:
+                            b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+                            old_env = entry.get("env")
+                            if old_env is not None and old_env is not b_env:
+                                dispose_unity_env(old_env)
+                            entry["doc"] = b_doc
+                            entry["env"] = b_env
+                            entry["obj"] = b_obj
+                            entry["dirty"] = False
+                            self._record_saved_checkpoint(open_k, b_doc)
+                            if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
+                                self.current_doc = b_doc
+                                self.current_unity_env = b_env
+                                self.current_text_obj = b_obj
+                                self.is_dirty = False
+                        except Exception as ex_refresh:
+                            self.logger.error("Search", f"Failed refreshing bundle cache for {fp}: {ex_refresh}")
+                    else:
+                        new_txt = item[2]
+                        entry["plain_text"] = new_txt
+                        entry["dirty"] = False
+                        self._record_saved_checkpoint(open_k, None, plain_text=new_txt)
+                        if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
+                            self._plain_text_content = new_txt
+                            self.is_dirty = False
+
+            if per_file_deltas:
+                self.undo_journal.record(
+                    BulkFileDelta(
+                        description=f"Replace '{find_text}' -> '{replace_text}' in {len(per_file_deltas)} files",
+                        per_file=per_file_deltas,
+                    )
+                )
+
+            active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+            if active_k and any(Path(it[0]).resolve() == active_k for it in per_file_deltas):
+                self._update_views()
+                self._dirty_state_changed()
+
+            self.lbl_status.config(text=f"Bulk Replace Complete: Updated {replaced_files_count} file(s).")
+            self.logger.info("Search", f"Bulk replaced '{find_text}' -> '{replace_text}' in {replaced_files_count} file(s)")
+            messagebox.showinfo("Replace All Complete", f"Successfully replaced '{find_text}' across {replaced_files_count} file(s).")
+
+    # -------------------------------------------------------------------------
+    # Undo / Redo Actions (#3A)
+    # -------------------------------------------------------------------------
+    def on_undo(self) -> None:
+        """Undo the most recent operation from MasterUndoJournal (Rule 13, Part B.6)."""
+        self._flush_quick_edit_session()
+        self._commit_widget_edit()
+        cur_fp = str(self.current_file_path) if self.current_file_path else None
+
+        # Inspect next undo op before popping to avoid corrupting undo/redo stack on cancellation (BUG-24)
+        with self.undo_journal._lock:
+            state = self.undo_journal._get_state(cur_fp)
+            next_op = state.undo_stack[-1] if state.undo_stack else None
+
+        if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=True):
+            self.lbl_status.config(text="Undo cancelled.")
+            return
+
+        op = self.undo_journal.pop_undo(cur_fp)
+        if not op:
+            self.lbl_status.config(text="Nothing to undo.")
+            return
+        for delta in reversed(op.deltas):
+            self._apply_delta(delta, reverse=True, refresh_ui=False)
+        self._update_views()
+        self._sync_clean_view_to_current_box()
+        self._evaluate_checkpoints_for_op(op)
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+        self.lbl_status.config(text=f"Undid: {op.label}")
+        self.logger.info("Edit", f"Undid operation: {op.label}")
+
+    def on_redo(self) -> None:
+        """Redo the most recent undone operation from MasterUndoJournal (Rule 13, Part B.6)."""
+        self._flush_quick_edit_session()
+        self._commit_widget_edit()
+        cur_fp = str(self.current_file_path) if self.current_file_path else None
+
+        # Inspect next redo op before popping to avoid corrupting undo/redo stack on cancellation (BUG-24)
+        with self.undo_journal._lock:
+            state = self.undo_journal._get_state(cur_fp)
+            next_op = state.redo_stack[-1] if state.redo_stack else None
+
+        if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=False):
+            self.lbl_status.config(text="Redo cancelled.")
+            return
+
+        op = self.undo_journal.pop_redo(cur_fp)
+        if not op:
+            self.lbl_status.config(text="Nothing to redo.")
+            return
+        for delta in op.deltas:
+            self._apply_delta(delta, reverse=False, refresh_ui=False)
+        self._update_views()
+        self._sync_clean_view_to_current_box()
+        self._evaluate_checkpoints_for_op(op)
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+        self.lbl_status.config(text=f"Redid: {op.label}")
+        self.logger.info("Edit", f"Redid operation: {op.label}")
+
+    @staticmethod
+    def _restore_bundle_atomic(src_bak_path: Union[str, Path], dst_path: Path) -> None:
+        """Atomically restore a binary bundle file from a backup snapshot (S9b)."""
+        src_p = Path(src_bak_path)
+        if not src_p.is_file():
+            raise FileNotFoundError(f"Bundle backup file not found: {src_p}")
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = dst_path.with_name(f"{dst_path.name}.{os.getpid()}_{time.time_ns()}.tmp")
+        shutil.copy2(src_p, tmp_path)
+        retries = 5
+        for attempt in range(retries):
+            try:
+                os.replace(tmp_path, dst_path)
+                break
+            except PermissionError:
+                if attempt == retries - 1:
+                    if tmp_path.exists():
+                        try:
+                            tmp_path.unlink()
+                        except Exception:
+                            pass
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+            except Exception:
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except Exception:
+                        pass
+                raise
 

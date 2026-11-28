@@ -1,5 +1,5 @@
-# misora.py PART 10/12 | ORIG L13098-L14559/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L13098:MisoraApp.on_open_paths_dialog, L13305:MisoraApp._toggle_side_drawer_pin, L13315:MisoraApp.on_open_mtl_settings, L13319:MisoraApp.on_open_ai_prompt_settings, L13323:MisoraApp.on_open_translator_assistant, L13340:MisoraApp._build_mtl_tab, L13466:MisoraApp._build_mtl_all_script_pane, L13615:MisoraApp._apply_mtl_all_script_theme_tags, L13638:MisoraApp._set_mtl_drawer_mode, L13682:MisoraApp._set_mtl_drawer_engine_enabled, L13690:MisoraApp._on_mtl_drawer_engine_toggled, L13696:MisoraApp._rebuild_mtl_drawer_cards, L13823:MisoraApp._get_mtl_drawer_active_box, L13832:MisoraApp._refresh_mtl_drawer_box, L13890:MisoraApp._mtl_drawer_cache_put, L13897:MisoraApp._on_mtl_drawer_refresh_all, L13937:MisoraApp._on_mtl_drawer_refresh_engine, L13941:MisoraApp._dispatch_mtl_drawer_engine, L13998:MisoraApp._poll_mtl_drawer_queue, L14084:MisoraApp._on_mtl_drawer_apply_engine, L14140:MisoraApp._is_mtl_empty_or_punct, L14150:MisoraApp._mtl_all_ctx_key, L14154:MisoraApp._find_box_index_by_uid, L14163:MisoraApp._flush_mtl_all_scratchpad, L14180:MisoraApp._load_mtl_all_scratchpad, L14223:MisoraApp._on_mtl_all_engine_changed, L14227:MisoraApp._on_mtl_all_list_click, L14249:MisoraApp._refresh_mtl_all_script_view, L14334:MisoraApp._dispatch_mtl_all_box, L14384:MisoraApp._on_mtl_all_script_refresh_selected, L14402:MisoraApp._on_mtl_all_script_apply_selected, L14453:MisoraApp._on_mtl_all_script_translate_all, L14482:MisoraApp._on_mtl_all_script_apply_all
+# misora.py PART 13/17 | ORIG L16972-L18372/24004 | SHA:cae07e6eef41
+# SYMS: L16972:MisoraApp.on_open_paths_dialog, L17179:MisoraApp._toggle_side_drawer_pin, L17189:MisoraApp.on_open_mtl_settings, L17193:MisoraApp.on_open_ai_prompt_settings, L17197:MisoraApp.on_open_translator_assistant, L17218:MisoraApp._build_mtl_tab, L17310:MisoraApp._build_mtl_all_script_pane, L17461:MisoraApp._apply_mtl_all_script_theme_tags, L17484:MisoraApp._set_mtl_drawer_mode, L17528:MisoraApp._set_mtl_drawer_engine_enabled, L17537:MisoraApp._on_mtl_drawer_engine_toggled, L17544:MisoraApp._rebuild_mtl_drawer_cards, L17691:MisoraApp._on_mtl_globe_open, L17711:MisoraApp._get_mtl_drawer_active_box, L17720:MisoraApp._refresh_mtl_drawer_box, L17778:MisoraApp._mtl_drawer_cache_put, L17785:MisoraApp._on_mtl_drawer_refresh_all, L17825:MisoraApp._on_mtl_drawer_refresh_engine, L17829:MisoraApp._dispatch_mtl_drawer_engine, L17886:MisoraApp._poll_mtl_drawer_queue, L17979:MisoraApp._on_mtl_drawer_apply_engine, L18036:MisoraApp._is_mtl_empty_or_punct, L18046:MisoraApp._mtl_all_ctx_key, L18050:MisoraApp._find_box_index_by_uid, L18059:MisoraApp._flush_mtl_all_scratchpad, L18076:MisoraApp._load_mtl_all_scratchpad, L18119:MisoraApp._cancel_mtl_all_batch, L18141:MisoraApp._on_mtl_all_engine_changed, L18146:MisoraApp._on_mtl_all_list_click, L18168:MisoraApp._refresh_mtl_all_script_view, L18253:MisoraApp._dispatch_mtl_all_box, L18303:MisoraApp._on_mtl_all_script_refresh_selected, L18321:MisoraApp._on_mtl_all_script_apply_selected
 
     def on_open_paths_dialog(self) -> None:
         """Dialog to configure Backup Folder, Project/Mod Folder, Datamine Tool, External Editors, Config, and Debug Log."""
@@ -242,6 +242,10 @@
     )
     _MTL_DRAWER_PAID_ENGINES: Tuple[str, ...] = ("DeepL", "LLM / OpenAI")
     _MTL_DRAWER_CACHE_MAX: int = 256
+    _MTL_GLOBE_URLS: Dict[str, str] = {
+        "Google": "https://translate.google.com/",
+        "DeepL": "https://www.deepl.com/translator",
+    }
 
     def _build_mtl_tab(self, parent: tk.Frame) -> None:
         """Build the docked MTL Drawer tab (Dialogue 1-box multi-engine stack)."""
@@ -269,9 +273,12 @@
         self.btn_mtl_mode_all_script.pack(side="left", padx=(0, 4))
         create_tooltip(self.btn_mtl_mode_all_script, "All Script batch MTL (2-widget list + scratchpad)")
 
+        self.ico_refresh = self.get_icon("refresh", (14, 14))
         self.btn_mtl_refresh_all = ttk.Button(
             hdr,
-            text="↻ Refresh All",
+            text="Refresh All" if self.ico_refresh else "↻ Refresh All",
+            image=self.ico_refresh,
+            compound="left" if self.ico_refresh else "none",
             style="Pink.TButton",
             command=self._on_mtl_drawer_refresh_all,
         )
@@ -303,44 +310,7 @@
         )
         self.lbl_mtl_source_preview.pack(fill="x", pady=(2, 0))
 
-        # Engine visibility toggles
-        eng_bar = self._tag_role(
-            tk.Frame(parent, bg=t["bg_panel"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
-            "panel_box",
-        )
-        eng_bar.pack(fill="x", padx=6, pady=(0, 4))
-        self._mtl_dialogue_eng_bar = eng_bar
-
-        self._tag_role(
-            tk.Label(eng_bar, text="Enabled Engines:", bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
-            "label_muted",
-        ).pack(fill="x", padx=6, pady=(4, 2))
-
-        toggles_wrap = self._tag_role(tk.Frame(eng_bar, bg=t["bg_panel"]), "panel")
-        toggles_wrap.pack(fill="x", padx=4, pady=(0, 4))
-
-        self._mtl_drawer_engine_vars.clear()
-        for eng in self._MTL_DRAWER_ENGINE_ORDER:
-            enabled = bool(self._mtl_drawer_enabled_engines.get(eng, eng in ("XUAT Cache", "Google")))
-            self._mtl_drawer_enabled_engines[eng] = enabled
-            var = tk.BooleanVar(master=self, value=enabled)
-            self._mtl_drawer_engine_vars[eng] = var
-            cb = self._tag_role(
-                tk.Checkbutton(
-                    toggles_wrap,
-                    text=eng,
-                    variable=var,
-                    bg=t["bg_panel"],
-                    fg=best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff"),
-                    selectcolor=t["bg_dark"],
-                    activebackground=t["bg_panel"],
-                    command=lambda e=eng: self._on_mtl_drawer_engine_toggled(e),
-                ),
-                "check_panel",
-            )
-            cb.pack(side="left", padx=(0, 4))
-
-        # Scrollable vertical stack of enabled engine cards
+        # Scrollable vertical stack of enabled engine cards (engine toggles live in Translator > Enabled Engines)
         wrap = self._tag_role(tk.Frame(parent, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
         wrap.pack(fill="both", expand=True, padx=4, pady=(0, 6))
         self._mtl_dialogue_wrap = wrap
@@ -407,7 +377,9 @@
 
         self.btn_mtl_all_refresh_sel = ttk.Button(
             act_bar,
-            text="↻ Refresh Selected",
+            text="Refresh Selected" if getattr(self, "ico_refresh", None) else "↻ Refresh Selected",
+            image=getattr(self, "ico_refresh", None),
+            compound="left" if getattr(self, "ico_refresh", None) else "none",
             style="Small.TButton",
             command=self._on_mtl_all_script_refresh_selected,
         )
@@ -416,7 +388,7 @@
 
         self.btn_mtl_all_apply_sel = ttk.Button(
             act_bar,
-            text="→ Apply Selected",
+            text="← Apply Selected",
             style="TButton",
             command=self._on_mtl_all_script_apply_selected,
         )
@@ -550,7 +522,7 @@
                 self.btn_mtl_mode_all_script.configure(style="Pink.TButton")
             if hasattr(self, "btn_mtl_refresh_all") and self._is_widget_packed(self.btn_mtl_refresh_all):
                 self.btn_mtl_refresh_all.pack_forget()
-            for w_name in ("_mtl_dialogue_ctx_bar", "_mtl_dialogue_eng_bar", "_mtl_dialogue_wrap"):
+            for w_name in ("_mtl_dialogue_ctx_bar", "_mtl_dialogue_wrap"):
                 w = getattr(self, w_name, None)
                 if w is not None and w.winfo_exists() and self._is_widget_packed(w):
                     w.pack_forget()
@@ -567,6 +539,8 @@
             return
 
         self._flush_mtl_all_scratchpad()
+        if hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
         self._mtl_drawer_mode = "dialogue"
         if hasattr(self, "btn_mtl_mode_dialogue"):
             self.btn_mtl_mode_dialogue.configure(style="Pink.TButton")
@@ -579,8 +553,6 @@
             self.btn_mtl_refresh_all.pack(side="right")
         if hasattr(self, "_mtl_dialogue_ctx_bar") and not self._is_widget_packed(self._mtl_dialogue_ctx_bar):
             self._mtl_dialogue_ctx_bar.pack(fill="x", padx=6, pady=(0, 4))
-        if hasattr(self, "_mtl_dialogue_eng_bar") and not self._is_widget_packed(self._mtl_dialogue_eng_bar):
-            self._mtl_dialogue_eng_bar.pack(fill="x", padx=6, pady=(0, 4))
         if hasattr(self, "_mtl_dialogue_wrap") and not self._is_widget_packed(self._mtl_dialogue_wrap):
             self._mtl_dialogue_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 6))
         self._rebuild_mtl_drawer_cards()
@@ -592,12 +564,14 @@
         if engine_name in self._mtl_drawer_engine_vars:
             self._mtl_drawer_engine_vars[engine_name].set(bool(enabled))
         self._rebuild_mtl_drawer_cards()
+        self._save_user_prefs(silent=True)
 
     def _on_mtl_drawer_engine_toggled(self, engine_name: str) -> None:
         var = self._mtl_drawer_engine_vars.get(engine_name)
         if var is not None:
             self._mtl_drawer_enabled_engines[engine_name] = bool(var.get())
         self._rebuild_mtl_drawer_cards()
+        self._save_user_prefs(silent=True)
 
     def _rebuild_mtl_drawer_cards(self) -> None:
         """Rebuild vertical card stack strictly for currently enabled engines."""
@@ -616,7 +590,7 @@
             self._tag_role(
                 tk.Label(
                     body,
-                    text="No engines enabled. Enable an engine above to translate.",
+                    text="No engines enabled. Enable engines in Translator > Enabled Engines.",
                     bg=t["bg_panel"],
                     fg=t["fg_muted"],
                     wraplength=260,
@@ -643,10 +617,21 @@
             card_hdr = self._tag_role(tk.Frame(card, bg=t["bg_panel"]), "panel")
             card_hdr.pack(fill="x", padx=6, pady=(4, 2))
 
-            self._tag_role(
+            btn_apply = ttk.Button(
+                card_hdr,
+                text="←",
+                style="Pink.TButton",
+                width=3,
+                command=lambda e=eng: self._on_mtl_drawer_apply_engine(e),
+            )
+            btn_apply.pack(side="left", padx=(0, 6))
+            create_tooltip(btn_apply, f"Apply {eng} translation to active box (preserves whitespace)")
+
+            lbl_engine = self._tag_role(
                 tk.Label(card_hdr, text=eng, bg=t["bg_panel"], fg=t["misora_pink"], anchor="w"),
                 "label_accent",
-            ).pack(side="left")
+            )
+            lbl_engine.pack(side="left")
 
             lbl_status = self._tag_role(
                 tk.Label(card_hdr, text="Ready", bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
@@ -654,25 +639,30 @@
             )
             lbl_status.pack(side="left", padx=(6, 4), fill="x", expand=True)
 
-            btn_apply = ttk.Button(
-                card_hdr,
-                text="→",
-                style="Pink.TButton",
-                width=3,
-                command=lambda e=eng: self._on_mtl_drawer_apply_engine(e),
-            )
-            btn_apply.pack(side="right", padx=(2, 0))
-            create_tooltip(btn_apply, f"Apply {eng} translation to active box (preserves whitespace)")
-
+            ico_ref = getattr(self, "ico_refresh", None)
             btn_refresh = ttk.Button(
                 card_hdr,
                 text="↻",
+                image=ico_ref,
+                compound="none" if ico_ref else "left",
                 style="Small.TButton",
                 width=3,
                 command=lambda e=eng: self._on_mtl_drawer_refresh_engine(e),
             )
             btn_refresh.pack(side="right", padx=(2, 0))
             create_tooltip(btn_refresh, f"Refresh {eng} (bypass session cache)")
+
+            btn_globe = None
+            if eng in self._MTL_GLOBE_URLS:
+                btn_globe = ttk.Button(
+                    card_hdr,
+                    text="🌐",
+                    style="Small.TButton",
+                    width=3,
+                    command=lambda e=eng: self._on_mtl_globe_open(e),
+                )
+                btn_globe.pack(side="right", padx=(2, 2))
+                create_tooltip(btn_globe, f"Copy active box text & open {eng} web translator")
 
             scratch = self._tag_role(
                 tk.Text(
@@ -715,16 +705,40 @@
             scratch.bind("<Control-Shift-z>", _local_redo)
             scratch.bind("<Control-Shift-Z>", _local_redo)
 
-            self._mtl_drawer_cards[eng] = {
+            card_entry: Dict[str, Any] = {
                 "frame": card,
+                "lbl_engine": lbl_engine,
                 "lbl_status": lbl_status,
                 "btn_refresh": btn_refresh,
                 "btn_apply": btn_apply,
                 "scratchpad": scratch,
             }
+            if btn_globe is not None:
+                card_entry["btn_globe"] = btn_globe
+            self._mtl_drawer_cards[eng] = card_entry
 
         self._mtl_drawer_active_context = None
         self._refresh_mtl_drawer_box()
+
+    def _on_mtl_globe_open(self, engine_name: str) -> None:
+        """Copy active dialogue box text to clipboard (omitted on Box 0) & open official web translator (Q-11)."""
+        url = self._MTL_GLOBE_URLS.get(engine_name)
+        if not url:
+            return
+        active = self._get_mtl_drawer_active_box()
+        text = ""
+        if active is not None:
+            _, box = active
+            text = box.clean_text or ""
+        if text:
+            self.safe_clipboard_set(text)
+            self.show_toast(f"Copied active box text to clipboard — opened {engine_name}")
+        else:
+            self.show_toast(f"No active box text — opened {engine_name}")
+        try:
+            webbrowser.open(url, new=2)
+        except Exception:
+            self.show_toast(f"Failed to open {engine_name} web translator")
 
     def _get_mtl_drawer_active_box(self) -> Optional[Tuple[int, Box]]:
         doc = getattr(self, "current_doc", None)
@@ -919,13 +933,20 @@
                 file_p, doc_id, b_uid, src_hash, req_seq, eng = req_meta[:6]
                 mode_tag = req_meta[6] if len(req_meta) >= 7 else "dialogue"
 
-                # Stale identity guard: discard if document or path changed
+                # Stale identity guard: discard if document, path, openness, or batch generation changed (BUG-03 / BONUS-01)
                 if not self.current_doc or id(self.current_doc) != doc_id:
                     continue
                 if str(self.current_file_path or "") != file_p:
                     continue
+                if file_p and getattr(self, "open_documents", None):
+                    resolved_fp = Path(file_p).resolve()
+                    if resolved_fp not in self.open_documents:
+                        continue
 
                 if mode_tag == "all_script":
+                    batch_gen = req_meta[7] if len(req_meta) >= 8 else None
+                    if batch_gen is not None and batch_gen != getattr(self, "_mtl_all_batch_gen", 0):
+                        continue
                     target_box = None
                     for b in self.current_doc.boxes:
                         if _get_box_uid(b) == b_uid:
@@ -984,11 +1005,12 @@
         except queue.Empty:
             pass
 
-        if self._mtl_drawer_pending > 0 and self.winfo_exists() and not getattr(self, "_destroyed", False):
+        if (self._mtl_drawer_pending > 0 or not self._mtl_drawer_queue.empty()) and self.winfo_exists() and not getattr(self, "_destroyed", False):
             self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
 
     def _on_mtl_drawer_apply_engine(self, engine_name: str) -> bool:
         """Apply a card's scratchpad text to the active box (enforces lock, preserves whitespace)."""
+        self._flush_quick_edit_session(sync_from_widget=False)
         active = self._get_mtl_drawer_active_box()
         if active is None:
             self.show_toast("Select a dialogue box before applying translation.")
@@ -1126,8 +1148,31 @@
             self.txt_mtl_all_scratchpad.insert("1.0", val)
         self.txt_mtl_all_scratchpad.edit_reset()
 
+    def _cancel_mtl_all_batch(self) -> None:
+        """Cooperatively cancel any in-flight All Script Translate All batch and shut down its executor.
+
+        Note: Blocking urllib socket reads already in flight cannot always be forcefully killed
+        mid-flight; pending queued items abort immediately, no new requests start, and any late
+        in-flight reply is discarded by batch_gen/doc_id/req_seq guards on arrival.
+        """
+        self._mtl_all_batch_gen = getattr(self, "_mtl_all_batch_gen", 0) + 1
+        cancel_ev = getattr(self, "_mtl_all_batch_cancel", None)
+        if cancel_ev is not None:
+            try:
+                cancel_ev.set()
+            except Exception:
+                pass
+        executor = getattr(self, "_mtl_all_executor", None)
+        if executor is not None:
+            try:
+                executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+            self._mtl_all_executor = None
+
     def _on_mtl_all_engine_changed(self, _event=None) -> None:
         self._flush_mtl_all_scratchpad()
+        self._cancel_mtl_all_batch()
         self._refresh_mtl_all_script_view()
 
     def _on_mtl_all_list_click(self, event: tk.Event) -> str:
@@ -1307,6 +1352,7 @@
 
     def _on_mtl_all_script_apply_selected(self) -> bool:
         """Apply scratchpad text to the selected box by box.uid (enforces lock, preserves whitespace)."""
+        self._flush_quick_edit_session(sync_from_widget=False)
         self._flush_mtl_all_scratchpad()
         doc = getattr(self, "current_doc", None)
         if not doc or not doc.boxes:
@@ -1355,111 +1401,4 @@
         self._update_views()
         self.show_toast(f"✓ Applied translation to Box {b_idx + 1}")
         return True
-
-    def _on_mtl_all_script_translate_all(self) -> None:
-        """Batch-translate all unlocked, non-empty boxes using the selected engine."""
-        doc = getattr(self, "current_doc", None)
-        if not doc or not doc.boxes:
-            self.show_toast("Open a story document to translate.")
-            return
-        eng = self.var_mtl_all_engine.get()
-
-        if eng in self._MTL_DRAWER_PAID_ENGINES:
-            uncached_count = 0
-            for idx, box in enumerate(doc.boxes):
-                if self.is_box_locked(idx) or self._is_mtl_empty_or_punct(box.clean_text):
-                    continue
-                if (eng, _hash_mtl_source(box.clean_text)) not in self._mtl_drawer_cache:
-                    uncached_count += 1
-            if uncached_count > 0:
-                ok = messagebox.askyesno(
-                    "Confirm Paid API Batch Call",
-                    f"Translate All will call paid API '{eng}' for {uncached_count} uncached box(es).\n\nContinue?",
-                    parent=self,
-                )
-                if not ok:
-                    return
-
-        for idx, box in enumerate(doc.boxes):
-            self._dispatch_mtl_all_box(idx, box, eng, bypass_cache=False)
-
-        self._refresh_mtl_all_script_view(preserve_scroll=True)
-
-    def _on_mtl_all_script_apply_all(self) -> int:
-        """Apply all ready/edited translations to unlocked boxes in one Undo batch."""
-        self._flush_mtl_all_scratchpad()
-        doc = getattr(self, "current_doc", None)
-        if not doc or not doc.boxes:
-            self.show_toast("Open a story document first.")
-            return 0
-        eng = self.var_mtl_all_engine.get()
-
-        candidates: List[Tuple[Any, str]] = []
-        for idx, box in enumerate(doc.boxes):
-            if self.is_box_locked(idx):
-                continue
-            b_uid = _get_box_uid(box)
-            ctx = self._mtl_all_ctx_key(b_uid, eng)
-            st = self._mtl_all_statuses.get(ctx)
-            if st in ("locked", "translating", "error"):
-                continue
-            tr_text = self._mtl_all_results.get(ctx)
-            if tr_text is None:
-                src_hash = _hash_mtl_source(box.clean_text)
-                if (eng, src_hash) in self._mtl_drawer_cache:
-                    tr_text = self._mtl_drawer_cache[(eng, src_hash)]
-            if tr_text is None or tr_text == "":
-                continue
-            candidates.append((b_uid, tr_text))
-
-        if not candidates:
-            self.show_toast("No ready translations to apply.")
-            return 0
-
-        applied_count = 0
-        self.undo_journal.begin_batch("MTL Apply All")
-        try:
-            for b_uid, new_text in candidates:
-                found = self._find_box_index_by_uid(b_uid)
-                if found is None:
-                    continue
-                b_idx, old_box = found
-                if self.is_box_locked(b_idx):
-                    continue
-                old_sp = old_box.speaker
-                old_tx = old_box.clean_text
-                old_segs = [s.text for s in old_box.segs]
-                try:
-                    doc.inject_box(b_idx, old_sp, new_text)
-                except Exception as exc:
-                    self.logger.exception(f"MTL Apply All failed for box {b_idx}:", exc)
-                    continue
-                new_segs = [s.text for s in doc.boxes[b_idx].segs]
-                self.undo_journal.record(
-                    BoxEditDelta(
-                        box_index=b_idx,
-                        old_speaker=old_sp,
-                        new_speaker=old_sp,
-                        old_text=old_tx,
-                        new_text=new_text,
-                        file_path=str(self.current_file_path) if self.current_file_path else "",
-                        box_uid=b_uid,
-                        source="mtl",
-                        old_seg_texts=old_segs,
-                        new_seg_texts=new_segs,
-                    )
-                )
-                self._modified_boxes.add(b_idx)
-                applied_count += 1
-        finally:
-            self.undo_journal.end_batch()
-
-        if applied_count > 0:
-            self._mark_document_dirty(self.current_file_path)
-            self._dirty_state_changed()
-            self._update_views()
-            self.show_toast(f"✓ Applied {eng} translations to {applied_count} box(es)")
-        else:
-            self.show_toast("No translations were applied.")
-        return applied_count
 

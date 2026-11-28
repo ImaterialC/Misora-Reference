@@ -1,683 +1,12 @@
-# misora.py PART 06/12 | ORIG L7164-L8651/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L7164:MisoraApp._get_card_text_widget, L7180:MisoraApp._install_shortcuts_bindtag, L7189:MisoraApp._on_misora_shortcut, L7312:MisoraApp._show_csif_paste_chooser, L7453:MisoraApp._handle_editor_csif_paste, L7471:MisoraApp._bind_shortcuts, L7531:MisoraApp._toggle_continuous_shortcut, L7535:MisoraApp._on_ctrl_h, L7540:MisoraApp._on_ctrl_f, L7545:MisoraApp._on_ctrl_shift_f, L7553:MisoraApp._flush_active_widget, L7603:MisoraApp.open_file, L7823:MisoraApp._update_empty_state_visibility, L7837:MisoraApp._update_views, L8005:MisoraApp._update_raw_view, L8043:MisoraApp._sync_raw_edit_buttons, L8067:MisoraApp._exit_raw_edit_mode, L8077:MisoraApp.on_enter_raw_edit_mode, L8093:MisoraApp.on_cancel_raw_edit_mode, L8099:MisoraApp._parse_and_validate_raw_v2, L8179:MisoraApp._remap_locks_and_jp_keys, L8212:MisoraApp.on_apply_raw_commands, L8306:MisoraApp._flush_continuous_card_edits, L8373:MisoraApp._on_card_text_edited, L8447:MisoraApp._on_card_focus_in, L8460:MisoraApp._clear_card_registry, L8476:MisoraApp._highlight_active_card_header, L8498:MisoraApp._sync_header_controls_for_card, L8532:MisoraApp._copy_single_card_dialogue, L8540:MisoraApp._card_shortcut_wrap, L8552:MisoraApp._highlight_ngui_tags_for_widget, L8566:MisoraApp.on_copy_script, L8581:MisoraApp._on_cont_mousewheel, L8589:MisoraApp._resize_cont_canvas, L8598:MisoraApp._on_toggle_select_box_mode, L8611:MisoraApp._update_dialogue_select_box_ui, L8627:MisoraApp._on_dialogue_box_sel_toggle, L8637:MisoraApp._on_toggle_pin_speaker
-
-    def _get_card_text_widget(self, box_idx: int) -> "tk.Text":
-        """Return the card Text widget for box_idx if it exists, else txt_dialogue fallback (S4).
-
-        Guards with winfo_exists() before returning the card widget to avoid stale references
-        (STALE-CARD-REGISTRY / Rule 3 widget aliasing guard).
-        """
-        if hasattr(self, "_card_widgets") and box_idx in self._card_widgets:
-            w = self._card_widgets[box_idx].get("txt")
-            if w is not None:
-                try:
-                    if w.winfo_exists():
-                        return w
-                except Exception:
-                    pass
-        return self.txt_dialogue
-
-    def _install_shortcuts_bindtag(self, widget: tk.Widget) -> None:
-        """Install MisoraShortcuts as the FIRST bindtag on an editor widget (Rule 12)."""
-        try:
-            current_tags = list(widget.bindtags())
-            if "MisoraShortcuts" not in current_tags:
-                widget.bindtags(("MisoraShortcuts",) + tuple(current_tags))
-        except Exception:
-            pass
-
-    def _on_misora_shortcut(self, event: tk.Event) -> Optional[str]:
-        """Central shortcut dispatcher on the MisoraShortcuts bindtag (Rule 12)."""
-        # 1. Skip if modal grab is active (unless it's self)
-        current_grab = self.grab_current()
-        if current_grab is not None and current_grab != self:
-            return None
-
-        # 2. Skip IME composition / dead keys / empty keysyms
-        keysym = getattr(event, "keysym", "")
-        if not keysym or keysym.startswith("dead_") or keysym in ("Next_Virtual_Key", "VoidSymbol"):
-            return None
-
-        key_lower = keysym.lower()
-        state = getattr(event, "state", 0)
-
-        # Modifier bitmasks (Windows Tkinter standard):
-        # Shift: 0x0001
-        # CapsLock: 0x0002 (mask out)
-        # Control: 0x0004
-        # Alt: 0x0008 (Mod1) or 0x0020 (Mod3)
-        # NumLock: 0x0100 (mask out)
-        is_shift = bool(state & 0x0001)
-        is_ctrl = bool(state & 0x0004)
-        is_alt = bool((state & 0x0008) or (state & 0x0020))
-
-        # 3. Handle explicit Ctrl+Alt application accelerators (X/C/V/A), protect all other keys for AltGr
-        if is_ctrl and is_alt:
-            if not is_shift:
-                if key_lower == "x":
-                    self.on_box_cut()
-                    return "break"
-                elif key_lower == "c":
-                    self.on_box_copy()
-                    return "break"
-                elif key_lower == "v":
-                    self.on_box_paste()
-                    return "break"
-                elif key_lower == "a":
-                    self.on_select_whole_story()
-                    return "break"
-            return None
-
-        # 4. Standard Ctrl+C / Ctrl+X / Ctrl+A: let native widget handlers process them
-        if is_ctrl and not is_shift and not is_alt:
-            if key_lower in ("c", "x", "a"):
-                return None
-
-        # 5. Ctrl+V in editor widget: CSIF detection
-        if is_ctrl and not is_shift and not is_alt and key_lower == "v":
-            clip_text = self.safe_clipboard_get()
-            if clip_text and sniff_format(clip_text) == "csif":
-                w = event.widget if isinstance(event.widget, tk.Widget) else self._get_active_text_widget()
-                self._handle_editor_csif_paste(w, clip_text)
-                return "break"
-            return None  # Let standard paste proceed
-
-        # 6. Whitelisted Application Shortcuts (return "break" on match)
-        if is_ctrl and not is_alt:
-            if not is_shift:
-                if key_lower == "h":
-                    self.on_show_replace()
-                    return "break"
-                elif key_lower == "s":
-                    self.on_save()
-                    return "break"
-                elif key_lower == "o":
-                    self.on_open_file()
-                    return "break"
-                elif key_lower == "f":
-                    self.on_show_find()
-                    return "break"
-                elif key_lower == "n":
-                    self.on_box_new()
-                    return "break"
-                elif key_lower == "z":
-                    self.on_undo()
-                    return "break"
-                elif key_lower == "y":
-                    self.on_redo()
-                    return "break"
-                elif key_lower == "t":
-                    self.on_open_translator_assistant()
-                    return "break"
-                elif key_lower == "r":
-                    self.on_insert_ruby()
-                    return "break"
-                elif key_lower == "b":
-                    self._shortcut_wrap("[b]", "[/b]")
-                    return "break"
-                elif key_lower == "i":
-                    self._shortcut_wrap("[i]", "[/i]")
-                    return "break"
-                elif key_lower == "u":
-                    self._shortcut_wrap("[u]", "[/u]")
-                    return "break"
-                elif key_lower == "p":
-                    self.on_insert_playername()
-                    return "break"
-                elif key_lower == "l":
-                    self.on_toggle_lock_current_box()
-                    return "break"
-            else:  # is_shift
-                if key_lower == "z":
-                    self.on_redo()
-                    return "break"
-                elif key_lower == "c":
-                    self.on_copy_script()
-                    return "break"
-                elif key_lower == "v":
-                    self.on_paste_cross_box()
-                    return "break"
-                elif key_lower == "t":
-                    self.on_copy_ai_prompt()
-                    return "break"
-                elif key_lower == "i":
-                    self.on_import_script()
-                    return "break"
-                elif key_lower == "e":
-                    self.on_export_script()
-                    return "break"
-
-        return None
-
-    def _show_csif_paste_chooser(self, clip_text: str) -> Optional[str]:
-        """Display modal 4-way chooser dialog when CSIF content is pasted into an editor (Part C.4)."""
-        t = self.theme
-        dlg = tk.Toplevel(self)
-        dlg.title("CSIF Script Detected")
-        dlg.transient(self)
-        dlg.resizable(False, False)
-        dlg.configure(bg=t["bg_panel"])
-
-        choice: List[Optional[str]] = [None]
-
-        def _choose(val: Optional[str]) -> None:
-            choice[0] = val
-            try:
-                dlg.grab_release()
-            except Exception:
-                pass
-            dlg.destroy()
-
-        parsed = parse(clip_text)
-        block_count = len(parsed.blocks)
-        first_sp = ", ".join(
-            (b.speaker if b.speaker else "Narration") for b in parsed.blocks[:3]
-        )
-        if block_count > 3:
-            first_sp += f", ... (+{block_count - 3} more)"
-
-        frame = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=14)
-        frame.pack(fill="both", expand=True)
-
-        lbl_hdr = tk.Label(
-            frame,
-            text="Misora CSIF Script Detected in Clipboard",
-            font=("Segoe UI", 11, "bold"),
-            fg=t["misora_pink"],
-            bg=t["bg_panel"],
-        )
-        lbl_hdr.pack(anchor="w", pady=(0, 6))
-
-        info_txt = (
-            f"The clipboard contains {block_count} structured dialogue block(s).\n"
-            f"Speakers: {first_sp}\n\n"
-            f"Please choose how you would like to apply this clipboard content:"
-        )
-        lbl_info = tk.Label(
-            frame,
-            text=info_txt,
-            font=("Segoe UI", 9),
-            fg=t["fg_text"],
-            bg=t["bg_panel"],
-            justify="left",
-        )
-        lbl_info.pack(anchor="w", pady=(0, 12))
-
-        btn_box = tk.Frame(frame, bg=t["bg_panel"])
-        btn_box.pack(fill="x", pady=(4, 0))
-
-        btn_ins = tk.Button(
-            btn_box,
-            text="📥 Insert as New Boxes",
-            font=("Segoe UI", 9, "bold"),
-            bg=t["highlight_bg"],
-            fg=best_contrast_fg(t["highlight_bg"]),
-            relief="raised",
-            bd=1,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=lambda: _choose("insert"),
-        )
-        btn_ins.pack(fill="x", pady=2)
-
-        btn_rep = tk.Button(
-            btn_box,
-            text="🔄 Paste Across Boxes (Replace)",
-            font=("Segoe UI", 9),
-            bg=t["bg_editor"],
-            fg=t["fg_text"],
-            relief="raised",
-            bd=1,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=lambda: _choose("replace"),
-        )
-        btn_rep.pack(fill="x", pady=2)
-
-        btn_txt = tk.Button(
-            btn_box,
-            text="📝 Paste as Plain Text",
-            font=("Segoe UI", 9),
-            bg=t["bg_editor"],
-            fg=t["fg_text"],
-            relief="raised",
-            bd=1,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=lambda: _choose("text"),
-        )
-        btn_txt.pack(fill="x", pady=2)
-
-        btn_cancel = tk.Button(
-            btn_box,
-            text="❌ Cancel",
-            font=("Segoe UI", 9),
-            bg=t["bg_panel"],
-            fg=t["fg_muted"],
-            relief="groove",
-            bd=1,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            command=lambda: _choose(None),
-        )
-        btn_cancel.pack(fill="x", pady=(4, 0))
-
-        dlg.bind("<Escape>", lambda e: _choose(None))
-        dlg.protocol("WM_DELETE_WINDOW", lambda: _choose(None))
-
-        dlg.update_idletasks()
-        try:
-            pw = self.winfo_width()
-            ph = self.winfo_height()
-            px = self.winfo_rootx()
-            py = self.winfo_rooty()
-            dw = dlg.winfo_width()
-            dh = dlg.winfo_height()
-            dlg.geometry(f"+{px + max(0, (pw - dw) // 2)}+{py + max(0, (ph - dh) // 2)}")
-        except Exception:
-            pass
-
-        try:
-            dlg.grab_set()
-            dlg.focus_set()
-            self.wait_window(dlg)
-        except Exception:
-            pass
-
-        return choice[0]
-
-    def _handle_editor_csif_paste(self, widget: tk.Widget, clip_text: str) -> None:
-        """Show 4-way chooser dialog when CSIF content is pasted into an editor (Part C.4)."""
-        res = self._show_csif_paste_chooser(clip_text)
-        if res == "insert":
-            self.on_box_paste(confirm=False)
-        elif res == "replace":
-            self.on_paste_cross_box()
-        elif res == "text":
-            if isinstance(widget, tk.Text) and widget.winfo_exists():
-                try:
-                    sel = widget.tag_ranges("sel")
-                    if sel:
-                        widget.delete(sel[0], sel[1])
-                except Exception:
-                    pass
-                widget.insert(tk.INSERT, clip_text)
-                self._commit_widget_edit(widget)
-
-    def _bind_shortcuts(self) -> None:
-        self.bind_class("MisoraShortcuts", "<KeyPress>", self._on_misora_shortcut)
-        for w in (
-            getattr(self, "txt_dialogue", None),
-            getattr(self, "entry_speaker", None),
-            getattr(self, "txt_continuous", None),
-            getattr(self, "txt_box0_summary", None),
-            getattr(self, "entry_box0_title", None),
-            getattr(self, "entry_box0_subtitle", None),
-        ):
-            if w is not None:
-                self._install_shortcuts_bindtag(w)
-
-        self.bind("<Control-o>", lambda e: self.on_open_file())
-        self.bind("<Control-O>", lambda e: self.on_open_folder())
-        self.bind("<Control-s>", lambda e: self.on_save())
-        self.bind("<Control-q>", lambda e: self._on_app_exit())
-        self.bind("<Control-r>", lambda e: self.on_insert_ruby())
-        self.bind("<Control-R>", lambda e: self.on_insert_ruby())
-        self.bind("<Control-p>", lambda e: self.on_insert_playername())
-        self.bind_all("<Control-f>", self._on_ctrl_f)
-        self.bind_all("<Control-F>", self._on_ctrl_shift_f)
-        self.bind_all("<Control-h>", self._on_ctrl_h)
-        self.bind_all("<Control-H>", self._on_ctrl_h)
-        self.bind("<Control-z>", lambda e: self.on_undo())
-        self.bind("<Control-y>", lambda e: self.on_redo())
-        self.bind("<Control-Shift-Z>", lambda e: self.on_redo())
-        self.bind("<Control-Shift-z>", lambda e: self.on_redo())
-        self.bind("<Control-comma>", lambda e: self._toggle_side_drawer("customize"))
-        self.bind("<F1>", lambda e: self._toggle_side_drawer("glossary"))
-        self.bind("<F5>", lambda e: self.on_reload())
-        self.bind("<F9>", lambda e: self.on_launch_datamine())
-        self.bind("<F12>", lambda e: self._toggle_console_shortcut())
-        self.bind("<Alt-Left>", lambda e: self.on_prev_box())
-        self.bind("<Alt-Right>", lambda e: self.on_next_box())
-        self.bind("<Alt-Up>", lambda e: self.on_prev_box())
-        self.bind("<Alt-Down>", lambda e: self.on_next_box())
-        self.bind("<Control-t>", lambda e: self.on_open_translator_assistant())
-        self.bind("<Control-Shift-T>", lambda e: self.on_copy_ai_prompt())
-        self.bind("<Control-Shift-t>", lambda e: self.on_copy_ai_prompt())
-        self.bind("<Control-Shift-C>", lambda e: self.on_copy_script())
-        self.bind("<Control-Shift-c>", lambda e: self.on_copy_script())
-        self.bind("<Control-Shift-V>", lambda e: self.on_paste_cross_box())
-        self.bind("<Control-Shift-v>", lambda e: self.on_paste_cross_box())
-        self.bind("<Control-Shift-I>", lambda e: self.on_import_script())
-        self.bind("<Control-Shift-i>", lambda e: self.on_import_script())
-        self.bind("<Control-Shift-E>", lambda e: self.on_export_script())
-        self.bind("<Control-Shift-e>", lambda e: self.on_export_script())
-        self.bind("<Control-l>", lambda e: self.on_toggle_lock_current_box())
-        self.bind("<Control-L>", lambda e: self.on_toggle_lock_current_box())
-        self.bind("<Control-Alt-x>", lambda e: self.on_box_cut())
-        self.bind("<Control-Alt-X>", lambda e: self.on_box_cut())
-        self.bind("<Control-Alt-c>", lambda e: self.on_box_copy())
-        self.bind("<Control-Alt-C>", lambda e: self.on_box_copy())
-        self.bind("<Control-Alt-v>", lambda e: self.on_box_paste())
-        self.bind("<Control-Alt-V>", lambda e: self.on_box_paste())
-        self.bind("<Control-Alt-a>", lambda e: self.on_select_whole_story())
-        self.bind("<Control-Alt-A>", lambda e: self.on_select_whole_story())
-        self.bind("<F8>", lambda e: self.on_translate_current_box())
-
-    def _toggle_continuous_shortcut(self) -> None:
-        self.var_continuous_view.set(not self.var_continuous_view.get())
-        self._on_toggle_continuous_view()
-
-    def _on_ctrl_h(self, _e: Optional[tk.Event] = None) -> str:
-        """Bind_all handler for Ctrl+H (Find & Replace bar) returning 'break' (HYG-07)."""
-        self.on_show_replace()
-        return "break"
-
-    def _on_ctrl_f(self, _e: Optional[tk.Event] = None) -> str:
-        """Bind_all handler for Ctrl+F (Find bar) returning 'break'."""
-        self.on_show_find()
-        return "break"
-
-    def _on_ctrl_shift_f(self, _e: Optional[tk.Event] = None) -> str:
-        """Bind_all handler for Ctrl+Shift+F (Find in files) returning 'break'."""
-        self.on_show_find_in_files()
-        return "break"
-
-    # -------------------------------------------------------------------------
-    # Document Loading & Box Display (Page Mode + Continuous Stream Mode)
-    # -------------------------------------------------------------------------
-    def _flush_active_widget(self) -> bool:
-        """Explicitly resolve the active editor widget and commit any pending edits (S1/S3).
-
-        Returns True if flushed cleanly or no active widget, False on commit failure.
-        """
-        if getattr(self, "current_file_path", None) is None:
-            return True
-
-        widget = None
-        is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-        cards = getattr(self, "_card_widgets", {})
-
-        if is_cont:
-            if getattr(self, "is_box0_active", False) and -1 in cards:
-                candidate = cards[-1].get("txt")
-                if candidate is not None and candidate.winfo_exists():
-                    widget = candidate
-            elif getattr(self, "current_box_idx", -1) in cards:
-                candidate = cards[self.current_box_idx].get("txt")
-                if candidate is not None and candidate.winfo_exists():
-                    widget = candidate
-            elif getattr(self, "current_doc", None) is None:
-                candidate = getattr(self, "txt_continuous", None)
-                if candidate is not None and candidate.winfo_exists():
-                    widget = candidate
-        else:
-            if getattr(self, "is_box0_active", False):
-                candidate = getattr(self, "txt_box0_summary", None)
-                if candidate is not None and candidate.winfo_exists():
-                    widget = candidate
-            else:
-                candidate = getattr(self, "txt_dialogue", None)
-                if candidate is not None and candidate.winfo_exists():
-                    widget = candidate
-
-        if widget is not None:
-            try:
-                self._commit_widget_edit(widget)
-            except Exception as e:
-                self.logger.exception("Failed to flush pending edit:", e)
-                messagebox.showerror("Edit Commit Error", f"Could not preserve the current edit:\n{e}")
-                return False
-
-        try:
-            if hasattr(self, "focus_get") and self.focus_get() == getattr(self, "entry_speaker", None):
-                self._commit_speaker_edit()
-        except Exception:
-            pass
-        return True
-
-    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> None:
-        """Open and display a .unity3d bundle or plain-text script file."""
-        file_path = Path(file_path).resolve()
-        if not file_path.is_file():
-            self.logger.error("File I/O", f"Cannot find file: {file_path}")
-            messagebox.showerror("File Error", f"Cannot find file: {file_path}")
-            return
-
-        staged = None
-        ext = file_path.suffix.lower()
-
-        # Cache-hit switches do not need a disk load, but still flush the old
-        # editor context after staging/target resolution succeeds.
-        if not reload_from_disk and file_path in self.open_documents:
-            entry = self.open_documents[file_path]
-            staged = {
-                "kind": "cache",
-                "entry": entry,
-                "doc": entry.get("doc"),
-                "env": entry.get("env"),
-                "obj": entry.get("obj"),
-                "is_bundle": entry.get("is_bundle", False),
-                "dirty": entry.get("dirty", False),
-                "plain_text": entry.get("plain_text", ""),
-                "status": f"Switched to {file_path.name}",
-            }
-        elif ext in (".unity3d", ".asset"):
-            try:
-                doc, env, obj, asset_name = load_bundle_story(file_path)
-                staged = {
-                    "kind": "bundle",
-                    "doc": doc,
-                    "env": env,
-                    "obj": obj,
-                    "asset_name": asset_name,
-                    "is_bundle": True,
-                    "dirty": False,
-                    "plain_text": "",
-                    "status": (
-                        f"Loaded Bundle: {file_path.name} ({asset_name}) | "
-                        f"Size: {file_path.stat().st_size / 1024:.1f} KB | "
-                        f"{len(doc.boxes)} dialogue boxes"
-                    ),
-                    "cache": {
-                        "doc": doc,
-                        "env": env,
-                        "obj": obj,
-                        "is_bundle": True,
-                        "dirty": False,
-                        "plain_text": "",
-                        "boxes_count": len(doc.boxes),
-                    },
-                }
-            except Exception as e:
-                self.logger.exception(f"Failed to open bundle '{file_path.name}':", e)
-                messagebox.showerror("Bundle Load Error", f"Failed to open '{file_path.name}':\n{e}")
-                return
-        else:
-            try:
-                decoded = read_text_file_strictly(file_path)
-                content = decoded.text
-                if content.startswith("#!priconne-story"):
-                    doc = StoryDocument.from_v2_text(content)
-                    staged = {
-                        "kind": "v2",
-                        "doc": doc,
-                        "env": None,
-                        "obj": None,
-                        "is_bundle": False,
-                        "dirty": False,
-                        "plain_text": "",
-                        "status": f"Loaded Script: {file_path.name} | {len(doc.boxes)} dialogue boxes",
-                        "cache": {
-                            "doc": doc,
-                            "env": None,
-                            "obj": None,
-                            "is_bundle": False,
-                            "dirty": False,
-                            "plain_text": "",
-                            "boxes_count": len(doc.boxes),
-                            "encoding": decoded.encoding,
-                            "has_bom": decoded.has_bom,
-                            "newline": decoded.newline,
-                        },
-                    }
-                else:
-                    staged = {
-                        "kind": "text",
-                        "doc": None,
-                        "env": None,
-                        "obj": None,
-                        "is_bundle": False,
-                        "dirty": False,
-                        "plain_text": content,
-                        "status": f"Opened Text File: {file_path.name}",
-                        "cache": {
-                            "doc": None,
-                            "env": None,
-                            "obj": None,
-                            "is_bundle": False,
-                            "dirty": False,
-                            "plain_text": content,
-                            "boxes_count": 0,
-                            "encoding": decoded.encoding,
-                            "has_bom": decoded.has_bom,
-                            "newline": decoded.newline,
-                        },
-                    }
-            except Exception as e:
-                self.logger.exception(f"Failed to read '{file_path.name}':", e)
-                messagebox.showerror("File Load Error", f"Failed to read '{file_path.name}':\n{e}")
-                return
-
-        # Flush the previous context only after the target is ready. Resolve
-        # the actual editor widget explicitly; focus must not decide this switch.
-        if not self._flush_active_widget():
-            return
-
-        self._save_active_document_state()
-        self._exit_raw_edit_mode(refresh=False)
-
-        doc = staged["doc"]
-        is_bundle = staged["is_bundle"]
-        plain_text = staged["plain_text"]
-
-        self.current_file_path = file_path
-        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
-            self.undo_journal.set_active_file(str(file_path))
-        self.current_doc = doc
-        self.current_unity_env = staged["env"]
-        self.current_text_obj = staged["obj"]
-        self.is_bundle_file = is_bundle
-        self._plain_text_content = plain_text
-
-        if staged["kind"] == "cache":
-            entry = staged["entry"]
-            self.is_dirty = bool(entry.get("dirty", False))
-            self.current_box_idx = int(entry.get("current_box_idx", 0))
-            self.is_box0_active = bool(entry.get("is_box0_active", False))
-            self._locked_box_uids = set(entry.get("locked_box_uids", set()))
-            self._modified_box_uids = set(entry.get("modified_box_uids", set()))
-            self._original_jp_by_uid = dict(entry.get("original_jp_by_uid", {}))
-        else:
-            self.current_box_idx = 0
-            self.is_box0_active = False
-            self.is_dirty = staged["dirty"]
-            self._locked_box_uids = set()
-            self._modified_box_uids = set()
-            self._original_jp_by_uid = (
-                {_get_box_uid(b): b.clean_text for b in doc.boxes if _get_box_uid(b) is not None}
-                if doc is not None and doc.boxes
-                else {}
-            )
-            staged_cache = staged.get("cache")
-            if staged_cache is not None:
-                staged_cache["current_box_idx"] = 0
-                staged_cache["is_box0_active"] = False
-                staged_cache["locked_box_uids"] = set()
-                staged_cache["modified_box_uids"] = set()
-                staged_cache["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-
-        if doc is not None and doc.boxes:
-            self.current_box_idx = max(0, min(self.current_box_idx, len(doc.boxes) - 1))
-            self._locked_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
-            self._modified_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
-            self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(doc.boxes)}
-            for b in doc.boxes:
-                b_uid = _get_box_uid(b)
-                if b_uid is not None:
-                    if b_uid not in self._original_jp_by_uid:
-                        self._original_jp_by_uid[b_uid] = b.clean_text
-                    if hasattr(self, "sync_manager"):
-                        self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
-        else:
-            self.current_box_idx = 0
-            self._locked_boxes = set()
-            self._modified_boxes = set()
-            self._original_box_texts = {}
-
-        if hasattr(self, "recent_files"):
-            if file_path in self.recent_files:
-                self.recent_files.remove(file_path)
-        else:
-            self.recent_files = []
-        self.recent_files.insert(0, file_path)
-        self.recent_files = self.recent_files[:15]
-        self.last_opened_dir = file_path.parent
-        self.title(f"Misora Editor - {file_path.name}")
-
-        if staged["kind"] == "cache":
-            entry = staged["entry"]
-            self.is_dirty = bool(entry.get("dirty", False))
-        else:
-            # Dispose prior UnityPy environment and clear prior entry on reload (BUG-34)
-            if reload_from_disk and file_path in self.open_documents:
-                prior_entry = self.open_documents.get(file_path)
-                if isinstance(prior_entry, dict):
-                    if prior_entry.get("env"):
-                        dispose_unity_env(prior_entry["env"])
-                    prior_entry.clear()
-            self.open_documents[file_path] = staged["cache"]
-            # Record a fresh saved-state checkpoint for newly loaded documents
-            self._record_saved_checkpoint(file_path, staged.get("doc"), staged.get("plain_text", ""))
-
-        if refresh_ui:
-            self._update_views()
-            self._dirty_state_changed()
-            self._sync_edit_menu_states()
-            self.lbl_status.config(text=staged["status"])
-
-        if staged["kind"] == "bundle":
-            self.logger.info(
-                "File I/O",
-                f"Opened bundle '{file_path}' (asset={staged['asset_name']}, boxes={len(doc.boxes)})",
-            )
-        elif staged["kind"] == "v2":
-            self.logger.info("File I/O", f"Opened v2 script '{file_path}' (boxes={len(doc.boxes)})")
-        elif staged["kind"] == "text":
-            self.logger.info("File I/O", f"Opened plain text file '{file_path}' ({len(plain_text)} chars)")
-
-    def _update_empty_state_visibility(self) -> None:
-        """Show centered empty-state frame when 0 documents are open; hide when >=1 document opens."""
-        has_docs = bool(self.open_documents) or bool(self.current_doc) or bool(self.current_file_path)
-        if not has_docs:
-            if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_ismapped():
-                self.gd_scroll_wrap.pack_forget()
-            if hasattr(self, "empty_state_frame") and not self.empty_state_frame.winfo_ismapped():
-                self.empty_state_frame.pack(fill="both", expand=True, padx=4, pady=(0, 4))
-        else:
-            if hasattr(self, "empty_state_frame") and self.empty_state_frame.winfo_ismapped():
-                self.empty_state_frame.pack_forget()
-            if hasattr(self, "gd_scroll_wrap") and not self.gd_scroll_wrap.winfo_ismapped():
-                self.gd_scroll_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+# misora.py PART 08/17 | ORIG L9877-L11364/24004 | SHA:cae07e6eef41
+# SYMS: L9877:MisoraApp._update_views, L10068:MisoraApp._update_raw_view, L10106:MisoraApp._sync_raw_edit_buttons, L10130:MisoraApp._exit_raw_edit_mode, L10140:MisoraApp.on_enter_raw_edit_mode, L10156:MisoraApp.on_cancel_raw_edit_mode, L10162:MisoraApp._parse_and_validate_raw_v2, L10242:MisoraApp._remap_locks_and_jp_keys, L10275:MisoraApp.on_apply_raw_commands, L10370:MisoraApp._flush_continuous_card_edits, L10438:MisoraApp._on_card_text_edited, L10515:MisoraApp._on_card_focus_in, L10528:MisoraApp._clear_card_registry, L10573:MisoraApp._highlight_active_card_header, L10595:MisoraApp._sync_header_controls_for_card, L10632:MisoraApp._copy_single_card_dialogue, L10640:MisoraApp._card_shortcut_wrap, L10652:MisoraApp._highlight_ngui_tags_for_widget, L10666:MisoraApp.on_copy_script, L10681:MisoraApp._on_cont_mousewheel, L10689:MisoraApp._resize_cont_canvas, L10698:MisoraApp._on_toggle_select_box_mode, L10715:MisoraApp._update_select_all_boxes_ui, L10741:MisoraApp._on_select_all_boxes, L10754:MisoraApp._on_deselect_all_boxes, L10765:MisoraApp._update_dialogue_select_box_ui, L10784:MisoraApp._on_dialogue_box_sel_toggle, L10794:MisoraApp._reset_speaker_pin, L10806:MisoraApp._on_toggle_pin_speaker, L10828:MisoraApp.on_select_whole_story, L10849:MisoraApp.on_text_cut, L10863:MisoraApp.on_text_copy, L10873:MisoraApp.on_text_paste, L10886:MisoraApp._push_undo, L10894:MisoraApp._mark_document_dirty, L10908:MisoraApp._build_window_title, L10936:MisoraApp._dirty_state_changed, L10960:MisoraApp._record_saved_checkpoint, L10982:MisoraApp._evaluate_checkpoints_for_op, L11044:MisoraApp._sync_clean_view_to_current_box, L11087:MisoraApp.on_box_new, L11124:MisoraApp.on_box_copy, L11152:MisoraApp.on_box_cut, L11193:MisoraApp._clone_box_snapshot, L11205:MisoraApp._show_box_paste_mode_dialog
 
     def _update_views(self) -> None:
         """Update Game Display View (Page or Continuous, Raw or Compiled Preview) and Raw AST View."""
         self._update_empty_state_visibility()
+        self._sync_preview_toggle_availability()
         self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
         if hasattr(self, "_sync_raw_edit_buttons"):
             self._sync_raw_edit_buttons()
         compiled = self.var_preview_compiled.get()
@@ -718,6 +47,8 @@
             finally:
                 self.txt_raw.config(state="disabled")
             self._refresh_mtl_drawer_box()
+            if hasattr(self, "_refresh_quick_edit_pane"):
+                self._refresh_quick_edit_pane()
             return
 
         if not self.current_doc.boxes:
@@ -736,6 +67,8 @@
             self.lbl_box_counter.config(text="Box: 0 / 0")
             self._auto_resize_dialogue_box()
             self._refresh_mtl_drawer_box()
+            if hasattr(self, "_refresh_quick_edit_pane"):
+                self._refresh_quick_edit_pane()
             return
 
         if self.is_box0_active:
@@ -777,6 +110,9 @@
                     self.gd_canvas.yview_moveto(0.0)
 
                 self._update_raw_view()
+                self._update_char_overflow_indicator()
+                if hasattr(self, "_refresh_quick_edit_pane"):
+                    self._refresh_quick_edit_pane()
                 if hasattr(self, "_translator_dialog") and self._translator_dialog and self._translator_dialog.winfo_exists():
                     self._translator_dialog.refresh_box()
                 return
@@ -802,14 +138,24 @@
         if hasattr(self, "btn_speaker_dropdown"):
             self.btn_speaker_dropdown.config(state="normal")
         self.speaker_var.set(box.speaker)
+        self._speaker_ac_user_typed = False
         self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total_boxes}")
-        self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+        if hasattr(self, "lbl_voice_cue"):
+            self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+        if hasattr(self, "lbl_segs_badge"):
+            self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
 
-        if hasattr(self, "btn_lock_box"):
+        if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
             is_locked = self.current_box_idx in self._locked_boxes
+            lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
+            lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
             self.btn_lock_box.config(
                 text="🔒" if is_locked else "🔓",
-                bg=self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
+                bg=lock_bg,
+                fg=lock_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
             )
 
         if hasattr(self, "btn_prev"):
@@ -830,6 +176,7 @@
             self.txt_dialogue.config(state="normal")
             self.txt_dialogue.delete("1.0", tk.END)
             self.txt_dialogue.insert("1.0", box.clean_text)
+            self.txt_dialogue.edit_modified(False)
             self._highlight_ngui_tags()
             self._highlight_dialogue_matches()
             self._highlight_secret_whitespace(self.txt_dialogue)
@@ -838,7 +185,10 @@
             self._auto_resize_dialogue_box()
 
         self._update_raw_view()
+        self._update_char_overflow_indicator()
         self._refresh_mtl_drawer_box()
+        if hasattr(self, "_refresh_quick_edit_pane"):
+            self._refresh_quick_edit_pane()
         if hasattr(self, "_translator_dialog") and self._translator_dialog and self._translator_dialog.winfo_exists():
             self._translator_dialog.refresh_box()
 
@@ -1053,6 +403,7 @@
         """Confirm, validate, and atomically commit whole-file Raw Commands v2 edits (FEAT-11)."""
         if not self.current_doc:
             return
+        self._flush_quick_edit_session()
         confirmed = messagebox.askyesno(
             "Apply Raw Commands",
             "Applying Raw Commands will replace all workspace records for the current document.\n\n"
@@ -1165,6 +516,7 @@
                         self._mark_document_dirty(self.current_file_path)
             return
 
+        self._flush_quick_edit_session()
         if not getattr(self, "_card_widgets", None):
             return
 
@@ -1217,6 +569,7 @@
         if not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
             return False
 
+        self._flush_quick_edit_session()
         new_tx = txt_w.get("1.0", "end-1c")
         box = self.current_doc.boxes[box_idx]
         mutated = False
@@ -1282,6 +635,8 @@
             self.cont_canvas.configure(scrollregion=self.cont_canvas.bbox("all"))
 
         self._highlight_ngui_tags_for_widget(txt_w)
+        if mutated and box_idx == getattr(self, "current_box_idx", -1):
+            self._refresh_quick_edit_pane()
         return mutated
 
     def _on_card_focus_in(self, box_idx: int) -> None:
@@ -1298,12 +653,7 @@
         self._update_raw_view()
 
     def _clear_card_registry(self) -> None:
-        """Destroy and prune all stale card widget references (S4 / STALE-CARD-REGISTRY).
-
-        Safe to call even if widgets are already destroyed. Clears _card_widgets entirely.
-        Must be called whenever the document that produced the cards is unloaded so that
-        destroyed Tk widget references do not persist in the registry (Rule 3 / Rule 11).
-        """
+        """Destroy/prune stale card refs and reset virtualized pool bindings (S4 / S10)."""
         for _b_idx, card_info in list(self._card_widgets.items()):
             card = card_info.get("card")
             try:
@@ -1312,6 +662,40 @@
             except Exception:
                 pass
         self._card_widgets.clear()
+        if hasattr(self, "_as_visible_cards"):
+            self._as_visible_cards.clear()
+        if hasattr(self, "_as_slots"):
+            self._as_slots.clear()
+        if hasattr(self, "_as_slot_offsets"):
+            self._as_slot_offsets.clear()
+        if hasattr(self, "_as_slot_heights"):
+            self._as_slot_heights.clear()
+        self._as_total_height = 0
+        self._as_scroll_y = 0.0
+        for card in getattr(self, "_as_card_pool", []):
+            card.bound_box_idx = None
+            card.bound_box_uid = None
+            try:
+                if card.win_id is not None and hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+                    self.cont_canvas.itemconfigure(card.win_id, state="hidden")
+                if card.txt_body.winfo_exists():
+                    card.txt_body.config(state="normal")
+                    card.txt_body.delete("1.0", tk.END)
+                    card.txt_body.config(state="disabled")
+            except Exception:
+                pass
+        box0 = getattr(self, "_as_box0_card", None)
+        if box0 is not None:
+            try:
+                if box0.win_id is not None and hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+                    self.cont_canvas.itemconfigure(box0.win_id, state="hidden")
+                if box0.txt_summary.winfo_exists():
+                    box0.txt_summary.config(state="normal")
+                    box0.txt_summary.delete("1.0", tk.END)
+                    box0.txt_summary.config(state="disabled")
+            except Exception:
+                pass
+        self._qe_session = None
 
     def _highlight_active_card_header(self, active_idx: int) -> None:
         """Highlight the header background of the active card in Continuous View."""
@@ -1341,8 +725,8 @@
             return
         total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
         if box_idx == -1:
-            if not (self._is_speaker_pinned and self.speaker_var.get()):
-                self.speaker_var.set("")
+            self.speaker_var.set("")
+            self._speaker_ac_user_typed = False
             if hasattr(self, "entry_speaker"):
                 self.entry_speaker.config(state="disabled")
             if hasattr(self, "btn_speaker_dropdown"):
@@ -1359,10 +743,13 @@
                 self.entry_speaker.config(state="normal")
             if hasattr(self, "btn_speaker_dropdown"):
                 self.btn_speaker_dropdown.config(state="normal")
-            if not (self._is_speaker_pinned and self.speaker_var.get()):
-                self.speaker_var.set(box.speaker)
+            self.speaker_var.set(box.speaker)
+            self._speaker_ac_user_typed = False
             self.lbl_box_counter.config(text=f"Box: {box_idx + 1} / {total}")
-            self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+            if hasattr(self, "lbl_voice_cue"):
+                self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+            if hasattr(self, "lbl_segs_badge"):
+                self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
             if hasattr(self, "btn_prev"):
                 can_prev = (box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
                 self.btn_prev.config(state="normal" if can_prev else "disabled")
@@ -1441,12 +828,66 @@
         if not enabled:
             self._selected_boxes.clear()
         if self.var_continuous_view.get():
-            self._render_continuous_view()
+            if self.current_doc and hasattr(self, "_refresh_as_visible_selection_slots"):
+                self._refresh_as_visible_selection_slots()
+            else:
+                self._render_continuous_view()
             if hasattr(self, "cb_dialogue_select") and self.cb_dialogue_select.winfo_exists():
                 self.cb_dialogue_select.pack_forget()
         else:
             self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
         self.show_toast(f"Select Box mode {'enabled' if enabled else 'disabled'}")
+
+    def _update_select_all_boxes_ui(self) -> None:
+        """Idempotently show/hide All/None Box selection buttons across Dialogue & All Script views (Q-10)."""
+        if not (hasattr(self, "btn_select_all_boxes") and hasattr(self, "btn_deselect_all_boxes")):
+            return
+        if not (self.btn_select_all_boxes.winfo_exists() and self.btn_deselect_all_boxes.winfo_exists()):
+            return
+        show = bool(getattr(self, "var_select_box_mode", None) and self.var_select_box_mode.get()) and bool(self.current_doc)
+        if show:
+            anchor = (
+                self.cb_dialogue_select
+                if hasattr(self, "cb_dialogue_select") and self._is_widget_packed(self.cb_dialogue_select)
+                else (self.lbl_gd_title if hasattr(self, "lbl_gd_title") and self.lbl_gd_title.winfo_exists() else None)
+            )
+            if not self._is_widget_packed(self.btn_select_all_boxes):
+                kw: Dict[str, Any] = {"side": "left", "padx": (4, 0)}
+                if anchor is not None:
+                    kw["after"] = anchor
+                self.btn_select_all_boxes.pack(**kw)
+            if not self._is_widget_packed(self.btn_deselect_all_boxes):
+                self.btn_deselect_all_boxes.pack(side="left", padx=(2, 0), after=self.btn_select_all_boxes)
+        else:
+            if self._is_widget_packed(self.btn_select_all_boxes):
+                self.btn_select_all_boxes.pack_forget()
+            if self._is_widget_packed(self.btn_deselect_all_boxes):
+                self.btn_deselect_all_boxes.pack_forget()
+
+    def _on_select_all_boxes(self) -> None:
+        """Select all dialogue boxes (0..N-1), strictly excluding Box 0 (-1) and preserving locks (Q-10)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        self._selected_boxes = set(range(len(self.current_doc.boxes)))
+        if self.var_continuous_view.get():
+            if hasattr(self, "_refresh_as_visible_selection_slots"):
+                self._refresh_as_visible_selection_slots()
+        else:
+            self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast(f"Selected all {len(self.current_doc.boxes)} dialogue boxes")
+
+    def _on_deselect_all_boxes(self) -> None:
+        """Clear all box selections while keeping Translation Lock states untouched (Q-10)."""
+        self._selected_boxes.clear()
+        if self.var_continuous_view.get():
+            if hasattr(self, "_refresh_as_visible_selection_slots"):
+                self._refresh_as_visible_selection_slots()
+        else:
+            self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast("Deselected all boxes")
 
     def _update_dialogue_select_box_ui(self) -> None:
         """Update inline Select Box checkbox in Dialogue view header."""
@@ -1462,7 +903,10 @@
         sel_count = len(self._selected_boxes)
         self.cb_dialogue_select.config(text=f"Select Box #{b_num} ({sel_count} selected)")
         if not self.cb_dialogue_select.winfo_ismapped():
-            self.cb_dialogue_select.pack(side="left", padx=(10, 0))
+            if hasattr(self, "lbl_gd_title") and self.lbl_gd_title.winfo_exists():
+                self.cb_dialogue_select.pack(side="left", padx=(10, 0), after=self.lbl_gd_title)
+            else:
+                self.cb_dialogue_select.pack(side="left", padx=(10, 0))
 
     def _on_dialogue_box_sel_toggle(self) -> None:
         """Toggle selection of current box in Dialogue view."""
@@ -1474,18 +918,574 @@
             self._selected_boxes.discard(b_idx)
         self._update_dialogue_select_box_ui()
 
-    def _on_toggle_pin_speaker(self) -> None:
-        """Toggle persistent speaker pinning across box navigation."""
-        self._is_speaker_pinned = not self._is_speaker_pinned
-        t = self.theme
-        if self._is_speaker_pinned:
-            if hasattr(self, "btn_pin_speaker"):
-                self.btn_pin_speaker.config(bg=t["highlight_bg"], relief="sunken")
-            sp = self.speaker_var.get()
-            self.show_toast(f"📌 Speaker Pinned: '{sp}' locked across navigation")
-        else:
-            if hasattr(self, "btn_pin_speaker"):
-                btn_bg = t.get("bg_editor", "#faf8fe")
-                self.btn_pin_speaker.config(bg=btn_bg, relief="raised")
+    def _reset_speaker_pin(self, notify: bool = False) -> None:
+        """Clear pinned speaker state and restore button visual styling."""
+        was_pinned = bool(getattr(self, "_is_speaker_pinned", False))
+        self._is_speaker_pinned = False
+        self._pinned_speaker_name = None
+        if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+            t = self.theme
+            btn_bg = t.get("bg_panel", "#faf8fe")
+            self.btn_pin_speaker.config(bg=btn_bg, relief="flat")
+        if notify and was_pinned:
             self.show_toast("Speaker Unpinned")
+
+    def _on_toggle_pin_speaker(self) -> None:
+        """Toggle persistent speaker pinning (captures canonical speaker identity; U-02)."""
+        if self._is_speaker_pinned:
+            self._reset_speaker_pin(notify=True)
+            return
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        if getattr(self, "is_box0_active", False):
+            captured = ""
+        elif 0 <= self.current_box_idx < len(self.current_doc.boxes):
+            captured = self.current_doc.boxes[self.current_box_idx].speaker
+        else:
+            captured = ""
+        self._is_speaker_pinned = True
+        self._pinned_speaker_name = captured
+        t = self.theme
+        if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+            self.btn_pin_speaker.config(bg=t["highlight_bg"], relief="sunken")
+        disp = captured if captured else "(Narration)"
+        self.show_toast(f"📌 Speaker Pinned: '{disp}' locked for Next/Prev & New Box")
+
+    def on_select_whole_story(self) -> None:
+        """Select whole story / all text across document."""
+        if self.var_continuous_view.get():
+            if self.current_doc:
+                if not self.var_select_box_mode.get():
+                    self.var_select_box_mode.set(True)
+                self._selected_boxes = set(range(len(self.current_doc.boxes)))
+                self._update_select_all_boxes_ui()
+                if hasattr(self, "_refresh_as_visible_selection_slots"):
+                    self._refresh_as_visible_selection_slots()
+                self.show_toast(f"Selected all {len(self.current_doc.boxes)} boxes")
+            elif hasattr(self, "txt_continuous") and self.txt_continuous.winfo_exists():
+                self.txt_continuous.focus_set()
+                self.txt_continuous.tag_add("sel", "1.0", "end-1c")
+                self.show_toast("Selected active story")
+        else:
+            if hasattr(self, "txt_dialogue"):
+                self.txt_dialogue.focus_set()
+                self.txt_dialogue.tag_add("sel", "1.0", "end-1c")
+                self.show_toast("Selected all text in current box")
+
+    def on_text_cut(self) -> None:
+        """Cut text in active editor to clipboard and commit immediately."""
+        target = self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        self._current_edit_source = "cut"
+        try:
+            target.event_generate("<<Cut>>")
+            self._commit_widget_edit(target)
+        except Exception:
+            pass
+        finally:
+            self._current_edit_source = "keyboard"
+
+    def on_text_copy(self) -> None:
+        """Copy text in active editor to clipboard."""
+        target = self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        try:
+            target.event_generate("<<Copy>>")
+        except Exception:
+            pass
+
+    def on_text_paste(self) -> None:
+        """Paste text in active editor with delimiter-awareness."""
+        target = self.txt_dialogue
+        idx = self.current_box_idx
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        res = self._on_card_paste_caret(idx, target)
+        if res != "break":
+            try:
+                target.event_generate("<<Paste>>")
+            except Exception:
+                pass
+
+    def _push_undo(self, label: str = "Edit") -> None:
+        """Fallback hook for callers expecting _push_undo; structural handlers record typed deltas."""
+        pass
+
+    # -------------------------------------------------------------------------
+    # S2: Per-Document Dirty Contract Helpers
+    # -------------------------------------------------------------------------
+
+    def _mark_document_dirty(self, file_path: Optional[Union[str, Path]]) -> None:
+        """Flag-only dirty marker — ZERO Tk calls, ZERO dock/title rebuilds (Rule 13 / S2).
+
+        Mutates only open_documents[path]["dirty"] and self.is_dirty.
+        Safe to call from worker threads (BatchTranslateDialog.worker) provided ZERO Tk ops follow.
+        """
+        if not file_path:
+            return
+        p = Path(file_path).resolve()
+        if p in self.open_documents:
+            self.open_documents[p]["dirty"] = True
+        if self.current_file_path and Path(self.current_file_path).resolve() == p:
+            self.is_dirty = True
+
+    def _build_window_title(self) -> str:
+        """Build dynamic window title with filename, dirty *, and sanitized <=65-char Box 0 metadata (Q-12)."""
+        base = "Misora: Story Editor"
+        if not self.current_file_path:
+            return base
+        dirty_marker = "*" if self.is_dirty else ""
+        file_name = self.current_file_path.name
+        title = f"{base} - {file_name}{dirty_marker}"
+        doc = getattr(self, "current_doc", None)
+        if doc and callable(getattr(doc, "get_metadata", None)):
+            try:
+                meta = doc.get_metadata() or {}
+            except Exception:
+                meta = {}
+            ep_title = " ".join(str(meta.get("title", "") or "").split())
+            ep_sub = " ".join(str(meta.get("subtitle", "") or "").split())
+            if ep_title or ep_sub:
+                if ep_title and ep_sub:
+                    meta_str = f"{ep_title} ({ep_sub})"
+                elif ep_title:
+                    meta_str = ep_title
+                else:
+                    meta_str = ep_sub
+                if len(meta_str) > 65:
+                    meta_str = meta_str[:64] + "…"
+                title += f" — {meta_str}"
+        return title
+
+    def _dirty_state_changed(self) -> None:
+        """Pure UI synchronization: title *, Opened Files dock, undo/redo menu states (S2).
+
+        Mirrors self.is_dirty from open_documents[path]["dirty"] when the active document is cached.
+        When the active path is NOT in open_documents (e.g., test_34 synthetic tmp path), PRESERVES
+        the current self.is_dirty value unchanged.
+        Calls _refresh_opened_files_list() exactly once.
+        NEVER derives dirty state from undo_journal.is_clean() — that was the cross-file clobber bug.
+        """
+        if self.current_file_path:
+            p = Path(self.current_file_path).resolve()
+            if p in self.open_documents:
+                # Mirror from authoritative per-document entry
+                self.is_dirty = bool(self.open_documents[p].get("dirty", False))
+            # If NOT in open_documents: preserve self.is_dirty unchanged (do not reset to False)
+
+        try:
+            self.title(self._build_window_title())
+        except Exception:
+            pass
+
+        self._refresh_opened_files_list()
+        self._sync_edit_menu_states()
+
+    def _record_saved_checkpoint(self, file_path: Optional[Union[str, Path]],
+                                  doc: Optional[Any], plain_text: str = "") -> None:
+        """Record saved-state fingerprint for a document (S2 / Rule 13).
+
+        Story docs: SHA-256 of doc.to_v2_text(). Plain-text: SHA-256 of plain_text.
+        Called at: open_file() fresh load, open_file() reload_from_disk=True, on_save() primary success.
+        Never mutates dirty flags; purely stores a comparison baseline.
+        """
+        if not file_path:
+            return
+        key = str(Path(file_path).resolve())
+        try:
+            if doc is not None:
+                content = doc.to_v2_text()
+            else:
+                content = plain_text
+            self._saved_state_checkpoints[key] = hashlib.sha256(
+                content.encode("utf-8", errors="replace")
+            ).hexdigest()
+        except Exception:
+            pass
+
+    def _evaluate_checkpoints_for_op(self, op: Any) -> None:
+        """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
+
+        For each path touched by the op:
+        - If a checkpoint exists and the live fingerprint matches → mark clean.
+        - If no checkpoint exists → leave dirty as set by _mark_document_dirty (never clear speculatively).
+        """
+        touched: set = set()
+        for delta in op.deltas:
+            fp = getattr(delta, "file_path", None)
+            if fp:
+                try:
+                    touched.add(Path(fp).resolve())
+                except Exception:
+                    pass
+            elif hasattr(delta, "per_file"):
+                for item in delta.per_file:
+                    try:
+                        fpath_str = item[0]
+                        touched.add(Path(fpath_str).resolve())
+                    except Exception:
+                        pass
+        if self.current_file_path:
+            try:
+                touched.add(Path(self.current_file_path).resolve())
+            except Exception:
+                pass
+
+        for p in touched:
+            key = str(p)
+            entry = self.open_documents.get(p)
+            if entry is not None:
+                if key not in self._saved_state_checkpoints:
+                    # No baseline — cannot determine clean; leave dirty flag as-is
+                    continue
+                saved_fp = self._saved_state_checkpoints[key]
+                try:
+                    doc = entry.get("doc")
+                    if doc is not None:
+                        live_content = doc.to_v2_text()
+                    else:
+                        live_content = entry.get("plain_text", "")
+                    live_fp = hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
+                except Exception:
+                    continue
+
+                is_clean = (live_fp == saved_fp)
+                entry["dirty"] = not is_clean
+                if self.current_file_path:
+                    try:
+                        if Path(self.current_file_path).resolve() == p:
+                            self.is_dirty = not is_clean
+                    except Exception:
+                        pass
+            elif self.current_file_path:
+                try:
+                    if Path(self.current_file_path).resolve() == p and hasattr(self, "undo_journal"):
+                        is_clean = self.undo_journal.is_clean(p)
+                        self.is_dirty = not is_clean
+                except Exception:
+                    pass
+
+    def _sync_clean_view_to_current_box(self) -> None:
+        """
+        Synchronize Page View dialogue and header controls to current_box_idx
+        without tearing down the entire Continuous View canvas.
+        """
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        total = len(self.current_doc.boxes)
+        self.current_box_idx = max(0, min(self.current_box_idx, total - 1))
+        box = self.current_doc.boxes[self.current_box_idx]
+
+        if hasattr(self, "speaker_var"):
+            self.speaker_var.set(box.speaker)
+        self._speaker_ac_user_typed = False
+        if hasattr(self, "lbl_box_counter"):
+            self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total}")
+        if hasattr(self, "lbl_voice_cue"):
+            self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+        if hasattr(self, "lbl_segs_badge"):
+            self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
+        self._update_dialogue_select_box_ui()
+
+        if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists() and not self.var_continuous_view.get():
+            self.txt_dialogue.config(state="normal")
+            self.txt_dialogue.delete("1.0", tk.END)
+            if self.var_preview_compiled.get():
+                self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", box.clean_text)
+                self.txt_dialogue.config(state="disabled")
+            else:
+                self.txt_dialogue.insert("1.0", box.clean_text)
+                self._highlight_ngui_tags()
+                self._highlight_dialogue_matches()
+            self._auto_resize_dialogue_box()
+        self._update_char_overflow_indicator()
+
+        if hasattr(self, "btn_prev"):
+            can_prev = (self.current_box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
+            self.btn_prev.config(state="normal" if can_prev else "disabled")
+        if hasattr(self, "btn_next"):
+            self.btn_next.config(state="normal" if self.current_box_idx < total - 1 else "disabled")
+
+        self._update_raw_view()
+
+    def on_box_new(self) -> None:
+        """Create and insert a new dialogue box after current box."""
+        if not self.current_doc:
+            self.show_toast("No story document loaded")
+            return
+        self._flush_quick_edit_session()
+
+        if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+            cur_sp = self._pinned_speaker_name
+        else:
+            cur_sp = ""
+        ins_idx = self.current_box_idx + 1 if self.current_doc.boxes else 0
+        new_snap = BoxSnapshot(
+            speaker=cur_sp,
+            voice_cue="",
+            kind="print" if cur_sp else "tag",
+            seg_texts=[""],
+        )
+        self.current_doc.insert_box(ins_idx, new_snap)
+        self.undo_journal.record(
+            BoxStructuralDelta(
+                op_type="insert",
+                box_index=ins_idx,
+                snapshots=[new_snap],
+                file_path=str(self.current_file_path or ""),
+            ),
+            label="New Box"
+        )
+        self.current_box_idx = ins_idx
+        self._mark_document_dirty(self.current_file_path)
+        self._modified_boxes.add(ins_idx)
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            self._render_continuous_view()
+        self._sync_clean_view_to_current_box()
+        self._dirty_state_changed()
+        self.show_toast(f"➕ Created new Box #{ins_idx + 1}")
+
+    def on_box_copy(self) -> None:
+        """Copy selected box(es) or current box to box clipboard using CSIF format (Part C.1)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        self._commit_widget_edit()
+        targets = sorted(self._selected_boxes) if self._selected_boxes else [self.current_box_idx]
+        targets = [idx for idx in targets if 0 <= idx < len(self.current_doc.boxes)]
+        if not targets:
+            return
+
+        include_meta = "auto"
+        if getattr(self, "is_box0_active", False) or (-1 in getattr(self, "_selected_boxes", set())):
+            include_meta = True
+
+        csif_str = serialize(
+            self.current_doc,
+            scope="selection",
+            box_indices=targets,
+            include_metadata=include_meta
+        )
+
+        self._box_clipboard = [BoxSnapshot.from_box(self.current_doc.boxes[idx]) for idx in targets]
+        self._box_clipboard_text = csif_str
+        self.safe_clipboard_set(csif_str)
+        self.show_toast(f"📋📦 Copied {len(targets)} box(es) (CSIF)")
+        self.lbl_status.config(text=f"Copied {len(targets)} box(es) in CSIF format to clipboard")
+
+    def on_box_cut(self) -> None:
+        """Cut selected box(es) or current box in one undo batch."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        self._flush_quick_edit_session()
+        raw_targets = sorted(self._selected_boxes) if self._selected_boxes else [self.current_box_idx]
+        raw_targets = [idx for idx in raw_targets if 0 <= idx < len(self.current_doc.boxes)]
+        if not raw_targets:
+            return
+
+        unlocked_targets = [idx for idx in raw_targets if not self.is_box_locked(idx)]
+        locked_count = len(raw_targets) - len(unlocked_targets)
+        if locked_count > 0:
+            self.show_toast(f"🔒 Skipped {locked_count} locked box(es).")
+        if not unlocked_targets:
+            return
+
+        targets = unlocked_targets
+        self._selected_boxes = set(targets)
+        self.on_box_copy()
+        deleted_snapshots = self.current_doc.delete_boxes(targets)
+        self.undo_journal.record(
+            BoxStructuralDelta(
+                op_type="delete",
+                box_index=targets[0],
+                snapshots=deleted_snapshots,
+                indices=list(targets),
+                file_path=str(self.current_file_path or ""),
+            ),
+            label="Cut Box(es)"
+        )
+        self._selected_boxes.clear()
+        self._resync_box_indices_from_uids()
+        if self.current_box_idx >= len(self.current_doc.boxes):
+            self.current_box_idx = max(0, len(self.current_doc.boxes) - 1)
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+        self._update_views()
+        self.show_toast(f"✂📦 Cut {len(targets)} box(es)")
+
+    @staticmethod
+    def _clone_box_snapshot(snap: BoxSnapshot) -> BoxSnapshot:
+        """Return an independent deep copy of a BoxSnapshot preserving all 6 fields."""
+        return BoxSnapshot(
+            speaker=snap.speaker,
+            voice_cue=snap.voice_cue,
+            kind=snap.kind,
+            seg_texts=list(snap.seg_texts),
+            raw_breaks=list(snap.raw_breaks) if snap.raw_breaks is not None else None,
+            extra_args=[list(ea) for ea in snap.extra_args] if snap.extra_args is not None else None,
+        )
+
+    def _show_box_paste_mode_dialog(
+        self,
+        block_count: int,
+        sp_desc: str,
+        selected_targets: List[int],
+        total_boxes: int,
+        is_box0: bool = False,
+    ) -> Optional[str]:
+        """Modal 3-way Paste Box chooser: Insert after Box #N (or before #1 on Box 0), Replace selected, or Cancel."""
+        t = self.theme
+        dlg = tk.Toplevel(self)
+        dlg.title("Paste Box(es)")
+        dlg.transient(self)
+        dlg.resizable(False, False)
+        dlg.configure(bg=t["bg_panel"])
+
+        choice: List[Optional[str]] = [None]
+
+        def _choose(val: Optional[str]) -> None:
+            choice[0] = val
+            safe_grab_release(dlg)
+            if dlg.winfo_exists():
+                dlg.destroy()
+
+        frame = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=14)
+        frame.pack(fill="both", expand=True)
+
+        tk.Label(
+            frame,
+            text=f"Paste {block_count} Box(es) from Clipboard",
+            font=("Segoe UI", 11, "bold"),
+            fg=t["misora_pink"],
+            bg=t["bg_panel"],
+        ).pack(anchor="w", pady=(0, 6))
+
+        if is_box0 or total_boxes == 0:
+            ins_desc = "before Box #1" if total_boxes > 0 else "at beginning"
+        else:
+            ins_desc = f"after Box #{self.current_box_idx + 1}"
+
+        sel_count = len(selected_targets)
+        has_box0_sel = any(i < 0 for i in selected_targets)
+        locked_targets = [i for i in selected_targets if 0 <= i < total_boxes and self.is_box_locked(i)]
+        can_replace = (
+            total_boxes > 0
+            and sel_count > 0
+            and not has_box0_sel
+            and sel_count == block_count
+            and not locked_targets
+        )
+
+        notes = [f"Speakers: {sp_desc}"]
+        if sel_count == 0:
+            notes.append("Select target box(es) first to Replace")
+        elif has_box0_sel:
+            notes.append("Box 0 (metadata) cannot be replaced.")
+        elif sel_count != block_count:
+            notes.append(f"Selected {sel_count} boxes, but clipboard contains {block_count} boxes.")
+        elif locked_targets:
+            locked_str = ", ".join(f"#{i + 1}" for i in locked_targets)
+            notes.append(f"Locked target(s) {locked_str} block Replace.")
+        else:
+            sel_str = ", ".join(f"#{i + 1}" for i in selected_targets[:5])
+            if sel_count > 5:
+                sel_str += f", ... (+{sel_count - 5})"
+            notes.append(f"Replace targets: {sel_str}")
+
+        tk.Label(
+            frame,
+            text="\n".join(notes),
+            font=("Segoe UI", 9),
+            fg=t["fg_text"],
+            bg=t["bg_panel"],
+            justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+
+        ico_ins = self.get_icon("BoxInsert", (20, 20), dpi_aware=True)
+        ico_rep = self.get_icon("BoxReplace", (20, 20), dpi_aware=True)
+        setattr(dlg, "_paste_mode_icons", (ico_ins, ico_rep))
+
+        btn_ins_kw: Dict[str, Any] = {}
+        if ico_ins is not None:
+            btn_ins_kw["image"] = ico_ins
+            btn_ins_kw["compound"] = "left"
+
+        btn_ins = tk.Button(
+            frame,
+            text=f"Insert {ins_desc}",
+            font=("Segoe UI", 9, "bold"),
+            bg=t["highlight_bg"],
+            fg=best_contrast_fg(t["highlight_bg"]),
+            relief="raised",
+            bd=1,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=lambda: _choose("insert"),
+            **btn_ins_kw,
+        )
+        btn_ins.pack(fill="x", pady=2)
+
+        rep_label = (
+            f"Replace {sel_count} Selected Box(es)"
+            if sel_count > 0
+            else "Replace (Select target box(es) first to Replace)"
+        )
+        btn_rep_kw: Dict[str, Any] = {}
+        if ico_rep is not None:
+            btn_rep_kw["image"] = ico_rep
+            btn_rep_kw["compound"] = "left"
+
+        btn_rep = tk.Button(
+            frame,
+            text=rep_label,
+            font=("Segoe UI", 9),
+            bg=t["bg_editor"],
+            fg=t["fg_text"] if can_replace else t["fg_muted"],
+            relief="raised",
+            bd=1,
+            padx=10,
+            pady=5,
+            cursor="hand2" if can_replace else "arrow",
+            state="normal" if can_replace else "disabled",
+            command=lambda: _choose("replace"),
+            **btn_rep_kw,
+        )
+        btn_rep.pack(fill="x", pady=2)
+
+        btn_cancel = tk.Button(
+            frame,
+            text="Cancel",
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            relief="groove",
+            bd=1,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=lambda: _choose(None),
+        )
+        btn_cancel.pack(fill="x", pady=(6, 0))
+
+        dlg.bind("<Escape>", lambda e: _choose(None))
+        dlg.protocol("WM_DELETE_WINDOW", lambda: _choose(None))
+        dlg.update_idletasks()
+        try:
+            px = self.winfo_rootx() + max(0, (self.winfo_width() - dlg.winfo_width()) // 2)
+            py = self.winfo_rooty() + max(0, (self.winfo_height() - dlg.winfo_height()) // 2)
+            dlg.geometry(f"+{px}+{py}")
+        except Exception:
+            pass
+        try:
+            dlg.grab_set()
+            dlg.focus_set()
+            self.wait_window(dlg)
+        except Exception:
+            pass
+        return choice[0]
 

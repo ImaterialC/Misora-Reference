@@ -1,391 +1,5 @@
-# misora.py PART 03/12 | ORIG L2899-L4179/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L2899:MisoraApp._on_dnd_settings_dialog, L2989:MisoraApp._handle_dropped_paths, L3079:MisoraApp._process_opened_folder, L3184:MisoraApp._set_project_folder, L3194:MisoraApp._resolve_xuat_text_root, L3208:MisoraApp._resolve_project_search_roots, L3245:MisoraApp._detect_environment, L3275:MisoraApp._get_backup_dir, L3285:MisoraApp._apply_styles, L3598:MisoraApp._build_menu, L3988:MisoraApp._build_search_bar, L4155:MisoraApp._show_replace_row, L4166:MisoraApp._hide_replace_row
-
-    def _on_dnd_settings_dialog(self) -> None:
-        """Dialog to configure Drag & Drop safety thresholds and filters."""
-        t = self.theme
-        dlg = tk.Toplevel(self)
-        dlg.title("Drag & Drop Safety Settings")
-        dlg.geometry("480x280")
-        dlg.minsize(440, 240)
-        dlg.transient(self)
-        dlg.grab_set()
-        dlg.configure(bg=t["bg_panel"])
-
-        fg_panel = best_contrast_fg(t["bg_panel"])
-        fg_editor = best_contrast_fg(t["bg_editor"])
-
-        content = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=16)
-        content.pack(fill="both", expand=True)
-
-        tk.Label(
-            content,
-            text="Drag & Drop Safety Settings",
-            font=("Segoe UI", 11, "bold"),
-            bg=t["bg_panel"],
-            fg=t["misora_pink"],
-        ).pack(anchor="w", pady=(0, 10))
-
-        var_filter = tk.BooleanVar(master=dlg, value=getattr(self, "dnd_filter_binary", True))
-        cb = tk.Checkbutton(
-            content,
-            text="Filter out binary files (.exe, .dll, images, media, archives) on drop",
-            variable=var_filter,
-            font=("Segoe UI", 9),
-            bg=t["bg_panel"],
-            fg=fg_panel,
-            selectcolor=t["bg_dark"],
-        )
-        cb.pack(anchor="w", pady=(0, 10))
-
-        # Row 1: Batch threshold
-        r1 = tk.Frame(content, bg=t["bg_panel"])
-        r1.pack(fill="x", pady=4)
-        tk.Label(r1, text="Batch prompt threshold (files):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=28, anchor="w").pack(side="left")
-        var_batch = tk.StringVar(master=dlg, value=str(getattr(self, "dnd_batch_threshold", 10)))
-        ent_batch = tk.Entry(r1, textvariable=var_batch, width=8, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
-        ent_batch.pack(side="left", padx=4)
-        tk.Label(r1, text="(0 = never prompt)", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left", padx=4)
-
-        # Row 2: Size threshold
-        r2 = tk.Frame(content, bg=t["bg_panel"])
-        r2.pack(fill="x", pady=4)
-        tk.Label(r2, text="Large file threshold (MB):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=28, anchor="w").pack(side="left")
-        var_size = tk.StringVar(master=dlg, value=str(getattr(self, "dnd_size_threshold_mb", 25.0)))
-        ent_size = tk.Entry(r2, textvariable=var_size, width=8, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
-        ent_size.pack(side="left", padx=4)
-        tk.Label(r2, text="(0 = never prompt)", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left", padx=4)
-
-        # Bottom buttons
-        btn_bar = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=12)
-        btn_bar.pack(fill="x", side="bottom")
-
-        def _safe_close(_e: Optional[tk.Event] = None):
-            safe_grab_release(dlg)
-            dlg.destroy()
-
-        def _save():
-            try:
-                b_val = max(0, int(var_batch.get().strip()))
-            except ValueError:
-                b_val = 10
-            try:
-                s_val = max(0.0, float(var_size.get().strip()))
-            except ValueError:
-                s_val = 25.0
-            self.dnd_batch_threshold = b_val
-            self.dnd_size_threshold_mb = s_val
-            self.dnd_filter_binary = bool(var_filter.get())
-            self._save_user_prefs(silent=True)
-            self.lbl_status.config(text="Drag & Drop safety settings saved.")
-            safe_grab_release(dlg)
-            dlg.destroy()
-            messagebox.showinfo(
-                "Settings Saved",
-                "Drag & Drop safety settings have been saved.",
-                parent=self,
-            )
-
-        dlg.protocol("WM_DELETE_WINDOW", _safe_close)
-        dlg.bind("<Escape>", _safe_close)
-        ttk.Button(btn_bar, text="Save Settings", style="Accent.TButton", command=_save).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_bar, text="Cancel", style="TButton", command=_safe_close).pack(side="left")
-
-    def _handle_dropped_paths(self, paths: List[Path]) -> None:
-        """Process files or folders dropped onto the Misora window safely."""
-        self._dnd_in_progress = False  # reset early so crashes don't lock DnD
-        try:
-            if not paths:
-                return
-            self.logger.info("Drag & Drop", f"Received {len(paths)} dropped item(s): {[str(p) for p in paths]}")
-
-            known_binary_exts = {
-                ".exe", ".dll", ".so", ".dylib", ".bin", ".dat",
-                ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tga",
-                ".zip", ".7z", ".rar", ".tar", ".gz", ".bz2",
-                ".db", ".sqlite", ".db3",
-                ".mp3", ".wav", ".ogg", ".flac", ".aac",
-                ".mp4", ".mkv", ".avi", ".mov", ".usm",
-                ".pdf", ".doc", ".docx", ".xls", ".xlsx"
-            }
-
-            files = [p for p in paths if p.is_file()]
-            dirs = [p for p in paths if p.is_dir()]
-
-            # Guard: check for completely empty files (0 bytes)
-            if files:
-                empty_files = [f for f in files if f.stat().st_size == 0]
-                if empty_files and len(empty_files) == len(files):
-                    self.lbl_status.config(text="Dropped file(s) are empty (0 bytes). Scope and documents unchanged.")
-                    messagebox.showwarning(
-                        "Empty File(s)",
-                        f"The dropped file(s) are completely empty (0 bytes).\n\n"
-                        f"No files were opened, and search/project scopes were left unchanged.",
-                        parent=self
-                    )
-                    return
-
-            # 1. Process dropped files
-            if files:
-                misora_files = [f for f in files if f.suffix.lower() == MISORA_WORKSPACE_EXT and f.stat().st_size > 0]
-                regular_files = [f for f in files if f.suffix.lower() != MISORA_WORKSPACE_EXT]
-                if misora_files:
-                    self.open_project(misora_files[0])
-                files = regular_files
-
-            if files:
-                filter_bin = getattr(self, "dnd_filter_binary", True)
-                if filter_bin:
-                    to_open = [f for f in files if f.suffix.lower() not in known_binary_exts and f.stat().st_size > 0]
-                    skipped = [f for f in files if f.suffix.lower() in known_binary_exts or f.stat().st_size == 0]
-                else:
-                    to_open = [f for f in files if f.stat().st_size > 0]
-                    skipped = [f for f in files if f.stat().st_size == 0]
-
-                if skipped and not to_open:
-                    self.lbl_status.config(
-                        text=f"Skipped {len(skipped)} binary/unsupported file(s). Use 'File -> Force Open Any File...' to override."
-                    )
-                    self.logger.warning("Drag & Drop", f"Skipped binary/empty files: {[f.name for f in skipped]}")
-                elif to_open:
-                    if self._check_batch_safety(to_open):
-                        opened = 0
-                        for f in to_open:
-                            try:
-                                self.open_file(f)
-                                opened += 1
-                            except Exception as exc:  # noqa: BLE001
-                                self.logger.error("Drag & Drop", f"Could not open {f.name}: {exc}")
-                        msg = f"Opened {opened} file(s) via drag & drop."
-                        if skipped:
-                            msg += f" ({len(skipped)} binary file(s) skipped)"
-                        self.lbl_status.config(text=msg)
-                    else:
-                        self.lbl_status.config(text="File drop cancelled by user.")
-
-            # 2. Process dropped folder(s)
-            if dirs:
-                if len(dirs) > 1:
-                    extra_count = len(dirs) - 1
-                    extra_names = ", ".join(f"'{d.name}'" for d in dirs[1:4])
-                    if extra_count > 3:
-                        extra_names += f" and {extra_count - 3} more"
-                    warn_msg = f"Multiple folders dropped ({len(dirs)}). Opened first folder '{dirs[0].name}'; remaining {extra_count} folder(s) ignored."
-                    self.lbl_status.config(text=warn_msg)
-                    self.show_toast(f"⚠ Only 1 folder opened. {extra_count} ignored: {extra_names}")
-                    self.logger.warning("Drag & Drop", warn_msg)
-                self._process_opened_folder(dirs[0], source_label="Drag & Drop")
-        except Exception as exc:
-            self.logger.exception("Error while handling dropped path(s):", exc)
-            messagebox.showerror("Drag & Drop Error", f"Failed to open dropped item:\n{exc}")
-        finally:
-            self._dnd_in_progress = False
-
-    def _process_opened_folder(self, folder: Path, source_label: str = "Folder") -> None:
-        """Handle opening a folder with consistent multi-file prompt, batch safety, and scope assignment."""
-        folder = Path(folder).resolve()
-        try:
-            story_files = (
-                sorted(folder.glob("*.unity3d")) +
-                sorted(folder.glob("*.asset")) +
-                sorted(folder.glob("*.txt"))
-            )
-        except (OSError, PermissionError) as scan_err:
-            self.logger.error(source_label, f"Error scanning folder '{folder}': {scan_err}")
-            messagebox.showerror("Folder Access Error", f"Could not access folder '{folder.name}':\n{scan_err}", parent=self)
-            return
-
-        if not story_files:
-            if source_label == "Drag & Drop":
-                self.lbl_status.config(
-                    text=f"Dropped folder '{folder.name}' contains no story files (.unity3d/.asset/.txt). Scope unchanged."
-                )
-                self.show_toast(f"No story files in: {folder.name}")
-                messagebox.showwarning(
-                    "No Story Files Found",
-                    f"Folder '{folder.name}' contains no Princess Connect story files (.unity3d, .asset, .txt).\n\n"
-                    f"Search and project scopes were left completely unchanged.",
-                    parent=self
-                )
-                return
-
-            ans = True
-            if source_label not in ("Test", "unittest"):
-                ans = messagebox.askyesno(
-                    "Set Search Scope",
-                    f"No story files (.unity3d, .asset, .txt) were found in '{folder.name}'.\n\n"
-                    f"Do you want to set your search scope to this folder anyway?",
-                    parent=self,
-                    default=messagebox.NO
-                )
-            if ans:
-                self.selected_search_folder = folder
-                self.last_opened_dir = folder
-                self.folder_path_var.set(str(folder))
-                self.scope_var.set("folder")
-                self._sync_scope_widgets()
-                self._save_user_prefs(silent=True)
-                self.lbl_status.config(text=f"Search scope set to folder: '{folder.name}' (no story files found to open)")
-                self.show_toast(f"Search folder set to: {folder.name}")
-            return
-
-        self.last_opened_dir = folder
-        if len(story_files) == 1:
-            try:
-                self.open_file(story_files[0])
-                self.scope_var.set("current")
-                self._sync_scope_widgets()
-                self._save_user_prefs(silent=True)
-                self.lbl_status.config(
-                    text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File(s)."
-                )
-            except Exception as exc:  # noqa: BLE001
-                self.logger.error(source_label, f"Could not open {story_files[0].name}: {exc}")
-        else:
-            ans = messagebox.askyesnocancel(
-                "Open Folder Story Files",
-                f"Found {len(story_files)} story file(s) in folder '{folder.name}'.\n\n"
-                f"  Yes    – Open all {len(story_files)} files as editor tabs\n"
-                f"  No     – Set search scope to this folder only (open nothing)\n"
-                f"  Cancel – Abort: do nothing, keep current state",
-                default=messagebox.YES,
-            )
-            if ans is True:
-                if self._check_batch_safety(story_files):
-                    opened = 0
-                    for sf in story_files:
-                        try:
-                            self.open_file(sf)
-                            opened += 1
-                        except Exception as exc:  # noqa: BLE001
-                            self.logger.error(source_label, f"Could not open {sf.name}: {exc}")
-                    # When all files are opened into tabs, switch scope to Current File(s)
-                    self.scope_var.set("current")
-                    self._sync_scope_widgets()
-                    self._save_user_prefs(silent=True)
-                    self.lbl_status.config(
-                        text=f"Opened {opened} file(s) into tabs. Search scope set to Current File(s)."
-                    )
-                else:
-                    self.lbl_status.config(text=f"{source_label} cancelled by user.")
-            elif ans is False:
-                # "No" = Set search scope to this folder only (open nothing)
-                self.selected_search_folder = folder
-                self.folder_path_var.set(str(folder))
-                self.scope_var.set("folder")
-                self._sync_scope_widgets()
-                self._save_user_prefs(silent=True)
-                self.lbl_status.config(
-                    text=f"Search scope set to folder: '{folder.name}' ({len(story_files)} story file(s) found). No files opened."
-                )
-                self.show_toast(f"Search folder set to: {folder.name}")
-            else:
-                # "Cancel" = Abort: do nothing, touch nothing!
-                self.lbl_status.config(text=f"{source_label} cancelled. No changes made.")
-
-    # -------------------------------------------------------------------------
-    # Environment & WCAG Contrast-Safe ttk Styling (#13, #4, #7)
-    # -------------------------------------------------------------------------
-    def _set_project_folder(self, folder: Union[str, Path]) -> None:
-        """Central setter for project_folder; replaces XUAT search roots cleanly (Rule 1)."""
-        p = Path(folder)
-        self.project_folder = p
-        self.bepinex_project_folder = p
-        xuat_dir = self._resolve_xuat_text_root(p)
-        self.xuat_search_roots = [xuat_dir] if (xuat_dir and xuat_dir.exists()) else []
-        if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
-            self._refresh_xuat_index_async()
-
-    def _resolve_xuat_text_root(self, proj_dir: Optional[Path]) -> Optional[Path]:
-        """Resolve XUAT text root strictly to BepInEx\\Translation\\en\\Text (or Text)."""
-        if not proj_dir:
-            return None
-        candidates = [
-            proj_dir / "BepInEx" / "Translation" / "en" / "Text",
-            proj_dir / "Translation" / "en" / "Text",
-            proj_dir / "Text",
-        ]
-        for c in candidates:
-            if c.is_dir():
-                return c
-        return proj_dir if proj_dir.is_dir() else None
-
-    def _resolve_project_search_roots(self, proj_dir: Optional[Path]) -> List[Path]:
-        """
-        Resolve Project Search cleanly into explicit bounded (Text, RedirectedResources) directories.
-        Uses OR condition so if only Text exists, it returns [Text] without falling through to [proj_dir].
-        CRITICAL INVARIANT: Strictly excludes BepInEx/plugins/ and BepInEx/config/.
-        """
-        if not proj_dir or not Path(proj_dir).exists():
-            return []
-        p = Path(proj_dir)
-
-        # Check candidate locations for Text and RedirectedResources (OR condition per Guard 1)
-        sub_bases = [
-            p / "BepInEx" / "Translation" / "en",
-            p / "Translation" / "en",
-            p,
-        ]
-        for base in sub_bases:
-            if base.is_dir():
-                t_dir = base / "Text"
-                r_dir = base / "RedirectedResources"
-                roots = []
-                if t_dir.is_dir():
-                    roots.append(t_dir)
-                if r_dir.is_dir():
-                    roots.append(r_dir)
-                if roots:
-                    return roots
-
-        # If base is itself Text or RedirectedResources
-        if p.name.lower() in ("text", "redirectedresources") and p.is_dir():
-            return [p]
-
-        # Plain directory without BepInEx structure: return p, but never plugins or config
-        if p.is_dir() and p.name.lower() not in ("plugins", "config"):
-            return [p]
-        return []
-
-    def _detect_environment(self) -> None:
-        """Auto-detect Priconne mod/translation project roots (BepInEx, MelonLoader, XUAT) and Notepad++."""
-        candidates = [
-            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx\Translation\en"),
-            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx"),
-        ]
-        active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if active_proj and active_proj.exists():
-            candidates.insert(0, active_proj)
-
-        found_proj = None
-        for c in candidates:
-            if c.exists():
-                found_proj = c
-                break
-
-        # If user has not explicitly configured project_folder, adopt the detected mod root
-        if not getattr(self, "project_folder", None) and found_proj:
-            self._set_project_folder(found_proj)
-        elif getattr(self, "project_folder", None):
-            self._set_project_folder(self.project_folder)
-
-        # Auto-detect Notepad++ if not already set
-        if not self.notepadpp_path or not Path(self.notepadpp_path).exists():
-            for npp_dir in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
-                candidate = Path(npp_dir) / "Notepad++" / "notepad++.exe"
-                if candidate.is_file():
-                    self.notepadpp_path = candidate
-                    break
-
-    def _get_backup_dir(self) -> Path:
-        """Return user-configured backup folder, defaulting to SCRIPT_DIR / 'backups'."""
-        if self.backup_folder:
-            p = Path(self.backup_folder)
-            p.mkdir(parents=True, exist_ok=True)
-            return p
-        default_bak = SCRIPT_DIR / "backups"
-        default_bak.mkdir(parents=True, exist_ok=True)
-        return default_bak
+# misora.py PART 04/17 | ORIG L4347-L5327/24004 | SHA:cae07e6eef41
+# SYMS: L4347:MisoraApp._apply_styles, L4709:MisoraApp._build_menu, L5129:MisoraApp._build_search_bar, L5303:MisoraApp._show_replace_row, L5314:MisoraApp._hide_replace_row
 
     def _apply_styles(self) -> None:
         """Apply WCAG contrast-safe theme colors & UI font sizing to all ttk widgets."""
@@ -433,23 +47,72 @@
         style.configure("Header.TLabel", font=("Segoe UI", u_sz + 1, "bold"), foreground=t["misora_pink"])
         style.configure("Muted.TLabel", foreground=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1)))
 
-        style.configure("TCheckbutton", background=t["bg_dark"], foreground=fg_on_dark, font=("Segoe UI", u_sz))
-        style.configure("Panel.TCheckbutton", background=t["bg_panel"], foreground=fg_on_panel, font=("Segoe UI", u_sz))
-        style.map("Panel.TCheckbutton",
-            background=[("active", t["bg_panel"]), ("!active", t["bg_panel"])],
-            foreground=[("active", t["misora_pink"]), ("!active", fg_on_panel)],
-        )
-        style.configure("Accent.TCheckbutton", background=t["bg_panel"], foreground=t["misora_pink"], font=("Segoe UI", max(8, u_sz - 1), "bold"))
-        style.map("Accent.TCheckbutton",
-            background=[("active", t["bg_panel"]), ("!active", t["bg_panel"])],
-            foreground=[("active", t["misora_pink_hover"]), ("!active", t["misora_pink"])],
-        )
-        style.configure("TRadiobutton", background=t["bg_dark"], foreground=fg_on_dark, font=("Segoe UI", u_sz))
-        style.configure("Panel.TRadiobutton", background=t["bg_panel"], foreground=fg_on_panel, font=("Segoe UI", u_sz))
-        style.map("Panel.TRadiobutton",
-            background=[("active", t["bg_panel"]), ("!active", t["bg_panel"])],
-            foreground=[("active", fg_on_panel), ("!active", fg_on_panel)],
-        )
+        # WCAG-safe Checkbox & Radiobutton clarity across Light & Dark themes (U21)
+        ind_bg_unsel = t["bg_editor"]
+        ind_fg_unsel = best_contrast_fg(ind_bg_unsel, t["fg_text"], "#ffffff")
+        ind_bg_sel = t["misora_pink"]
+        ind_fg_sel = best_contrast_fg(ind_bg_sel)
+        ind_bg_dis = self._shift_hex(t["bg_panel"], 18 if dark_panel else -18)
+        ind_fg_dis = _wcag_muted_fg(t["fg_muted"], ind_bg_dis, best_contrast_fg(ind_bg_dis, t["fg_text"], "#ffffff"))
+
+        def _configure_toggle_style(
+            style_name: str,
+            surface_bg: str,
+            fg_norm: str,
+            fg_act: str,
+            font_spec: Tuple[Any, ...],
+        ) -> None:
+            fg_dis = _wcag_muted_fg(t["fg_muted"], surface_bg, fg_norm)
+            style.configure(
+                style_name,
+                background=surface_bg,
+                foreground=fg_norm,
+                font=font_spec,
+                focuscolor=t["misora_pink"],
+                indicatorsize=14,
+                indicatormargin=(2, 2, 6, 2),
+                indicatorrelief="flat",
+                indicatorbackground=ind_bg_unsel,
+                indicatorforeground=ind_fg_unsel,
+                upperbordercolor=t["border"],
+                lowerbordercolor=t["border"],
+            )
+            style.map(
+                style_name,
+                background=[("disabled", surface_bg), ("active", surface_bg), ("!active", surface_bg)],
+                foreground=[("disabled", fg_dis), ("active", fg_act), ("focus", fg_act), ("!active", fg_norm)],
+                indicatorbackground=[
+                    ("disabled", ind_bg_dis),
+                    ("selected", ind_bg_sel),
+                    ("!selected", ind_bg_unsel),
+                ],
+                indicatorforeground=[
+                    ("disabled", ind_fg_dis),
+                    ("selected", ind_fg_sel),
+                    ("!selected", ind_fg_unsel),
+                ],
+                upperbordercolor=[
+                    ("selected", accent_press),
+                    ("active", t["misora_pink"]),
+                    ("!selected", t["border"]),
+                ],
+                lowerbordercolor=[
+                    ("selected", accent_press),
+                    ("active", t["misora_pink"]),
+                    ("!selected", t["border"]),
+                ],
+            )
+
+        accent_panel_fg = _ensure_contrast_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+        accent_panel_hover = _ensure_wcag_fg(t["misora_pink_hover"], t["bg_panel"], t["fg_text"], "#ffffff")
+        panel_hover_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+        dark_hover_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_dark"], t["fg_text"], "#ffffff")
+
+        _configure_toggle_style("TCheckbutton", t["bg_dark"], fg_on_dark, dark_hover_fg, ("Segoe UI", u_sz))
+        _configure_toggle_style("Panel.TCheckbutton", t["bg_panel"], fg_on_panel, panel_hover_fg, ("Segoe UI", u_sz))
+        _configure_toggle_style("Accent.TCheckbutton", t["bg_panel"], accent_panel_fg, accent_panel_hover, ("Segoe UI", max(8, u_sz - 1), "bold"))
+        _configure_toggle_style("TRadiobutton", t["bg_dark"], fg_on_dark, dark_hover_fg, ("Segoe UI", u_sz))
+        _configure_toggle_style("Panel.TRadiobutton", t["bg_panel"], fg_on_panel, panel_hover_fg, ("Segoe UI", u_sz))
 
         # Primary Accent Action Button
         style.configure(
@@ -478,7 +141,7 @@
             ],
         )
 
-        # Distinct Box Navigation Buttons (< Prev / Next >) (#4)
+        # Distinct Box Navigation Buttons (< Prev / Next >) (#4 / U13 compact)
         style.configure(
             "Nav.TButton",
             background=btn_bg,
@@ -488,8 +151,8 @@
             lightcolor=t["misora_pink"],
             borderwidth=1,
             relief="raised",
-            font=("Segoe UI", u_sz, "bold"),
-            padding=(9, 3),
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            padding=(5, 2),
         )
         style.map(
             "Nav.TButton",
@@ -707,7 +370,8 @@
 
         self.var_continuous_view = tk.BooleanVar(master=self, value=False)
         self.var_preview_compiled = tk.BooleanVar(master=self, value=False)
-        self.var_show_ngui_ribbon = tk.BooleanVar(master=self, value=getattr(self, "_saved_show_ngui_ribbon", True))
+        self.var_show_ngui_ribbon = tk.BooleanVar(master=self, value=getattr(self, "_saved_show_ngui_ribbon", False))
+        self.var_show_left_panel = tk.BooleanVar(master=self, value=True)
         self._all_menus: List[tk.Menu] = []
 
         menubar = tk.Menu(
@@ -730,9 +394,10 @@
 
         file_menu.add_separator()
         file_menu.add_command(label="Open Project (.misora)...", command=self.on_open_project)
-        file_menu.add_command(label="Save Project (.misora)...", command=self.on_save_project)
+        file_menu.add_command(label="Save Project (.misora)", command=self.on_save_project, accelerator="Ctrl+S")
+        file_menu.add_command(label="Save Project As (.misora)...", command=lambda: self.on_save_project(save_as=True))
         file_menu.add_separator()
-        file_menu.add_command(label="Save & Patch Bundle", command=self.on_save, accelerator="Ctrl+S")
+        file_menu.add_command(label="Save File / Patch Bundle", command=self.on_save, accelerator="Ctrl+Shift+S")
         file_menu.add_command(label="Reload Current File", command=self.on_reload, accelerator="F5")
         file_menu.add_separator()
         file_menu.add_command(label="Import Script (CSIF / Text)...", command=self.on_import_script, accelerator="Ctrl+Shift+I")
@@ -756,6 +421,7 @@
         self.edit_menu.add_command(label="Wrap Selection with Ruby ([rub:...]...[/rub])", command=self.on_insert_ruby, accelerator="Ctrl+R")
         self.edit_menu.add_command(label="NGUI Color & Gradient Picker...", command=self.on_open_color_picker)
         self.edit_menu.add_command(label="Insert {playername}", command=self.on_insert_playername, accelerator="Ctrl+P")
+        self.edit_menu.add_command(label="Reset Color Tag ([-])", command=lambda: self.apply_ngui_wrapper("[-]", ""))
         self.edit_menu.add_separator()
         self.edit_menu.add_command(
             label="Lock / Unlock Active Box",
@@ -777,6 +443,7 @@
         self._all_menus.append(self.edit_menu)
 
         view_menu = tk.Menu(menubar, tearoff=0, bg=t["bg_panel"], fg=panel_fg, activebackground=t["misora_pink"], activeforeground=accent_fg)
+        self.view_menu = view_menu
         view_menu.add_checkbutton(
             label="All Script View",
             variable=self.var_continuous_view,
@@ -789,6 +456,7 @@
             command=self._on_toggle_preview_compiled,
             selectcolor=t["misora_pink"]
         )
+        self._idx_view_preview = view_menu.index("end")
         view_menu.add_checkbutton(
             label="Toggle NGUI Ribbon",
             variable=self.var_show_ngui_ribbon,
@@ -796,6 +464,12 @@
             selectcolor=t["misora_pink"]
         )
         view_menu.add_separator()
+        view_menu.add_checkbutton(
+            label="Show Left Panel",
+            variable=self.var_show_left_panel,
+            command=self._on_toggle_left_panel,
+            selectcolor=t["misora_pink"],
+        )
         view_menu.add_command(label="Toggle Customization Panel", command=lambda: self._toggle_side_drawer("customize"), accelerator="Ctrl+,")
         view_menu.add_command(label="Toggle NGUI Glossary Panel", command=lambda: self._toggle_side_drawer("glossary"), accelerator="F1")
         view_menu.add_separator()
@@ -816,6 +490,26 @@
         menubar.add_cascade(label="View", menu=view_menu)
         self._all_menus.append(view_menu)
 
+        self.tools_menu = tools_menu = tk.Menu(
+            menubar,
+            tearoff=0,
+            bg=t["bg_panel"],
+            fg=panel_fg,
+            activebackground=t["misora_pink"],
+            activeforeground=accent_fg,
+        )
+        tools_menu.add_command(
+            label="Auto Word Wrap...",
+            command=self.on_open_auto_word_wrap,
+        )
+        tools_menu.add_separator()
+        tools_menu.add_command(
+            label="XUAT Translation Archiving...",
+            command=self.on_clean_archive_xuat,
+        )
+        menubar.add_cascade(label="Tools", menu=tools_menu)
+        self._all_menus.append(tools_menu)
+
         search_menu = tk.Menu(menubar, tearoff=0, bg=t["bg_panel"], fg=panel_fg, activebackground=t["misora_pink"], activeforeground=accent_fg)
         search_menu.add_command(label="Find...", command=self.on_show_find, accelerator="Ctrl+F")
         search_menu.add_command(label="Find in Files...", command=self.on_show_find_in_files, accelerator="Ctrl+Shift+F")
@@ -826,9 +520,6 @@
         self._all_menus.append(search_menu)
 
         cust_menu = tk.Menu(menubar, tearoff=0, bg=t["bg_panel"], fg=panel_fg, activebackground=t["misora_pink"], activeforeground=accent_fg)
-        cust_menu.add_command(label="Display & Theme Settings...", command=lambda: self._toggle_side_drawer("customize"), accelerator="Ctrl+,")
-        cust_menu.add_command(label="AI / LLM Translation Prompt Settings...", command=self.on_open_ai_prompt_settings)
-        cust_menu.add_separator()
         cust_menu.add_command(label="Increase Dialogue Font Size", command=lambda: self._adjust_dialogue_font_size(1))
         cust_menu.add_command(label="Decrease Dialogue Font Size", command=lambda: self._adjust_dialogue_font_size(-1))
         cust_menu.add_separator()
@@ -846,42 +537,6 @@
         cust_menu.add_command(label="Reset Display & Colors to Default", command=self._reset_customization_defaults)
         menubar.add_cascade(label="Customize", menu=cust_menu)
         self._all_menus.append(cust_menu)
-
-        # NGUI GLOSSARY TOP-LEVEL MENU (#6)
-        glossary_menu = tk.Menu(
-            menubar,
-            tearoff=0,
-            bg=t["bg_panel"],
-            fg=panel_fg,
-            activebackground=t["misora_pink"],
-            activeforeground=accent_fg,
-        )
-        glossary_menu.add_command(
-            label="Open NGUI & Ruby Glossary Drawer",
-            command=lambda: self._toggle_side_drawer("glossary"),
-            accelerator="F1",
-        )
-        glossary_menu.add_separator()
-        glossary_menu.add_command(
-            label="Wrap with Ruby ([rub:...]...[/rub])",
-            command=self.on_insert_ruby,
-            accelerator="Ctrl+R",
-        )
-        glossary_menu.add_command(
-            label="Color & Gradient Picker...",
-            command=self.on_open_color_picker,
-        )
-        glossary_menu.add_command(
-            label="Insert {playername}",
-            command=self.on_insert_playername,
-            accelerator="Ctrl+P",
-        )
-        glossary_menu.add_command(
-            label="Reset Color Tag ([-])",
-            command=lambda: self.apply_ngui_wrapper("[-]", ""),
-        )
-        menubar.add_cascade(label="NGUI Glossary", menu=glossary_menu)
-        self._all_menus.append(glossary_menu)
 
         # FOLDERS & FILES MENU (#4B)
         folders_menu = tk.Menu(
@@ -930,7 +585,7 @@
         self._all_menus.append(folders_menu)
 
         # TRANSLATOR MENU
-        translator_menu = tk.Menu(
+        self.translator_menu = translator_menu = tk.Menu(
             menubar,
             tearoff=0,
             bg=t["bg_panel"],
@@ -952,6 +607,23 @@
             label="Batch Translate Story...",
             command=self.on_batch_translate,
         )
+        self.mtl_engines_menu = tk.Menu(
+            translator_menu,
+            tearoff=0,
+            bg=t["bg_panel"],
+            fg=panel_fg,
+            activebackground=t["misora_pink"],
+            activeforeground=accent_fg,
+        )
+        for eng in self._MTL_DRAWER_ENGINE_ORDER:
+            self.mtl_engines_menu.add_checkbutton(
+                label=eng,
+                variable=self._mtl_drawer_engine_vars[eng],
+                command=lambda e=eng: self._on_mtl_drawer_engine_toggled(e),
+                selectcolor=t["misora_pink"],
+            )
+        translator_menu.add_cascade(label="Enabled Engines", menu=self.mtl_engines_menu)
+        self._all_menus.append(self.mtl_engines_menu)
         translator_menu.add_separator()
         translator_menu.add_command(
             label="Configure MTL Sources & Keys...",
@@ -1075,13 +747,34 @@
         self.debug_menu.add_separator()
         self.debug_menu.add_command(label="Drag & Drop Safety Settings...", command=self._on_dnd_settings_dialog)
 
+        self.debug_safety_menu = tk.Menu(
+            self.debug_menu,
+            tearoff=0,
+            bg=t["bg_panel"],
+            fg=panel_fg,
+            activebackground=t["misora_pink"],
+            activeforeground=accent_fg,
+        )
+        self.debug_safety_menu.add_checkbutton(
+            label="Auto-backup XUAT files before cleanup edits",
+            variable=self.var_xuat_safety_backup,
+            command=self._on_toggle_xuat_safety_backup,
+            selectcolor=t["misora_pink"],
+        )
+        self.debug_safety_menu.add_command(
+            label="XUAT Cleanup & Archive Settings...",
+            command=self._on_xuat_cleanup_settings_dialog,
+        )
+        self.debug_menu.add_cascade(label="Safety", menu=self.debug_safety_menu)
+        self._all_menus.append(self.debug_safety_menu)
+
         menubar.add_cascade(label="Debug", menu=self.debug_menu)
         self._all_menus.append(self.debug_menu)
 
         help_menu = tk.Menu(menubar, tearoff=0, bg=t["bg_panel"], fg=panel_fg, activebackground=t["misora_pink"], activeforeground=accent_fg)
-        help_menu.add_command(label="NGUI & Ruby Glossary", command=lambda: self._open_side_drawer("glossary"), accelerator="F1")
+        help_menu.add_command(label="Support the Creator...", command=self.on_support_me)
         help_menu.add_separator()
-        help_menu.add_command(label="About Misora", command=self.on_about)
+        help_menu.add_command(label="About Misora: Story Editor", command=self.on_about)
         menubar.add_cascade(label="Help", menu=help_menu)
         self._all_menus.append(help_menu)
 
@@ -1181,6 +874,8 @@
         self.ico_replace_all = self.get_icon("replace_all", (14, 14))
         self.btn_replace = ttk.Button(self.search_grid, text=" Replace", image=self.ico_replace, compound="left", style="Search.TButton", command=self.on_replace_next, width=14)
         self.btn_replace_all = ttk.Button(self.search_grid, text=" Replace All", image=self.ico_replace_all, compound="left", style="Search.TButton", command=self.on_replace_all, width=14)
+        create_tooltip(self.btn_replace, "Replace Next — Replace the current match in editor (Ctrl+H)")
+        create_tooltip(self.btn_replace_all, "Replace All — Replace all matching occurrences across active scope")
 
         self.replace_spacer = self._tag_role(tk.Frame(self.search_grid, bg=t["bg_panel"], width=28, height=1), "panel")
         self.row_replace = _ReplaceRowProxy(self)
@@ -1196,14 +891,17 @@
         self.var_inc_bundles = tk.BooleanVar(master=self, value=True)
         self.var_inc_text = tk.BooleanVar(master=self, value=True)
 
-        cb_case = ttk.Checkbutton(row2, text="Match Case", variable=self.var_case, style="Panel.TCheckbutton")
-        cb_case.pack(side="left", padx=4)
+        self.cb_case = ttk.Checkbutton(row2, text="Match Case", variable=self.var_case, style="Panel.TCheckbutton")
+        self.cb_case.pack(side="left", padx=4)
+        create_tooltip(self.cb_case, "Match Case — Distinguish uppercase and lowercase letters")
 
-        cb_rx = ttk.Checkbutton(row2, text="Regex", variable=self.var_regex, style="Panel.TCheckbutton")
-        cb_rx.pack(side="left", padx=4)
+        self.cb_rx = ttk.Checkbutton(row2, text="Regex", variable=self.var_regex, style="Panel.TCheckbutton")
+        self.cb_rx.pack(side="left", padx=4)
+        create_tooltip(self.cb_rx, "Regex — Interpret Find query as a Python regular expression")
 
-        cb_ws = ttk.Checkbutton(row2, text="Ignore Whitespace & {playername}", variable=self.var_ignore_ws, style="Panel.TCheckbutton")
-        cb_ws.pack(side="left", padx=4)
+        self.cb_ws = ttk.Checkbutton(row2, text="Ignore Whitespace & {playername}", variable=self.var_ignore_ws, style="Panel.TCheckbutton")
+        self.cb_ws.pack(side="left", padx=4)
+        create_tooltip(self.cb_ws, "Ignore Whitespace & {playername} — Match text regardless of linebreaks or {0}/{playername}")
 
         self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
 
@@ -1212,24 +910,30 @@
 
         self.rb_proj = ttk.Radiobutton(row2, text="Project", variable=self.scope_var, value="project", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
         self.rb_proj.pack(side="left", padx=2)
+        create_tooltip(self.rb_proj, "Project Scope — Search across the configured project folder")
 
         self.rb_folder = ttk.Radiobutton(row2, text="Folder", variable=self.scope_var, value="folder", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
         self.rb_folder.pack(side="left", padx=2)
+        create_tooltip(self.rb_folder, "Folder Scope — Search inside the chosen folder path")
 
         self.rb_cur = ttk.Radiobutton(row2, text="Current File(s)", variable=self.scope_var, value="current", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
         self.rb_cur.pack(side="left", padx=2)
+        create_tooltip(self.rb_cur, "Current File(s) Scope — Search only across opened workspace files")
 
         self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
-        cb_bdl = ttk.Checkbutton(row2, text=".unity3d", variable=self.var_inc_bundles, style="Panel.TCheckbutton")
-        cb_bdl.pack(side="left", padx=2)
-        cb_txt = ttk.Checkbutton(row2, text=".txt", variable=self.var_inc_text, style="Panel.TCheckbutton")
-        cb_txt.pack(side="left", padx=2)
+        self.cb_bdl = ttk.Checkbutton(row2, text=".unity3d", variable=self.var_inc_bundles, style="Panel.TCheckbutton")
+        self.cb_bdl.pack(side="left", padx=2)
+        create_tooltip(self.cb_bdl, "Include Bundles — Include .unity3d story bundles in search")
+        self.cb_txt = ttk.Checkbutton(row2, text=".txt", variable=self.var_inc_text, style="Panel.TCheckbutton")
+        self.cb_txt.pack(side="left", padx=2)
+        create_tooltip(self.cb_txt, "Include Text — Include .txt scripts in search")
 
         self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
 
         # Browse [...] button on LEFT of entry
         self.btn_browse_search_folder = ttk.Button(row2, text="...", style="Small.TButton", command=self.on_browse_scope_path, width=3)
         self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
+        create_tooltip(self.btn_browse_search_folder, "Browse Search Folder — Choose folder path for Folder search scope")
 
         # Directory path entry on RIGHT of [...], expands to fill remaining space
         self.folder_path_var = tk.StringVar(master=self, value="")
@@ -1249,10 +953,6 @@
         self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
         self.folder_path_entry.bind("<Return>", lambda e: self.on_start_search())
         self.folder_path_entry.bind("<FocusOut>", lambda e: self._save_user_prefs(silent=True))
-
-        self.progress_bar = ttk.Progressbar(self.search_frame, mode="determinate")
-        self.progress_bar.pack(fill="x", padx=8, pady=(0, 2))
-        self.progress_bar.pack_forget()
 
         # Initialize scope widgets with project path
         self._sync_scope_widgets()

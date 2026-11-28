@@ -1,0 +1,331 @@
+### USER
+# MISORA: STORY EDITOR — POST-T-04 READ-ONLY STABILIZATION, BUG & DEAD-CODE AUDIT
+
+You are performing a strictly **READ-ONLY** technical audit of **Misora: Story Editor** (`v1.4.15`) during a **Stabilization, Reliability & Technical Debt Audit** phase (feature freeze: do NOT propose new features or UI redesigns).
+
+## 1. Single Pinned Baseline & Reference Artifacts (MANDATORY)
+- Editor Repo: https://github.com/ImaterialC/Misora-Editor (`main` @ HEAD **`8affb7c53b6af6047ace423c7e4d830a978eb644`**)
+  * Product version: `1.4.15`; `MISORA_SYMBOL_INDEX.md --check`: `CHECK PASS`; `516` tests (`473 PASS + 35 SKIP + 6 FAIL + 2 ERROR`).
+- Reference Repo: https://github.com/ImaterialC/Misora-Reference (`main`, folder `audit_post_t04/`)
+  * Already completed local AST + Priority Watch reports are in `audit_post_t04/00_AUDIT_SUMMARY.md`, `01_ast_static_report.md`, and `04_priority_watch_audit.md` (note: `ruff` and `vulture` were not installed locally, so if you have access to static analysis tools or deep code reading, focus on gaps not yet covered).
+- **Anti-Hallucination & Grounding Rules:**
+  1. Inspect ACTUAL files at `8affb7c53b6af6047ace423c7e4d830a978eb644`. If you cannot fetch a file, write `UNABLE TO FETCH <path>` — NEVER guess line numbers or reconstruct code from memory.
+  2. Read `AGENTS.md`, `PROJECT_STATE.md`, `docs/ai/CONTEXT_ROUTER.md`, `docs/project/OPEN_ISSUES.md`, and `docs/architecture/MISORA_SYMBOL_INDEX.md` first. Do NOT load `docs/archive/`.
+  3. Every finding MUST include exact `file:line-range`, a verbatim 2–8 line snippet from `8affb7c5`, concrete failure mechanism, and a minimal reproduction/verification probe.
+
+## 2. What Is ALREADY Verified (Do Not Waste Time Re-Reporting Without New Evidence)
+- `F-GPT-03` (`_on_app_exit` `L2585–2628`, `close_file` `L16260–16342`, `close_all_files` `L16363–16367`): Already implements per-doc Save/Discard/Cancel & aborts on Cancel/save-fail (AGENTS §6 compliant).
+- `core/bundle_io.py`: 7-gate atomic write, non-target SHA-256 verification, and `_save_lock` re-entry guard verified.
+- `T-12`: Synchronous XUAT `batch_sync` is an accepted S11b2 Option A waiver (~2.899s); NOT a new P1 bug.
+- AST baseline already confirmed: 0 real duplicate methods, 0 unreachable statements, 0 mutable defaults, 0 dead standalone scripts.
+
+## 3. High-Value Blind Spots to Audit Deeply (Priority Order)
+1. **Wave 0 — Test Infrastructure & Tk Teardown (`Tcl_AsyncDelete`):**
+   - Audit `MisoraApp.destroy()` (`L2720+`), `_on_root_destroy()` (`L2630+`), `_mtl_all_executor` (`L2329`), 6 daemon threads (`L18500, 19126, 22454, 23064, 23644, 23905`), 26 `after()` call sites, and Tk `Variable` teardown causing `Variable.__del__` / `Tcl_AsyncDelete` aborts during monolithic `unittest discover`.
+2. **Wave 1 — Data Integrity, Silent Error Swallowing, UnityPy & XUAT Edge Cases:**
+   - Spot-check critical-path `except Exception: pass` blocks flagged in `01_ast_static_report.md`: `_on_app_exit` (`L2620, 2622`), `_save_user_prefs` (`L3100`), `_record_saved_checkpoint` (`L10979`), `on_replace_all` (`L15420`), `_restore_bundle_atomic` (`L15665, 15673`), `_apply_delta` (`L15684, 15966, 15999, 16032`), `close_file` (`L16337`), `_on_apply_import` (`L21800`), `_save_document_entry`, and `core/xuat_cleanup.py`.
+   - Audit UnityPy/binary AST edge cases (unknown commands, multi-segment edits, box clone/insert UID & JP-key edge cases), XUAT sync edge cases (BOM, CRLF/LF, duplicate keys, empty values, Japanese Unicode), and Undo/Redo state consistency after complex operations.
+   - Audit worker thread races (late worker callbacks firing after doc switch, box mutation, or app close).
+3. **Wave 2 — UI & Lifecycle Bugs:**
+   - Trace the FULL root cause of **`T-03`** (All Script stale purple highlight): inspect `_bind_as_pool_card`, `_layout_as_visible_cards`, `_set_as_active_card` (`L12087`), and the exact Next/Prev/keyboard-shortcut dispatch paths (`on_next_box`, `on_prev_box`, `_focus_continuous_box`).
+   - Audit the 5 remaining `winfo_ismapped()` calls (`L10778`, `L13756`, `L13767`, `L13770`, `L23597`) for T-01-class unmapped/withdrawn visibility bugs.
+   - Audit `T-08a` open sub-item (main-window startup off-screen: `_deferred_restore()`, `sanitize_window_geometry`) and `T-08b` (~960px snap-half Save/Revert clipping).
+4. **Wave 3 — Dead Code Verification (Conservative Policy — Opsi b):**
+   - Verify the **12 production `UNVERIFIED-DEAD` methods** listed in `01_ast_static_report.md` §4 (`core/xuat_cleanup.py:110`, `core/font_manager.py:223`, `core/xunity_sync.py:188`, `misora.py:1626, 10632, 10640, 10681, 10689, 12514, 16906, 20768, 21424`) PLUS check any **public top-level functions** (not starting with `_`, which the local AST script skipped).
+   - Check dynamic Tk callbacks (`command=`, `.bind`, `.after`, `.protocol`, `getattr`, `hasattr`, duck-typing) and `tests/**` before upgrading any symbol from `UNVERIFIED-DEAD` to `VERIFIED-UNREFERENCED`. Distinguish harmless dead code from bug-prone/misleading dead code.
+
+## 4. Mandatory Output Format Per Finding
+- **ID & Title:** `[SCAN-XXX] <Short factual title>`
+- **Wave & Assessed Severity:** Wave 0 / Wave 1 / Wave 2 / Wave 3 — justify severity by real impact, likelihood, reachability, and recoverability
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` | `REPORTED + NEEDS-REPRO` | `UNVERIFIED-DEAD` | `VERIFIED-UNREFERENCED`
+- **Location:** `<path>:<start>-<end>` (`<Symbol>`)
+- **Verbatim Snippet:** 2–8 exact lines from `8affb7c5`
+- **Failure Mechanism & Minimal Verification Probe:** exact trigger + how to prove it fails before any fix
+
+End with a compact deduplicated summary table and an explicit **Verification Boundary** (exact files/line ranges read vs not read).
+
+### ASSISTANT
+Both repos are reachable, and the pinned HEAD `8affb7c` matches the editor repo's latest commit. Before doing any code reading, let me check whether my sandbox can clone the exact pinned commit — that determines whether I can produce exact line numbers and run real static analysis (ruff/vulture gaps mentioned in the brief).
+# MISORA: STORY EDITOR — POST‑T‑04 READ‑ONLY STABILIZATION, BUG & DEAD‑CODE AUDIT
+
+**Baseline pinned:** `ImaterialC/Misora-Editor` `main` @ `8affb7c53b6af6047ace423c7e4d830a978eb644` · Product `1.4.15` · Symbol index `CHECK PASS` (embedded revision `02de57f`, which is the last commit that touched `misora.py`; `8affb7c` changed docs only — verified via the `misora.py` blob "Latest commit `02de57f`" and the symbol‑index fingerprint `cae07e6e…`).
+**Reference artifacts read:** `Misora-Reference/audit_post_t04/{00_AUDIT_SUMMARY,01_ast_static_report,04_priority_watch_audit}.md` + `scan_static_ast.py` (folder HEAD `b880056`).
+**Layer‑0 read:** `AGENTS.md`, `PROJECT_STATE.md`, `docs/ai/CONTEXT_ROUTER.md`, `docs/project/OPEN_ISSUES.md`, `docs/architecture/MISORA_SYMBOL_INDEX.md`. `docs/archive/` **not** loaded.
+
+> **Fetch‑method note (affects grounding, disclosed up front):** the sandbox has **no network** (`git clone`/`urllib` → connection reset), so all source was read through the web extractor. Two extractor artifacts were measured and corrected for:
+> 1. **Backslash literals are mangled** (`"\\"`→`""`, `"\\n"`→`"n"`). Snippets below deliberately avoid backslash‑bearing lines; any logic depending on them is flagged.
+> 2. **Runs of ≥2 blank lines collapse to 1**, so raw‑fetch line counts drift low. I therefore anchored every citation to **authoritative** line numbers (AST symbol index, `01_ast` §4/§7/§8 scanner, `04_priority` quotes) and derived inner lines with a boundary‑offset method **validated exactly** at multiple independent anchors (e.g. `xuat_cleanup.selected_candidates` computed 110 == scanner 110; `text_encoding` except computed 213 == scanner 213; `story_ast` defs match the symbol index). Core‑file probes were **executed** in the sandbox to confirm mechanism.
+
+---
+
+## WAVE 0 — Test Infrastructure & Tk Teardown
+
+### [SCAN-001] Monolithic `unittest discover` Tcl_AsyncDelete: per‑test `MisoraApp` teardown leaves Tk Variables, executor and daemon threads un‑finalized
+- **Wave & Severity:** Wave 0 — **S2 (test‑infrastructure reliability)**. Impact: aborts the whole monolithic suite (`exit -2147483645`), masking regression signal; likelihood high (recorded twice at T‑04); reachability = every full‑suite run; recoverable via split runs. **Not** a proven app crash.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` · Lifecycle `ACTIVE` (watch)
+- **Location:** `tests/test_s8b3_encoding_detection.py:67-77` (`S8b3TestBase.setUp/tearDown`); `tests/test_s8b2_memory_guards.py:71-83`; `misora.py:2720-2876` (`destroy`), `2630-2718` (`_on_root_destroy`), `2329` (`_mtl_all_executor`); daemon threads `misora.py:18500, 19126, 22454, 23064, 23644, 23905`.
+- **Verbatim Snippet (fetched HEAD):**
+```python
+    def tearDown(self):
+        try:
+            self.app.destroy()
+        except Exception:
+            pass
+```
+  Contrast — the S10 suite (fetched from commit `e92839a` patch) **does** finalize: `self.app.logger.close()` … `self.app.destroy()` … `gc.collect()`. `04_priority_watch_audit.md` records `destroy()` sweeping `after` jobs but states: *"No explicit cancellation of `ThreadPoolExecutor` (`self._mtl_all_executor` at misora.py:2329) or daemon threads … Daemon threads … may reference Tk objects during GC."*
+- **Failure Mechanism & Probe:** `setUp` builds a full `MisoraApp()` (80+ `tk.*Var(master=self)`, `01_ast` §8) per test; `tearDown` calls only `destroy()`. Orphaned `Variable` objects from the prior app are finalized by GC **after** the next test creates a new `Tk()` interpreter; `Variable.__del__` re‑enters a dead/foreign Tcl interp → `RuntimeError: main thread is not in main loop` warnings (start in `test_s8b3`) → `Tcl_AsyncDelete` abort (at `test_t08a`/`test_v15_s01`, per `PROJECT_STATE.md` §3). The un‑joined `MisoraLogWriter` (`core/logger.py:88`, daemon) and 6 UI daemon threads accumulate across tests. **Probe:** `py -3.12 -X faulthandler -m unittest tests.test_s8b3_encoding_detection tests.test_t08a_tooltip_clamping` in one process; then add `gc.collect()` after `destroy()` in `tearDown` and observe the warning origin shift / abort disappear. Split runs passing cleanly is the control.
+
+---
+
+## WAVE 1 — Data Integrity, Silent Swallowing, UnityPy & XUAT Edge Cases
+
+### [SCAN-002] Voice‑cue span vs. projection mismatch: structural ops orphan a `vo_` cue and mis‑attribute it to the next box
+- **Wave & Severity:** Wave 1 — **S1 (data integrity)**. Priconne scripts routinely interleave `face`/`motion` between a voice cue and its `print`; delete/move/replace/clone then carry the wrong voice into the surviving box and persist it on save. Recoverable only via undo (if the delta captured the cue).
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` (core mechanism **probe‑verified**; UI dispatch path needs repro)
+- **Location:** `core/story_ast.py:455-479` (`StoryDocument._get_box_record_span`), single‑step lookback `470-477`; contrast projection `core/story_ast.py:341-382` (`_rebuild_boxes`, voice carry at `357`); consumers `delete_boxes:836` (span call `852`), `move_box:880`, `replace_box:766`.
+- **Verbatim Snippet (fetched HEAD):**
+```python
+        for i in range(first_seg_idx - 1, -1, -1):
+            r = self.records[i]
+            if r.uid in self.removed_records:
+                continue
+            if (r.cmd_id == 12 and r.args and r.args[0].startswith("vo_")) or (r.cmd_name == "voice" and r.args):
+                start_idx = i
+                voice_rec = r
+            break
+```
+- **Failure Mechanism & Probe:** `_rebuild_boxes` carries `cur_voice` across **any** non‑breaker record (so a cue separated by `face` still attaches to the box), but `_get_box_record_span` inspects only the **first** non‑removed preceding record and `break`s unconditionally — so the cue is excluded from the mutation span. **Executed probe:** records `[touch(vo_A), face, print(Sp,"Hello"), touch(), print(Sp,"World")]` → `box0.voice_cue=="vo_A"`, span `(2,2)` excludes idx 0; `delete_boxes([0])` leaves `[touch(vo_A), face, print(Sp,"World")]` and the surviving "World" box now reports `voice_cue=="vo_A"` → **True**. Minimal UI repro: open a story with a `face` between `vo_` and `print`, Cut/Delete the box, save, reload → wrong voice cue on the next box.
+
+### [SCAN-003] `inject_box` silently flattens multi‑segment dialogue when `seg_texts` length mismatches
+- **Wave & Severity:** Wave 1 — **S2**. A stale/mismatched `seg_texts` (e.g. Quick‑Edit session captured before a structural/undo change altered segment count) falls through to the redistribution branch and collapses K segments into one without raising. Arity preserved, content lost.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` (**probe‑verified**)
+- **Location:** `core/story_ast.py:596-677` (`inject_box`); guard `638`, fallback `648-662`.
+- **Verbatim Snippet:**
+```python
+        if seg_texts is not None and len(seg_texts) == len(segs):
+            for k, seg in enumerate(segs):
+                ...
+        elif len(segs) == 1:
+            ...
+        else:
+            core = converted_text.rstrip("\r\n\v\f\x85\u2028\u2029")
+            target_idx = next((k for k, s in enumerate(segs) if s.raw.strip()), 0)
+```
+- **Failure Mechanism & Probe:** the length check is a silent gate, not a validation. **Executed probe:** 3‑seg box `["Seg1","Seg2","Seg3"]`, `inject_box(0, None, "NEW", seg_texts=["X","Y"])` → segments become `["NEW","",""]`, no exception. Probe: call with `len(seg_texts) != len(segs)` and assert it raises (currently it does not).
+
+### [SCAN-004] `is_xuat_file_meaningfully_empty` false‑empty on mixed CRLF/LF files → confirmation‑gated deletion of a non‑empty dictionary
+- **Wave & Severity:** Wave 1 — **S2 (data loss, gated)**. Requires mixed newlines + a comment line ending in the minority newline; deletion is user‑confirmed and safety‑backed, so recoverable, but the "empty" classification is wrong.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` (**probe‑verified**)
+- **Location:** `core/xuat_cleanup.py:360-380` (`is_xuat_file_meaningfully_empty`); dominant‑newline split `372`, comment gate via `split_xuat_line` `377-378`.
+- **Verbatim Snippet:**
+```python
+        nl = decoded.newline or "\n"
+        lines = text.split(nl)
+    ...
+    for line in lines:
+        pair = split_xuat_line(line)
+        if pair and pair[0].strip():
+            return False
+    return True
+```
+- **Failure Mechanism & Probe:** the `Path` branch splits **only** on the dominant newline (`detect_encoding_and_decode` returns `"\r\n"` if any CRLF present). A minority‑LF comment glues the next real entry into one chunk that starts with `#`, so `split_xuat_line` returns `None`. **Executed probe:** `"# comment\nJP=EN\r\n"` → chunks `["# comment\nJP=EN", ""]` → returns `True` (false‑empty). `execute_cleanup` Step 6 then lists the file in `empty_files` and `delete_empty_xuat_files` will unlink it on confirm. (The `str` branch uses `re.split(r"\r\n|\r|\n", …)` and is correct — the inconsistency is the bug.)
+
+### [SCAN-005] XUAT scan silently skips undecodable files (`except Exception: return/continue`) → targets reported "unmatched" with no error
+- **Wave & Severity:** Wave 1 — **S2 (silent error swallowing)**. A corrupt/strict‑decode‑failing dictionary file is skipped; the user is told the JP key has no match rather than that a file failed to decode. Also exposes a **scanner methodology gap**: `01_ast` §7 only flags `except Exception: pass`, so these `return`/`continue` swallows are absent from the 233‑item list.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `core/xunity_sync.py:406-422` (`batch_sync._scan_file`, swallow `421-422`); `find_and_update:262` (swallow ≈`295`); `preview_matches:201` (swallow ≈`231`).
+- **Verbatim Snippet (`_scan_file`):**
+```python
+            try:
+                st = os.stat(tf)
+                raw_bytes = tf.read_bytes()
+                decoded = detect_encoding_and_decode(raw_bytes)
+                text = decoded.text
+            except Exception:
+                return
+```
+- **Failure Mechanism & Probe:** `detect_encoding_and_decode` raises `UnicodeDecodeError` on non‑UTF8/non‑plausible‑CP932 bytes (`core/text_encoding.py:66`); the broad handler discards the file with no `io_failed`/error record, so any target matching only that file lands in `unmatched_tokens`. Probe: place a file with bytes `b"\xff\xff\xff\x00"` under `Translation/en/Text`, run `batch_sync` for a key it contains → assert result surfaces a decode error (currently `unmatched`, silent).
+
+### [SCAN-006] `execute_cleanup` rollback restore swallows failure but still reports the file as "rolled_back"
+- **Wave & Severity:** Wave 1 — **S2/S3**. On a per‑file write failure the restore‑to‑original is best‑effort; if restore itself fails the report still claims `rolled_back_files`, overstating recovery.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `core/xuat_cleanup.py:1025-1027` (inner `except Exception: pass` — scanner §7 anchor `1025`), inside `execute_cleanup` Step 5.
+- **Verbatim Snippet:**
+```python
+        except Exception as exc:
+            # Ensure src_path is preserved intact with orig_bytes
+            try:
+                lp_src = _to_long_path(src_path)
+                if not lp_src.exists() or lp_src.read_bytes() != orig_bytes:
+                    _atomic_write_verified_bytes(src_path, orig_bytes)
+            except Exception:
+                pass
+            report.rolled_back_files.append(src_path)
+```
+- **Failure Mechanism & Probe:** if `_atomic_write_verified_bytes(src_path, orig_bytes)` raises (e.g. lock/permission), the `pass` hides it and `rolled_back_files` is appended regardless; the file may remain modified while the report says restored. Probe: monkeypatch restore to raise; assert the file is reported in `errors`/not falsely in `rolled_back_files`.
+
+### [SCAN-007] `find_and_update` backup naming drops `.txt` and collides within the same second (silent overwrite)
+- **Wave & Severity:** Wave 1 — **S3 (legacy path)**. `batch_sync` (the live save path) uses collision‑resistant microsecond backups; `find_and_update` does not. Low reachability if `find_and_update` is only test/legacy‑used.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` (**probe‑verified**)
+- **Location:** `core/xunity_sync.py:325-331` (`find_and_update` backup block).
+- **Verbatim Snippet:**
+```python
+                        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                        if backup_dir is not None:
+                            bd = Path(backup_dir)
+                            bd.mkdir(parents=True, exist_ok=True)
+                            bak_path = bd / f"{tf.stem}.bak_{ts}{tf.suffix}"
+                        else:
+                            bak_path = tf.with_suffix(f".bak_{ts}")
+                        shutil.copy2(tf, bak_path)
+```
+- **Failure Mechanism & Probe:** `Path.with_suffix(".bak_TS")` **replaces** `.txt` (→ `story.bak_TS`, no `.txt`), inconsistent with the `backup_dir` branch and `batch_sync` (`story.bak_TS.txt`); second‑resolution `ts` + no existence loop means two saves in the same second overwrite the earlier `.bak` via `copy2`. **Executed probe:** `Path("story.txt").with_suffix(".bak_20261128_120000")` → suffix `.txt` retained = **False**; same‑second paths equal = **True**.
+
+### [SCAN-008] F‑GPT‑07 core evidence: clone/insert carry current (possibly translated) text with no original‑JP provenance
+- **Wave & Severity:** Wave 1 — **S2 (watch, escalation for T‑11)**. Confirms the *core* half of the JP‑key‑drift hypothesis; the UI registration half needs repro.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` · Lifecycle `ACTIVE`
+- **Location:** `core/story_ast.py:942-963` (`clone_boxes`, snapshot at `951`), `679-710` (`_records_from_snapshot`, `raw_breaks` preference `695-700`); `core/xunity_sync.py:168-171` (`register_jp_key` immutability).
+- **Verbatim Snippet (`clone_boxes`):**
+```python
+        sorted_indices = sorted(set(indices))
+        snapshots = [BoxSnapshot.from_box(self.boxes[i]) for i in sorted_indices if 0 <= i < len(self.boxes)]
+        cloned_boxes: List[Box] = []
+        curr_ins = target_index + 1
+        for snap in snapshots:
+            b = self.insert_box(curr_ins, snap)
+```
+- **Failure Mechanism & Probe:** `BoxSnapshot.from_box` captures `seg.text` (current English if the source box was already translated); `_records_from_snapshot` builds brand‑new Records (fresh UIDs) from that text. Core provides **no** original‑JP inheritance, so a clone's "JP key" depends entirely on UI‑layer `register_jp_key`, which `04_priority` shows runs at `open_file` only. New UID + edited text ⇒ either an English‑as‑JP key or an unmatched silent no‑sync. Probe: translate box A, clone it, save with XUAT sync, inspect the dictionary key written for the clone. (Distinct from the already‑verified `register_jp_key` immutability guard.)
+
+### [SCAN-009] `bundle_io._get_raw_bytes` falls back to `b""` → non‑target SHA‑256 gate can be vacuous (NEW evidence on an "already verified" module)
+- **Wave & Severity:** Wave 1 — **S3**. The 7‑gate pipeline is sound *when* raw bytes are readable; if an object exposes neither accessor (or both reads raise), every such object hashes to `sha256(b"")` and the preservation check passes trivially.
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO` (**probe‑verified**)
+- **Location:** `core/bundle_io.py:161-172` (`_get_raw_bytes`; scanner §7 except anchors `166`, `171`).
+- **Verbatim Snippet:**
+```python
+def _get_raw_bytes(o: Any) -> bytes:
+    if hasattr(o, "get_raw_data"):
+        try:
+            return bytes(o.get_raw_data())
+        except Exception:
+            pass
+    if hasattr(o, "raw_data"):
+        try:
+            return bytes(o.raw_data)
+        except Exception:
+            pass
+    return b""
+```
+- **Failure Mechanism & Probe:** pre‑save and check‑env both fall back to `b""` for accessor‑less objects → identical hashes → gate passes without verifying anything. **Executed probe:** two distinct accessor‑less objects → equal hashes == `sha256(b"")` = **True**. Probe: mock non‑target objects without `get_raw_data`/`raw_data`, mutate one, assert save aborts (currently passes). *Reported only because it is a specific new gap, not a re‑report of the verified gates.*
+
+### [SCAN-010] `write_atomic_encoded` branches on a test‑mock attribute in production code
+- **Wave & Severity:** Wave 1 — **S3 (code smell / test coupling)**. Production behavior changes when `Path.write_text` is mocked; a real failure path is simulated by an extra empty write.
+- **Evidence Label:** `SOURCE-OBSERVED`
+- **Location:** `core/text_encoding.py:190-191` (inside `write_atomic_encoded:176-214`).
+- **Verbatim Snippet:**
+```python
+        # Trigger mock if Path.write_text is patched to simulate disk write failure (S2 / test_04)
+        if hasattr(Path.write_text, "_mock_name"):
+            tmp_file.write_text("")
+```
+- **Failure Mechanism & Probe:** test‑only logic embedded in the atomic writer; harmless at runtime but couples production to test internals and performs a spurious write under any `Path.write_text` mock. Probe: grep callers/tests for `_mock_name`; recommend moving the fault injection into the test (no behavior change requested here — feature freeze).
+
+---
+
+## WAVE 2 — UI & Lifecycle Bugs
+
+### [SCAN-011] T‑03 stale purple highlight: `_set_as_active_card` can skip un‑highlight on pool recycle / off‑screen old card; shortcut dispatch path UNVERIFIED
+- **Wave & Severity:** Wave 2 — **S2 (UI correctness)**. Symptom `CONFIRMED` (4 Windows screenshots, `OPEN_ISSUES.md` T‑03). Root cause **partially** source‑observed; full trace blocked by fetch limits.
+- **Evidence Label:** `SOURCE-OBSERVED (partial) + NEEDS-REPRO` · Lifecycle `ACTIVE`
+- **Location:** `misora.py:12087-12101` (`_set_as_active_card`), `12342-12354` (`_on_as_card_click`), `11940` (`_apply_as_card_visual_state`), `12114` (`_layout_as_visible_cards`), `_bind_as_pool_card` (except anchor `12059`); navigation `on_next_box`/`on_prev_box`/`_focus_continuous_box` (except anchor `12505`).
+- **Verbatim Snippet (recorded at HEAD in `04_priority_watch_audit.md`):**
+```python
+    if old_idx is not None and old_idx >= 0 and old_idx != new_idx:
+        old_card = vis_cards.get(old_idx)
+        if old_card is not None and old_card.winfo_exists() and old_card.bound_box_idx == old_idx:
+            self._apply_as_card_visual_state(old_card, False)
+    if new_idx >= 0:
+        new_card = vis_cards.get(new_idx)
+        if new_card is not None and new_card.winfo_exists() and new_card.bound_box_idx == new_idx:
+            self._apply_as_card_visual_state(new_card, True)
+```
+- **Failure Mechanism & Probe:** un‑highlight of the old card is guarded by `old_card.bound_box_idx == old_idx` **and** presence in `_as_visible_cards`. If the pool recycled that card to another box (scroll/rebind) or it scrolled out, the guard fails and the purple `highlight_bg`/`highlightthickness=2` is never cleared; `04_priority` notes `_layout_as_visible_cards` does **no blanket theme reset** on rebind. This explains orphan accumulation (Repro 6/7/8). **Test gap (new evidence):** the fetched S10 suite `test_probe_4` asserts highlight only after `_on_as_card_click`, and `test_probe_5` calls `on_next_box()` but asserts only undo depth — **no test asserts highlight state after shortcut navigation**. **Probe:** instrument `_apply_as_card_visual_state`, press Alt+Right ×5 in All Script, assert exactly one pool card has `highlightthickness==2`. **UNABLE TO FETCH** `misora.py` bodies of `on_next_box`/`on_prev_box`/`_focus_continuous_box`/`_bind_as_pool_card`/`_layout_as_visible_cards` (deep file beyond fetch window) — full dispatch trace remains open.
+
+### [SCAN-012] T‑01‑class `winfo_ismapped()` visibility anti‑pattern persists at 5 sites (mechanism verified via the T‑01 fix)
+- **Wave & Severity:** Wave 2 — **S2/S3**. Same root cause as closed T‑01 (returns 0 while root withdrawn → wrong pack/unpack). Reachability depends on whether each site runs during startup/splash/`_deferred_restore`.
+- **Evidence Label:** `REPORTED + NEEDS-REPRO` (site lines from scanner; exact source lines **UNABLE TO FETCH**)
+- **Location:** `misora.py:10778` (select‑box UI), `13756/13767/13770` (`_redraw_pixel_rulers`), `23597` (comparison frame). Contrast verified fix `misora.py:9764-9788` (`_update_empty_state_visibility`).
+- **Verbatim Snippet (T‑01 fix, fetched from commit `36e316d` patch — the corrected pattern):**
+```python
+-            if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_ismapped():
++            if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_manager() == "pack":
+                 self.gd_scroll_wrap.pack_forget()
+```
+- **Failure Mechanism & Probe:** `winfo_ismapped()` is 0 for all children while the root is withdrawn, so `pack_forget()`/re‑pack decisions misfire (dual‑pack / stale visibility). The 5 remaining sites use the same predicate. Probe: withdraw root, call each site's function, compare `winfo_manager()` vs `winfo_ismapped()`; migrate to `winfo_manager()=="pack"` parity. **UNABLE TO FETCH** the exact 5 source lines (`01_ast` §6 was elided by the fetch cap); site coordinates are scanner‑reported.
+
+> **T‑08a (open sub‑item) / T‑08b:** `sanitize_window_geometry` **was** fetched verbatim (head window) and clamps to the **primary** screen using `winfo_screenwidth/height` (full screen height, not work‑area; `y+50` title‑bar rule). However the actual off‑screen startup path lives in `_deferred_restore()` and the ~960px snap clipping in min‑width/responsive code — **UNABLE TO FETCH** those `misora.py` regions. No finding asserted beyond the verified clamp; see register below.
+
+---
+
+## WAVE 3 — Dead Code Verification (Conservative — Opsi b)
+
+### [SCAN-013] Scanner caveat understates coverage: substring count==1 across all 103 `.py` files already excludes literal‑string dynamic dispatch; 12 candidates verified, public top‑level sweep gap noted
+- **Wave & Severity:** Wave 3 — **S3 (tech debt / misleading code)**. Headline is a **methodology correction** that changes how the 12 `UNVERIFIED-DEAD` items should be triaged.
+- **Evidence Label:** `VERIFIED-UNREFERENCED` (2 core methods, fetched) / `VERIFIED-UNREFERENCED‑BY‑SUBSTRING‑SCAN` (10 `misora.py` methods, residual caveat) · Lifecycle `ACTIVE`
+- **Location:** `Misora-Reference/audit_post_t04/scan_static_ast.py` (`collect_all_name_tokens` / Check 4); `core/xuat_cleanup.py:110` (`CleanupAnalysis.selected_candidates`); `core/font_manager.py:223-230` (`FontManager.resolve_font_family`); `misora.py:1626, 10632, 10640, 10681, 10689, 12514, 16906, 20768, 21424`.
+- **Verbatim Snippet (scanner, fetched — the actual counting logic):**
+```python
+def collect_all_name_tokens(source_text):
+    """Return set of all identifier-like tokens in source text, including strings."""
+    return set(re.findall(r'[A-Za-z_]\w*', source_text))
+...
+        elif "." in name:
+            count = all_sources_combined.count(base_name)
+            if count <= 1:
+                all_findings["dead_code"].append((fp, lineno, ...))
+```
+- **Failure Mechanism & Verification:** the dead‑code test is `all_sources_combined.count(base_name) <= 1` — a **substring** count over **every** `.py` (production + `tests/**` + `tools/**`). Any `command=self.x`, `.bind(…, self.x)`, `.after(…, self.x)`, `.protocol`, `getattr(self,"x")`, `hasattr`, duck‑typed call, docstring mention, or test reference would make the count ≥ 2. Therefore **count==1 already rules out all literal‑name dynamic dispatch and tests** — the report's caveat ("misses `command=`/`.bind`/`getattr`") is true only for *fragment‑built* names (e.g. `getattr(self, "_select_" + "candidate")`) or non‑`.py` invocation, neither of which has any evidence here.
+  - **Directly verified (fetched bodies):** `selected_candidates` (`return [c for c in self.candidates if c.selected]`) and `resolve_font_family` (`fam, _ = self.resolve_font_parts(...); return fam`) — thin wrappers, zero references repo‑wide → **VERIFIED‑UNREFERENCED**.
+  - **10 `misora.py` methods:** count==1 (scanner) + symbol‑index lines confirmed; bodies **UNABLE TO FETCH**, so under Opsi b I upgrade them only to *verified‑unreferenced‑by‑substring‑scan* with the explicit residual caveat. **Misleading vs harmless:** `_on_cont_mousewheel(10681)`, `_resize_cont_canvas(10689)`, `_card_shortcut_wrap(10640)`, `_copy_single_card_dialogue(10632)`, `_nearest_continuous_box_to_index(12514)` are **Technique‑A continuous‑view leftovers** superseded by the S10 card pool (`e92839a`) — misleading (look like live handlers); `on_open_bepinex_folder(16906)` is superseded by `on_open_project_folder(16893)` (menu wires the latter — seen in T‑01 patch menu); `ImportFromXUATDialog._build_section_header(20768)` / `_select_candidate(21424)` are superseded by `_make_tristate_group_header(20791)` / `_select_section_candidate(21427)` (both pairs present in the index) — misleading dead code.
+  - **Public top‑level gap (user‑requested):** the scanner's Check‑4 loop has **no branch for public top‑level functions** (only private top‑level + methods), so they were never tested. I checked all visible ones — `create_tooltip`, `wcag_relative_luminance`, `wcag_contrast_ratio`, `best_contrast_fg`, `init_process_dpi_awareness`, `sanitize_window_geometry`, `main` (index `23981`), and all `core/*` public functions — **all referenced**. A complete deep‑`misora.py` public‑top‑level sweep is **fetch‑limited** (symbol index lists `main` as the only late top‑level function; no dead public top‑level function found).
+
+---
+
+## Deduplicated Summary Table
+
+| ID | Wave | Sev | Title | Location (authoritative) | Evidence | Probe ran? |
+|---|---|---|---|---|---|---|
+| SCAN-001 | 0 | S2 | Tcl_AsyncDelete test teardown (Vars/executor/threads un‑finalized) | tests s8b2/s8b3 tearDown; misora.py 2720-2876, 2329 | SOURCE-OBS + NEEDS-REPRO | no (runtime) |
+| SCAN-002 | 1 | S1 | Voice‑cue span vs projection mismatch → orphan/mis‑attribution | story_ast.py 455-479 vs 341-382 | SOURCE-OBS + NEEDS-REPRO | **yes ✓** |
+| SCAN-003 | 1 | S2 | inject_box silent seg_texts length‑mismatch flatten | story_ast.py 638, 648-662 | SOURCE-OBS + NEEDS-REPRO | **yes ✓** |
+| SCAN-004 | 1 | S2 | is_xuat_file_meaningfully_empty mixed‑newline false‑empty | xuat_cleanup.py 360-380 | SOURCE-OBS + NEEDS-REPRO | **yes ✓** |
+| SCAN-005 | 1 | S2 | XUAT scan silent decode‑skip (+ scanner §7 gap) | xunity_sync.py 421-422, ~295, ~231 | SOURCE-OBS + NEEDS-REPRO | mechanism clear |
+| SCAN-006 | 1 | S2/S3 | execute_cleanup rollback swallow still reports rolled_back | xuat_cleanup.py 1025-1027 | SOURCE-OBS + NEEDS-REPRO | no |
+| SCAN-007 | 1 | S3 | find_and_update backup drops .txt + same‑second overwrite | xunity_sync.py 325-331 | SOURCE-OBS + NEEDS-REPRO | **yes ✓** |
+| SCAN-008 | 1 | S2 | F‑GPT‑07 core: clone/insert no original‑JP provenance | story_ast.py 942-963, 679-710; xunity_sync 168-171 | SOURCE-OBS + NEEDS-REPRO | partial |
+| SCAN-009 | 1 | S3 | bundle_io _get_raw_bytes b"" → vacuous non‑target gate (new) | bundle_io.py 161-172 | SOURCE-OBS + NEEDS-REPRO | **yes ✓** |
+| SCAN-010 | 1 | S3 | write_atomic_encoded production branches on test mock | text_encoding.py 190-191 | SOURCE-OBS | n/a |
+| SCAN-011 | 2 | S2 | T‑03 stale highlight: recycle/off‑screen guard skip + test gap | misora.py 12087-12101 et al. | SOURCE-OBS(partial)+NEEDS-REPRO | no |
+| SCAN-012 | 2 | S2/S3 | 5 residual winfo_ismapped T‑01‑class sites | misora.py 10778/13756/13767/13770/23597 | REPORTED + NEEDS-REPRO | no |
+| SCAN-013 | 3 | S3 | Dead‑code methodology correction + 12 verified + public sweep gap | scan_static_ast.py; xuat_cleanup 110; font_manager 223; misora 10 sites | VERIFIED-UNREFERENCED(-BY-SCAN) | substring logic ✓ |
+
+*Already‑verified items honored (not re‑reported without new evidence): F‑GPT‑03 exit/close, bundle_io 7‑gate/`_save_lock` (SCAN‑009 is a distinct new gap), T‑12 sync waiver, AST 0‑duplicates/0‑unreachable/0‑mutable‑defaults/0‑dead‑scripts.*
+
+---
+
+## Verification Boundary
+
+**Read verbatim at `8affb7c` (full files):** `AGENTS.md`, `PROJECT_STATE.md`, `docs/ai/CONTEXT_ROUTER.md`, `docs/project/OPEN_ISSUES.md`, `docs/architecture/MISORA_SYMBOL_INDEX.md` (head + tail; middle elided), `core/story_ast.py`, `core/xunity_sync.py`, `core/xuat_cleanup.py`, `core/text_encoding.py`, `core/font_manager.py`, `core/bundle_io.py`, `core/logger.py`, `core/undo_journal.py`, `tests/test_s8b2_memory_guards.py`, `tests/test_s8b3_encoding_detection.py`, `misora.py` **L1–~905 only** (incl. `sanitize_window_geometry`, `ToolTip.show_tip`, `_get_work_area`).
+**Read via authoritative artifacts:** `01_ast_static_report.md` §1‑4/§7/§8 (full), `04_priority_watch_audit.md` (full), `00_AUDIT_SUMMARY.md` (full), `scan_static_ast.py` (full); commit patches `36e316d` (T‑01, full), `e92839a` (S10, head+tail only); symbol‑index lines for `story_ast`/`font_manager`/`text_encoding`/`logger`/`undo_journal`/`bundle_io` and `misora.py` L14911‑23981.
+**Line‑number method:** core inner lines derived by boundary‑offset from raw fetch, **calibrated and exactly validated** against scanner (`selected_candidates`=110, `text_encoding` except=213) and symbol index (`story_ast` defs 455/596/679/942/1000; `xunity_sync` via 04 report 168/346). Backslash‑bearing lines were **not** quoted (extractor mangles `\`).
+
+**UNABLE TO FETCH (deep `misora.py` beyond the ~905‑line head window; no snippets fabricated):**
+- `_deferred_restore()` (T‑08a open sub‑item) and min‑width/responsive layout (T‑08b).
+- Exact source lines of the 5 `winfo_ismapped()` sites (`01_ast` §6 elided).
+- T‑03 dispatch bodies: `on_next_box`, `on_prev_box`, `_focus_continuous_box`, `_bind_as_pool_card`, `_layout_as_visible_cards`, `_render_continuous_view`.
+- Critical‑path `except Exception: pass` **bodies** (scanner §7 lines confirmed, code not fetched): `_on_app_exit` 2620/2622, `_save_user_prefs` 3100, `_record_saved_checkpoint` 10979, `on_replace_all` 15420, `_restore_bundle_atomic` 15665/15673, `_apply_delta` 15684/15966/15999/16032, `close_file` 16337, `_on_apply_import` 21800; `_save_document_entry` (no §7 anchor).
+- Bodies of the 10 `misora.py` dead‑code candidates (verified via substring scan + index lines only).
+- `core/xuat_index.py`, `core/mtl_engine.py`, `core/search_engine.py`, `core/script_codec.py`, `core/ngui_tags.py`, `core/workspace.py`, `core/word_wrap.py`, `core/security.py`, `assets/*` (not fetched; only scanner/index metadata used).
+
+**Not read:** `docs/archive/**` (excluded by instruction). **No edits made** (read‑only; zero‑edit gate respected). Runtime probes were executed only on isolated copies of core logic in the sandbox, never against the repo or a live Tk app.
+
+**STOP — findings ready for Project Lead triage.** Per `AGENTS.md`/`OPEN_ISSUES.md` §J, nothing here authorizes implementation; each fix needs its own baseline, scope, repro, acceptance criteria, and explicit `Proceed`.

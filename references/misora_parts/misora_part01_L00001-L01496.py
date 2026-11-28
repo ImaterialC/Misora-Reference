@@ -1,11 +1,11 @@
-# misora.py PART 01/12 | ORIG L1-L1423/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L107:def _get_app_version, L130:class ToolTip, L133:ToolTip.__init__, L146:ToolTip.on_enter, L155:ToolTip.on_leave, L159:ToolTip.on_destroy, L163:ToolTip.cancel_timer, L171:ToolTip.widget_exists, L177:ToolTip.show_tip, L203:ToolTip.hide_tip, L213:def create_tooltip, L462:def wcag_relative_luminance, L477:def wcag_contrast_ratio, L485:def best_contrast_fg, L498:def init_process_dpi_awareness, L523:def sanitize_window_geometry, L551:class NguiColorPickerPopup, L559:NguiColorPickerPopup.__init__, L618:NguiColorPickerPopup._build_ui, L832:NguiColorPickerPopup._select_stop, L842:NguiColorPickerPopup._render_hue_bar, L875:NguiColorPickerPopup._render_sv_map, L913:NguiColorPickerPopup._render_gradient_preview, L951:NguiColorPickerPopup._sync_ui_from_hsv, L989:NguiColorPickerPopup._on_sv_drag, L996:NguiColorPickerPopup._on_hue_drag, L1002:NguiColorPickerPopup._set_color_hex, L1016:NguiColorPickerPopup._on_hex_entry_commit, L1025:NguiColorPickerPopup._toggle_eyedropper, L1044:NguiColorPickerPopup._poll_eyedropper, L1106:NguiColorPickerPopup._stop_eyedropper, L1123:NguiColorPickerPopup._commit_single_color, L1129:NguiColorPickerPopup._commit_gradient_color, L1136:NguiColorPickerPopup._on_escape, L1142:NguiColorPickerPopup._on_close, L1158:def safe_grab_release, L1168:class ProjectDiffDialog, L1171:ProjectDiffDialog.__init__, L1285:def write_atomic_utf8, L1296:def make_collision_resistant_backup_path, L1327:def _get_box_uid, L1339:def _hash_mtl_source, L1344:def compute_stable_lock_key, L1349:def get_document_stable_locks, L1366:def restore_stable_locks, L1392:class _ReplaceRowProxy, L1395:_ReplaceRowProxy.__init__, L1398:_ReplaceRowProxy.pack_forget, L1402:_ReplaceRowProxy.grid_remove, L1406:_ReplaceRowProxy.pack, L1410:_ReplaceRowProxy.grid, L1414:_ReplaceRowProxy.winfo_viewable, L1417:_ReplaceRowProxy.winfo_manager, L1421:class MisoraApp
+# misora.py PART 01/17 | ORIG L1-L1496/24004 | SHA:cae07e6eef41
+# SYMS: L157:def _put_queue_cancellable, L179:def _get_app_version, L202:def _get_work_area, L263:class ToolTip, L266:ToolTip.__init__, L280:ToolTip.set_text, L290:ToolTip.on_enter, L299:ToolTip.on_leave, L303:ToolTip.on_destroy, L307:ToolTip.cancel_timer, L315:ToolTip.widget_exists, L321:ToolTip.show_tip, L376:ToolTip.hide_tip, L387:def create_tooltip, L638:def wcag_relative_luminance, L653:def wcag_contrast_ratio, L661:def best_contrast_fg, L674:def _ensure_wcag_fg, L688:def _wcag_muted_fg, L709:def init_process_dpi_awareness, L734:def sanitize_window_geometry, L762:class NguiColorPickerPopup, L770:NguiColorPickerPopup.__init__, L829:NguiColorPickerPopup._build_ui, L1043:NguiColorPickerPopup._select_stop, L1053:NguiColorPickerPopup._render_hue_bar, L1086:NguiColorPickerPopup._render_sv_map, L1124:NguiColorPickerPopup._render_gradient_preview, L1162:NguiColorPickerPopup._sync_ui_from_hsv, L1200:NguiColorPickerPopup._on_sv_drag, L1207:NguiColorPickerPopup._on_hue_drag, L1213:NguiColorPickerPopup._set_color_hex, L1227:NguiColorPickerPopup._on_hex_entry_commit, L1236:NguiColorPickerPopup._toggle_eyedropper, L1255:NguiColorPickerPopup._poll_eyedropper, L1317:NguiColorPickerPopup._stop_eyedropper, L1334:NguiColorPickerPopup._commit_single_color, L1340:NguiColorPickerPopup._commit_gradient_color, L1347:NguiColorPickerPopup._on_escape, L1353:NguiColorPickerPopup._on_close, L1369:def safe_grab_release, L1379:class ProjectDiffDialog, L1382:ProjectDiffDialog.__init__
 
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Misora: Unity3D Revision Tool & Story Editor
-=============================================
+Misora: Story Editor
+====================
 A specialized GUI text editor for inspecting, searching, and in-place patching
 of Princess Connect! Re:Dive Unity3D story bundles (.unity3d) and XUAT translation files.
 """
@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import collections
 import colorsys
+import concurrent.futures
 import copy
 import ctypes
 import hashlib
 import json
+import math
 import os
 import queue
 import re
@@ -26,10 +28,12 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 try:
     from PIL import Image, ImageGrab, ImageTk
@@ -51,10 +55,16 @@ if str(SCRIPT_DIR.parent) not in sys.path:
 
 try:
     from misora.assets.icon import THEME, apply_window_icon, get_icon, prune_icon_cache
+    from misora.assets.preview_frames import (
+        get_dialogue_capsule_image,
+        get_dialogue_nameplate_image,
+        get_dialogue_triangle_image,
+        prune_preview_cache,
+    )
     from misora.assets.splash import MisoraSplashScreen
     from misora.core import (
         ALWAYS_ON_CATEGORY, LOG_CATEGORIES, LOG_LEVELS, Box, BoxSnapshot, BundleIOError,
-        BoxEditDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
+        BoxEditDelta, BoxSnapshotReplaceDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
         save_bundle_story, dispose_unity_env,
@@ -71,14 +81,29 @@ try:
         compute_workspace_diff, save_workspace, load_workspace,
         XuatIndex, build_xuat_index, build_xuat_index_async, resolve_xuat_text_roots,
         analyze_story_matches, normalize_xuat_key,
+        DEFAULT_ARCHIVE_EXT, VALID_ARCHIVE_STRATEGIES, VALID_LINEBREAK_POLICIES, VALID_DUPLICATE_SCOPES,
+        StaleSourceError, ArchiveTargetError, AppliedXuatRecord, CleanupCandidate,
+        CleanupAnalysis, ArchiveTargetValidation, EmptyFileInfo, CleanupReport,
+        default_archive_dir, validate_archive_target, apply_duplicate_scope,
+        classify_cleanup_candidates, execute_cleanup, delete_empty_xuat_files,
+        FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
+        game_to_xuat, WrapResult, wrap_text,
     )
-    from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, unescape_arg as _ast_unescape_arg
+    from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, norm_search, unescape_arg as _ast_unescape_arg
+    from misora.core.xuat_index import _is_excluded_xuat_file
+    from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 except ImportError:
     from assets.icon import THEME, apply_window_icon, get_icon, prune_icon_cache
+    from assets.preview_frames import (
+        get_dialogue_capsule_image,
+        get_dialogue_nameplate_image,
+        get_dialogue_triangle_image,
+        prune_preview_cache,
+    )
     from assets.splash import MisoraSplashScreen
     from core import (
         ALWAYS_ON_CATEGORY, LOG_CATEGORIES, LOG_LEVELS, Box, BoxSnapshot, BundleIOError,
-        BoxEditDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
+        BoxEditDelta, BoxSnapshotReplaceDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
         save_bundle_story, dispose_unity_env,
@@ -95,17 +120,64 @@ except ImportError:
         compute_workspace_diff, save_workspace, load_workspace,
         XuatIndex, build_xuat_index, build_xuat_index_async, resolve_xuat_text_roots,
         analyze_story_matches, normalize_xuat_key,
+        DEFAULT_ARCHIVE_EXT, VALID_ARCHIVE_STRATEGIES, VALID_LINEBREAK_POLICIES, VALID_DUPLICATE_SCOPES,
+        StaleSourceError, ArchiveTargetError, AppliedXuatRecord, CleanupCandidate,
+        CleanupAnalysis, ArchiveTargetValidation, EmptyFileInfo, CleanupReport,
+        default_archive_dir, validate_archive_target, apply_duplicate_scope,
+        classify_cleanup_candidates, execute_cleanup, delete_empty_xuat_files,
+        FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
+        game_to_xuat, WrapResult, wrap_text,
     )
-    from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, unescape_arg as _ast_unescape_arg
+    from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, norm_search, unescape_arg as _ast_unescape_arg
+    from core.xuat_index import _is_excluded_xuat_file
+    from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 
 try:
     from misora.core.security import DPAPISecurityError
 except ImportError:
     from core.security import DPAPISecurityError
 
+_ORIG_TRANSLATE_ASYNC = translate_async
+
 CONFIG_PATH = SCRIPT_DIR / "misora_config.json"
 DEBUG_LOG_PATH = SCRIPT_DIR / "misora_debug.log"
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+# Support the Creator Dialog configuration (U05 / Q-14)
+SHOW_PAYPAL_BUTTON: bool = True
+SUPPORT_URL_KOFI: str = "https://ko-fi.com/imaterial"
+SUPPORT_URL_PATREON: str = "https://patreon.com/imaterial"
+SUPPORT_URL_PAYPAL: str = "https://paypal.me/CorneliaCrimson"
+SUPPORT_CAPTION_EN: str = (
+    "Thank you for using Misora: Story Editor by Cornelia (PriconneRe:TL). "
+    "Even the smallest support means a great deal and helps keep this open-source project "
+    "and its AI-assisted translation work going."
+)
+# Backward-compatible alias (Q-14 switched SupportMeDialog copy to 100% English)
+SUPPORT_CAPTION_ID: str = SUPPORT_CAPTION_EN
+
+
+def _put_queue_cancellable(
+    q: queue.Queue,
+    item: Any,
+    cancel_event: Optional[threading.Event] = None,
+    legacy_flag_getter: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """Put item into a bounded queue with cooperative cancellation on queue.Full (BUG-01)."""
+    while True:
+        cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+            legacy_flag_getter is not None and legacy_flag_getter()
+        )
+        try:
+            q.put(item, timeout=0.05)
+            return True
+        except queue.Full:
+            cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+                legacy_flag_getter is not None and legacy_flag_getter()
+            )
+            if cancelled:
+                return False
+
 
 def _get_app_version() -> str:
     """Retrieve application version string from root __init__.py as single source of truth (Rule 21)."""
@@ -125,9 +197,70 @@ def _get_app_version() -> str:
                         return parts[1].strip().strip('"\'')
     except Exception:
         pass
-    return "1.4.0"
+    return "0.0.0-unknown"
 
 __version__ = _get_app_version()
+
+
+def _get_work_area(x: int, y: int, fallback_widget: Optional[tk.Widget] = None) -> Tuple[int, int, int, int]:
+    """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y).
+
+    Uses Win32 MonitorFromPoint/GetMonitorInfoW on Windows with explicit ctypes
+    prototypes (use_last_error=True) for taskbar-excluded multi-monitor bounds.
+    Falls back to Tk primary screen dimensions (not per-monitor/taskbar-excluded)
+    when non-Windows, Win32 DLL is unavailable, or Win32 API returns failure.
+    ZERO changes to DPI awareness (Rule 23).
+    """
+    if sys.platform == "win32":
+        from ctypes import wintypes as _wt
+
+        class _RECT(ctypes.Structure):
+            _fields_ = [
+                ("left", _wt.LONG),
+                ("top", _wt.LONG),
+                ("right", _wt.LONG),
+                ("bottom", _wt.LONG),
+            ]
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", _wt.DWORD),
+                ("rcMonitor", _RECT),
+                ("rcWork", _RECT),
+                ("dwFlags", _wt.DWORD),
+            ]
+
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+        except OSError:
+            user32 = None
+
+        if user32 is not None:
+            hmonitor_type = getattr(_wt, "HMONITOR", _wt.HANDLE)
+            monitor_from_point = user32.MonitorFromPoint
+            monitor_from_point.argtypes = [_wt.POINT, _wt.DWORD]
+            monitor_from_point.restype = hmonitor_type
+
+            get_monitor_info = user32.GetMonitorInfoW
+            get_monitor_info.argtypes = [hmonitor_type, ctypes.POINTER(_MONITORINFO)]
+            get_monitor_info.restype = _wt.BOOL
+
+            pt = _wt.POINT(int(x), int(y))
+            hmon = monitor_from_point(pt, 2)  # MONITOR_DEFAULTTONEAREST = 2
+            if hmon:
+                mi = _MONITORINFO()
+                mi.cbSize = ctypes.sizeof(_MONITORINFO)
+                if get_monitor_info(hmon, ctypes.byref(mi)):
+                    r = mi.rcWork
+                    return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+    try:
+        if fallback_widget is not None:
+            sw = int(fallback_widget.winfo_screenwidth() or 1920)
+            sh = int(fallback_widget.winfo_screenheight() or 1080)
+            return (0, 0, sw, sh)
+    except (tk.TclError, ValueError, TypeError, AttributeError):
+        pass
+    return (0, 0, 1920, 1080)
 
 
 class ToolTip:
@@ -138,6 +271,7 @@ class ToolTip:
         self.text = text
         self.delay_ms = delay_ms
         self.tip_window: Optional[tk.Toplevel] = None
+        self._label: Optional[tk.Label] = None
         self._after_id: Optional[str] = None
         setattr(self.widget, "_tooltip", self)
 
@@ -145,6 +279,16 @@ class ToolTip:
             self.widget.bind("<Enter>", self.on_enter, add="+")
             self.widget.bind("<Leave>", self.on_leave, add="+")
             self.widget.bind("<Destroy>", self.on_destroy, add="+")
+
+    def set_text(self, text: str) -> None:
+        """Update tooltip text dynamically, syncing any visible tooltip label."""
+        self.text = text
+        if self._label is not None:
+            try:
+                if self._label.winfo_exists():
+                    self._label.configure(text=text)
+            except Exception:
+                pass
 
     def on_enter(self, _event=None) -> None:
         self.cancel_timer()
@@ -182,11 +326,9 @@ class ToolTip:
         if self.tip_window or not self.text or not self.widget_exists():
             return
         try:
-            x = self.widget.winfo_rootx() + 8
-            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
             self.tip_window = tw = tk.Toplevel(self.widget)
             tw.wm_overrideredirect(True)
-            tw.wm_geometry(f"+{x}+{y}")
+            tw.withdraw()
             label = tk.Label(
                 tw,
                 text=self.text,
@@ -200,10 +342,42 @@ class ToolTip:
                 pady=3,
             )
             label.pack(ipadx=1)
+            self._label = label
+
+            tw.update_idletasks()
+            tip_w = tw.winfo_reqwidth()
+            tip_h = tw.winfo_reqheight()
+
+            widget_x = self.widget.winfo_rootx()
+            widget_y = self.widget.winfo_rooty()
+            widget_h = self.widget.winfo_height()
+
+            margin = 2
+            work_left, work_top, work_right, work_bottom = _get_work_area(
+                widget_x, widget_y, fallback_widget=self.widget
+            )
+
+            x = widget_x + 8
+            y = widget_y + widget_h + 4
+
+            if x + tip_w > work_right - margin:
+                x = work_right - tip_w - margin
+            if x < work_left + margin:
+                x = work_left + margin
+            if y + tip_h > work_bottom - margin:
+                y = widget_y - tip_h - 4
+            if y + tip_h > work_bottom - margin:
+                y = work_bottom - tip_h - margin
+            if y < work_top + margin:
+                y = work_top + margin
+
+            tw.wm_geometry(f"+{x}+{y}")
+            tw.deiconify()
         except Exception:
             self.hide_tip()
 
     def hide_tip(self, _event=None) -> None:
+        self._label = None
         if self.tip_window:
             try:
                 if self.tip_window.winfo_exists():
@@ -283,14 +457,16 @@ THEME_PRESETS: Dict[str, Dict[str, str]] = {
     },
 }
 
+DIALOGUE_MAX_DIGITS: int = 54
+DIALOGUE_MAX_LINES: int = 3
+
 DEFAULT_PREFS: Dict[str, Any] = {
-    "dialogue_font_family": "Segoe UI",
+    "dialogue_font_family": PRESET_GLOBAL,
     "dialogue_font_size": 11,
     "raw_font_size": 9,
     "ui_font_size": 9,
     "theme": dict(THEME_PRESETS["Misora Purple & White"]),
     "debug": {
-        "console_visible": False,
         "log_to_file": False,
         "level": "Info",
         "categories": {cat: True for cat in LOG_CATEGORIES},
@@ -496,6 +672,41 @@ def best_contrast_fg(
     c_dark = wcag_contrast_ratio(bg_hex, dark_fg)
     c_light = wcag_contrast_ratio(bg_hex, light_fg)
     return light_fg if c_light >= c_dark else dark_fg
+
+
+def _ensure_wcag_fg(
+    preferred_hex: str,
+    bg_hex: str,
+    dark_fg: str = "#14141a",
+    light_fg: str = "#ffffff",
+    min_ratio: float = 4.5,
+) -> str:
+    """Return `preferred_hex` if it achieves >= `min_ratio` on `bg_hex`, else `best_contrast_fg`."""
+    if HEX_COLOR_RE.match(preferred_hex) and HEX_COLOR_RE.match(bg_hex):
+        if wcag_contrast_ratio(preferred_hex, bg_hex) >= min_ratio:
+            return preferred_hex
+    return best_contrast_fg(bg_hex, dark_fg, light_fg)
+
+
+def _wcag_muted_fg(
+    muted_hex: str,
+    bg_hex: str,
+    fallback_fg: str,
+    min_ratio: float = 4.6,
+) -> str:
+    """Adjust `muted_hex` toward `fallback_fg` only as needed to reach WCAG `min_ratio` on `bg_hex`."""
+    if not (HEX_COLOR_RE.match(muted_hex) and HEX_COLOR_RE.match(bg_hex) and HEX_COLOR_RE.match(fallback_fg)):
+        return fallback_fg
+    if wcag_contrast_ratio(muted_hex, bg_hex) >= min_ratio:
+        return muted_hex
+    mr, mg, mb = int(muted_hex[1:3], 16), int(muted_hex[3:5], 16), int(muted_hex[5:7], 16)
+    fr, fg_c, fb = int(fallback_fg[1:3], 16), int(fallback_fg[3:5], 16), int(fallback_fg[5:7], 16)
+    for step in range(1, 21):
+        alpha = step / 20.0
+        cand = f"#{int(mr + (fr - mr) * alpha):02x}{int(mg + (fg_c - mg) * alpha):02x}{int(mb + (fb - mb) * alpha):02x}"
+        if wcag_contrast_ratio(cand, bg_hex) >= min_ratio:
+            return cand
+    return fallback_fg
 
 
 def init_process_dpi_awareness() -> None:
@@ -1185,7 +1396,8 @@ class ProjectDiffDialog(tk.Toplevel):
         self.minsize(480, 280)
         apply_window_icon(self)
 
-        t = getattr(parent, "theme", THEME["dark"])
+        t = dict(getattr(parent, "theme", None) or THEME)
+        t.setdefault("bg_main", t.get("bg_dark", THEME["bg_dark"]))
         self.configure(bg=t["bg_main"])
         fg_main = best_contrast_fg(t["bg_main"], t["fg_text"], "#ffffff")
         fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
@@ -1284,143 +1496,4 @@ class ProjectDiffDialog(tk.Toplevel):
             pass
         parent.wait_window(self)
 
-
-def write_atomic_utf8(
-    path: Union[str, Path],
-    content: str,
-    encoding: str = "utf-8",
-    has_bom: bool = False,
-    newline: Optional[str] = None,
-) -> None:
-    """Write text content atomically: delegates to write_atomic_encoded (S3 / S8b-3)."""
-    write_atomic_encoded(path, content, encoding=encoding, has_bom=has_bom, newline=newline)
-
-
-def make_collision_resistant_backup_path(
-    source_path: Union[str, Path],
-    backup_dir: Union[str, Path],
-    tag: str = "bak",
-) -> Path:
-    """Generate a unique, collision-resistant backup path for a source file (BUG-20 / QW-B17 + Grok-N03).
-
-    Format: <stem>.<tag>_<timestamp_microseconds>_<sha256_path_prefix><suffix>
-    Guarantees that same-stem files in different folders saved within the same second
-    or microsecond never overwrite each other, disambiguating if the target already exists.
-    """
-    src_p = Path(source_path)
-    b_dir = Path(backup_dir)
-    b_dir.mkdir(parents=True, exist_ok=True)
-
-    try:
-        norm_str = os.path.normcase(str(src_p.resolve()))
-    except Exception:
-        norm_str = os.path.normcase(str(src_p))
-
-    path_hash = hashlib.sha256(norm_str.encode("utf-8")).hexdigest()[:8]
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-
-    candidate = b_dir / f"{src_p.stem}.{tag}_{ts}_{path_hash}{src_p.suffix}"
-    counter = 1
-    while candidate.exists():
-        candidate = b_dir / f"{src_p.stem}.{tag}_{ts}_{path_hash}_{counter}{src_p.suffix}"
-        counter += 1
-    return candidate
-
-
-def _get_box_uid(box: Any) -> Optional[int]:
-    """Get runtime UID from a Box, falling back to its primary segment record UID (S06 / BUG-12)."""
-    if box is None:
-        return None
-    uid = getattr(box, "uid", None)
-    if uid is not None and uid != 0:
-        return uid
-    if hasattr(box, "segs") and box.segs and getattr(box.segs[0], "record", None):
-        return getattr(box.segs[0].record, "uid", None)
-    return uid
-
-
-def _hash_mtl_source(text: str) -> str:
-    """Canonical SHA-256 hash helper for MTL source text identity matching (BUG-27)."""
-    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
-
-
-def compute_stable_lock_key(box_ordinal: int, original_jp_text: str) -> Tuple[int, str]:
-    """Compute stable lock identity (box_ordinal, sha256(original_jp_text)) (S06 / BUG-12 / Invariant 6)."""
-    return (box_ordinal, hashlib.sha256(original_jp_text.encode("utf-8")).hexdigest())
-
-
-def get_document_stable_locks(
-    doc: Any,
-    locked_uids: Set[int],
-    original_jp_by_uid: Dict[int, str],
-) -> List[Tuple[int, str]]:
-    """Extract list of stable lock keys (box_ordinal, sha256(jp)) for locked boxes in doc."""
-    if not doc or not getattr(doc, "boxes", None):
-        return []
-    stable_locks: List[Tuple[int, str]] = []
-    for i, box in enumerate(doc.boxes):
-        b_uid = _get_box_uid(box)
-        if b_uid is not None and b_uid in locked_uids:
-            jp_text = original_jp_by_uid.get(b_uid, box.clean_text)
-            stable_locks.append(compute_stable_lock_key(i, jp_text))
-    return stable_locks
-
-
-def restore_stable_locks(
-    doc: Any,
-    stable_locks: Iterable[Tuple[int, str]],
-    original_jp_by_uid: Optional[Dict[int, str]] = None,
-) -> Tuple[Set[int], List[Tuple[int, str]]]:
-    """Restore stable lock keys against doc.boxes, returning (matched_uids, unresolved_locks) (S06 / BUG-12)."""
-    matched_uids: Set[int] = set()
-    unresolved: List[Tuple[int, str]] = []
-    if not doc or not getattr(doc, "boxes", None):
-        return matched_uids, list(stable_locks)
-
-    orig_map = original_jp_by_uid or {}
-    for ordinal, expected_hash in stable_locks:
-        if 0 <= ordinal < len(doc.boxes):
-            box = doc.boxes[ordinal]
-            b_uid = _get_box_uid(box)
-            jp_text = orig_map.get(b_uid, box.clean_text)
-            actual_hash = hashlib.sha256(jp_text.encode("utf-8")).hexdigest()
-            if actual_hash == expected_hash:
-                if b_uid is not None:
-                    matched_uids.add(b_uid)
-                continue
-        unresolved.append((ordinal, expected_hash))
-    return matched_uids, unresolved
-
-
-class _ReplaceRowProxy:
-    """Proxy object maintaining backwards compatibility for self.row_replace."""
-
-    def __init__(self, app: Any) -> None:
-        self.app = app
-
-    def pack_forget(self) -> None:
-        if hasattr(self.app, "_hide_replace_row"):
-            self.app._hide_replace_row()
-
-    def grid_remove(self) -> None:
-        if hasattr(self.app, "_hide_replace_row"):
-            self.app._hide_replace_row()
-
-    def pack(self, *args: Any, **kwargs: Any) -> None:
-        if hasattr(self.app, "_show_replace_row"):
-            self.app._show_replace_row()
-
-    def grid(self, *args: Any, **kwargs: Any) -> None:
-        if hasattr(self.app, "_show_replace_row"):
-            self.app._show_replace_row()
-
-    def winfo_viewable(self) -> bool:
-        return bool(getattr(self.app, "_replace_row_visible", False))
-
-    def winfo_manager(self) -> str:
-        return "grid" if getattr(self.app, "_replace_row_visible", False) else ""
-
-
-class MisoraApp(tk.Tk):
-    """Main Application Window for Misora: Unity3D Revision Tool."""
 

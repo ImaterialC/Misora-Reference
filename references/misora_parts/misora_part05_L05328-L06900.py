@@ -1,5 +1,5 @@
-# misora.py PART 04/12 | ORIG L4180-L5665/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L4180:MisoraApp._build_main_panels, L5533:MisoraApp._on_debug_settings_changed, L5546:MisoraApp._sync_debug_menu_states, L5554:MisoraApp._on_open_debug_log_file, L5566:MisoraApp._on_clear_debug_log_file, L5574:MisoraApp._on_speaker_dropdown_clicked, L5604:MisoraApp._assign_speaker_to_current_box, L5611:MisoraApp._append_speaker_attribute, L5618:MisoraApp._prompt_append_speaker_attribute, L5659:MisoraApp._is_widget_packed
+# misora.py PART 05/17 | ORIG L5328-L6900/24004 | SHA:cae07e6eef41
+# SYMS: L5328:MisoraApp._build_main_panels
 
     def _build_main_panels(self) -> None:
         t = self.theme
@@ -39,6 +39,8 @@
             command=lambda: self._switch_dock_tab("search"),
         )
         self.btn_tab_search.pack(side="left", padx=(2, 2))
+        self.btn_tab_search.bind("<Double-Button-1>", lambda _e: self.on_show_find())
+        create_tooltip(self.btn_tab_search, "Search Results — Switch to project/bundle search hits (double-click to Find)")
 
         self.btn_tab_files = tk.Button(
             self.dock_tab_bar,
@@ -54,13 +56,13 @@
 
         self.btn_dock_pin = ttk.Button(
             self.dock_tab_bar,
-            text="📌",
+            text="◀",
             style="Small.TButton",
             command=self._toggle_dock_collapse,
-            width=3,
+            width=2,
         )
         self.btn_dock_pin.pack(side="right", padx=(2, 2))
-        self._dock_pin_tooltip = create_tooltip(self.btn_dock_pin, "Collapse Left Panel")
+        self._dock_pin_tooltip = create_tooltip(self.btn_dock_pin, "Hide Left Panel")
 
         # --- TAB 1: Search Results ---
         self.tab_search_frame = self._tag_role(tk.Frame(self.left_frame, bg=t["bg_panel"]), "panel")
@@ -167,8 +169,9 @@
         self.lbl_files_title.pack(side="left", fill="x", expand=True)
 
         self.ico_folder = self.get_icon("folder", (13, 13))
-        btn_open_more = ttk.Button(files_header, text=" Open...", image=self.ico_folder, compound="left", style="Small.TButton", command=self.on_open_file)
-        btn_open_more.pack(side="right")
+        self.btn_open_more = ttk.Button(files_header, text=" Open...", image=self.ico_folder, compound="left", style="Small.TButton", command=self.on_open_file)
+        self.btn_open_more.pack(side="right")
+        create_tooltip(self.btn_open_more, "Open More Files — Add story files or bundles to workspace (Ctrl+O)")
 
         self.files_container = self._tag_role(tk.Frame(self.tab_files_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
         self.files_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
@@ -214,7 +217,17 @@
 
         # CENTER PANEL: Dual-View Editor (Vertical Splitter)
         right_frame = self._tag_role(tk.Frame(self.h_paned, bg=t["bg_panel"]), "panel")
+        self.right_frame = right_frame
         self.h_paned.add(right_frame, minsize=420, stretch="always")
+
+        self.btn_reopen_left = ttk.Button(
+            right_frame,
+            text="▶",
+            style="Small.TButton",
+            width=2,
+            command=self._toggle_dock_collapse,
+        )
+        create_tooltip(self.btn_reopen_left, "Show Left Panel")
 
         self.v_paned = self._tag_role(
             tk.PanedWindow(
@@ -227,7 +240,7 @@
             ),
             "sash"
         )
-        self.v_paned.pack(fill="both", expand=True)
+        self.v_paned.pack(side="left", fill="both", expand=True)
 
         # TOP VIEW: Game Display View (Page-by-Page OR Continuous Dialog Stream)
         top_view = self._tag_role(tk.Frame(self.v_paned, bg=t["bg_panel"]), "panel")
@@ -235,7 +248,26 @@
         self.v_paned.add(top_view, minsize=140, height=400, stretch="always")
 
         gd_header = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
-        gd_header.pack(fill="x", padx=8, pady=(4, 2))
+        gd_header.pack(fill="x", padx=6, pady=(4, 2))
+
+        # Row 1 Left: Borderless Lock immediately before 'Dialogue' (U22)
+        self.btn_lock_box = tk.Button(
+            gd_header,
+            text="🔓",
+            font=("Segoe UI", max(8, u_sz - 1)),
+            bg=t["bg_panel"],
+            fg=best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff"),
+            activebackground=t["highlight_bg"],
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            cursor="hand2",
+            command=self.on_toggle_lock_current_box,
+            padx=2,
+            pady=0,
+        )
+        self.btn_lock_box.pack(side="left", padx=(0, 3))
+        create_tooltip(self.btn_lock_box, "Translation Lock (Ctrl+L) — Protect box from batch/paste/replace")
 
         self.lbl_gd_title = self._tag_role(
             tk.Label(
@@ -266,36 +298,167 @@
             ),
             "check_panel"
         )
+        create_tooltip(self.cb_dialogue_select, "Select Active Box — Include or exclude the active box in multi-box actions")
+        self.ico_box_select_all = self.get_icon("BoxSelectAll", (20, 20), dpi_aware=True)
+        self.btn_select_all_boxes = ttk.Button(
+            gd_header,
+            text="All",
+            image=self.ico_box_select_all if self.ico_box_select_all else "",
+            compound="none" if self.ico_box_select_all else "left",
+            style="Small.TButton",
+            width=3 if self.ico_box_select_all else 4,
+            command=self._on_select_all_boxes,
+        )
+        self.ico_box_select_none = self.get_icon("BoxSelectNone", (20, 20), dpi_aware=True)
+        self.btn_deselect_all_boxes = ttk.Button(
+            gd_header,
+            text="None",
+            image=self.ico_box_select_none if self.ico_box_select_none else "",
+            compound="none" if self.ico_box_select_none else "left",
+            style="Small.TButton",
+            width=3 if self.ico_box_select_none else 5,
+            command=self._on_deselect_all_boxes,
+        )
+        create_tooltip(self.btn_select_all_boxes, "Select All Boxes — Select all dialogue boxes (excludes Box 0)")
+        create_tooltip(self.btn_deselect_all_boxes, "Deselect All Boxes — Clear multi-box selection")
 
+        # Row 1 Right (packed right-to-left): [VIEW group] [MTL] [AI] [Prev] [Next] [Overflow] [Box: N / M]
         self.lbl_box_counter = self._tag_role(
             tk.Label(gd_header, text="Box: 0 / 0", font=("Segoe UI", u_sz), bg=t["bg_panel"], fg=t["fg_muted"]),
             "label_muted"
         )
-        self.lbl_box_counter.pack(side="right", padx=(6, 0))
+        self.lbl_box_counter.pack(side="right", padx=(4, 0))
+
+        self.lbl_char_overflow = tk.Label(
+            gd_header,
+            text=f"0/{DIALOGUE_MAX_DIGITS}d · 1/{DIALOGUE_MAX_LINES}L",
+            font=("Segoe UI", max(8, u_sz - 1)),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+        )
+        self.lbl_char_overflow.pack(side="right", padx=(4, 2))
+        create_tooltip(
+            self.lbl_char_overflow,
+            f"Native {DIALOGUE_MAX_DIGITS}d x {DIALOGUE_MAX_LINES} dialogue rule: <= {DIALOGUE_MAX_DIGITS} digit-widths without linebreak AND < {DIALOGUE_MAX_LINES} linebreaks (<= {DIALOGUE_MAX_LINES} lines).\n"
+            "Line widths measured in the active editor font against a fixed reference boundary calibrated to the in-game box (NGUI tags excluded)."
+        )
 
         self.ico_next = self.get_icon("nav_next", (14, 14))
         self.btn_next = ttk.Button(gd_header, text="Next ", image=self.ico_next, compound="right", style="Nav.TButton", command=self.on_next_box)
-        self.btn_next.pack(side="right", padx=(2, 0))
+        self.btn_next.pack(side="right", padx=(1, 0))
         create_tooltip(self.btn_next, "Next Dialogue Box (Alt+Right / Alt+Down)")
 
         self.ico_prev = self.get_icon("nav_prev", (14, 14))
         self.btn_prev = ttk.Button(gd_header, text=" Prev", image=self.ico_prev, compound="left", style="Nav.TButton", command=self.on_prev_box)
-        self.btn_prev.pack(side="right", padx=(4, 2))
+        self.btn_prev.pack(side="right", padx=(2, 1))
         create_tooltip(self.btn_prev, "Previous Dialogue Box (Alt+Left / Alt+Up)")
 
         self.ico_ai = self.get_icon("ai", (16, 16))
-        self.btn_ai_prompt = ttk.Button(gd_header, text=" AI Prompt", image=self.ico_ai, compound="left", style="Small.TButton", command=self.on_copy_ai_prompt)
-        self.btn_ai_prompt.pack(side="right", padx=(4, 2))
+        self.btn_ai_prompt = ttk.Button(
+            gd_header,
+            text="AI Prompt",
+            image=self.ico_ai,
+            compound="none" if self.ico_ai else "left",
+            style="Small.TButton",
+            command=self.on_copy_ai_prompt,
+        )
+        self.btn_ai_prompt.pack(side="right", padx=(2, 2))
         create_tooltip(self.btn_ai_prompt, "Copy AI Translation Prompt (Ctrl+Shift+T)")
 
-        self.ico_mtl = self.get_icon("mtl", (16, 16))
-        self.btn_translate = ttk.Button(gd_header, text=" MTL", image=self.ico_mtl, compound="left", style="Small.TButton", command=self.on_open_translator_assistant)
+        self.ico_mtl = self.get_icon("language-translation-icon", (20, 20), dpi_aware=True)
+        self.btn_translate = ttk.Button(
+            gd_header,
+            text="MTL",
+            image=self.ico_mtl,
+            compound="none" if self.ico_mtl else "left",
+            style="Small.TButton",
+            command=self.on_open_translator_assistant,
+        )
         self.btn_translate.pack(side="right", padx=(2, 2))
         create_tooltip(self.btn_translate, "Toggle MTL Drawer (Ctrl+T)")
 
-        # Row 1: Speaker Controls (Left) + Unified VIEW Group (Right) (#7, #10, FEAT-02, FEAT-03, BUG-39)
+        # Unified VIEW Group (Select Box, All Script, Preview) in Row 1 left of MTL/AI (U11)
+        self.view_group = self._tag_role(
+            tk.Frame(gd_header, bg=t["bg_editor"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
+            "ribbon"
+        )
+        self.view_group.pack(side="right", padx=(2, 3))
+
+        self.ico_sel_box = self.get_icon("box", (14, 14))
+        self.cb_sel_box = self._tag_role(
+            tk.Checkbutton(
+                self.view_group,
+                text=" Select Box",
+                image=self.ico_sel_box,
+                compound="left" if self.ico_sel_box else "none",
+                variable=self.var_select_box_mode,
+                command=self._on_toggle_select_box_mode,
+                font=("Segoe UI", max(8, u_sz - 2), "bold"),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                selectcolor=t["bg_panel"],
+                activebackground=t["bg_editor"],
+                activeforeground=t["misora_pink"],
+                padx=1,
+                pady=0,
+                cursor="hand2",
+            ),
+            "check_ribbon"
+        )
+        self.cb_sel_box.pack(side="left", padx=1, pady=0)
+        create_tooltip(self.cb_sel_box, "Toggle Multi-Box Selection Mode")
+
+        self.ico_all_script = self.get_icon("BoxConversationList", (20, 20), dpi_aware=True)
+        self.cb_cont = self._tag_role(
+            tk.Checkbutton(
+                self.view_group,
+                text=" All Script",
+                image=self.ico_all_script,
+                compound="left" if self.ico_all_script else "none",
+                variable=self.var_continuous_view,
+                command=self._on_toggle_continuous_view,
+                font=("Segoe UI", max(8, u_sz - 2), "bold"),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                selectcolor=t["bg_panel"],
+                activebackground=t["bg_editor"],
+                activeforeground=t["misora_pink"],
+                padx=1,
+                pady=0,
+                cursor="hand2",
+            ),
+            "check_ribbon"
+        )
+        self.cb_cont.pack(side="left", padx=1, pady=0)
+        create_tooltip(self.cb_cont, "Toggle All Script / Continuous Stream View")
+
+        self.ico_preview = self.get_icon("preview", (14, 14))
+        self.cb_compiled = self._tag_role(
+            tk.Checkbutton(
+                self.view_group,
+                text=" Preview",
+                image=self.ico_preview,
+                compound="left" if self.ico_preview else "none",
+                variable=self.var_preview_compiled,
+                command=self._on_toggle_preview_compiled,
+                font=("Segoe UI", max(8, u_sz - 2), "bold"),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                selectcolor=t["bg_panel"],
+                activebackground=t["bg_editor"],
+                activeforeground=t["misora_pink"],
+                padx=1,
+                pady=0,
+                cursor="hand2",
+            ),
+            "check_ribbon"
+        )
+        self.cb_compiled.pack(side="left", padx=1, pady=0)
+        create_tooltip(self.cb_compiled, "Toggle Compiled Attribute Preview (read-only)")
+
+        # Row 2: Speaker Controls (Left) + Edit Group Toolbar (Right) (U09, U10, U12, 4.2)
         self.speaker_view_row = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
-        self.speaker_view_row.pack(fill="x", padx=8, pady=(2, 4))
+        self.speaker_view_row.pack(fill="x", padx=6, pady=(2, 4))
 
         self._tag_role(
             tk.Label(self.speaker_view_row, text="Speaker:", bg=t["bg_panel"], fg=t["fg_muted"]),
@@ -315,14 +478,22 @@
                 selectforeground=t["misora_pink"],
                 bd=1,
                 relief="solid",
-                width=14
+                width=13
             ),
             "entry_speaker"
         )
         self.entry_speaker.pack(side="left")
-        self.entry_speaker.bind("<KeyRelease>", lambda e: self._on_speaker_edited())
-        self.entry_speaker.bind("<<Cut>>", lambda e: self.after_idle(self._commit_speaker_edit))
-        self.entry_speaker.bind("<<Paste>>", lambda e: self.after_idle(self._commit_speaker_edit))
+        self.entry_speaker.bind("<FocusIn>", lambda e: self._on_speaker_focus_in())
+        self.entry_speaker.bind("<Button-1>", lambda e: self.after_idle(self._on_speaker_entry_clicked))
+        self.entry_speaker.bind("<KeyRelease>", self._on_speaker_key_release)
+        self.entry_speaker.bind("<Down>", self._on_speaker_nav_down)
+        self.entry_speaker.bind("<Up>", self._on_speaker_nav_up)
+        self.entry_speaker.bind("<Return>", self._on_speaker_enter)
+        self.entry_speaker.bind("<KP_Enter>", self._on_speaker_enter)
+        self.entry_speaker.bind("<Escape>", self._on_speaker_escape)
+        self.entry_speaker.bind("<FocusOut>", self._on_speaker_focus_out)
+        self.entry_speaker.bind("<<Cut>>", lambda e: self.after_idle(self._on_speaker_virtual_edit))
+        self.entry_speaker.bind("<<Paste>>", lambda e: self.after_idle(self._on_speaker_virtual_edit))
 
         self.btn_speaker_dropdown = ttk.Button(
             self.speaker_view_row,
@@ -332,7 +503,7 @@
             command=self._on_speaker_dropdown_clicked,
         )
         self.btn_speaker_dropdown.pack(side="left", padx=(2, 2))
-        create_tooltip(self.btn_speaker_dropdown, "Select Speaker from Recent List")
+        create_tooltip(self.btn_speaker_dropdown, "Jump to Speaker Box (click again to cycle next)")
 
         self.ico_pin = self.get_icon("pin", (16, 16))
         self.btn_pin_speaker = tk.Button(
@@ -349,9 +520,8 @@
             command=self._on_toggle_pin_speaker,
         )
         self.btn_pin_speaker.pack(side="left", padx=(1, 4))
-        create_tooltip(self.btn_pin_speaker, "Pin Speaker (locks current speaker across box navigation)")
+        create_tooltip(self.btn_pin_speaker, "Pin Speaker — Next/Prev jumps to same speaker; New Box prefills pinned speaker")
 
-        # Player Button: icon-only (player.png), moved out of NGUI ribbon into speaker row (FEAT-02)
         dark_p = self._is_dark_color(t["bg_panel"])
         btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_p else -8)
         btn_hover = self._shift_hex(t["bg_panel"], 22 if dark_p else -16)
@@ -359,30 +529,6 @@
         accent_bg = t["misora_pink"]
         accent_hover = t["misora_pink_hover"]
         fg_accent = best_contrast_fg(accent_bg)
-
-        self.ico_player = self.get_icon("player", (14, 14))
-        self.btn_player = self._tag_role(
-            tk.Button(
-                self.speaker_view_row,
-                text="👤",
-                image=self.ico_player,
-                compound="none" if self.ico_player else "left",
-                font=("Segoe UI", max(8, u_sz - 1)),
-                bg=btn_bg,
-                fg=btn_fg,
-                activebackground=btn_hover,
-                activeforeground=btn_fg,
-                bd=1,
-                relief="raised",
-                padx=2,
-                pady=0,
-                cursor="hand2",
-                command=self.on_insert_playername,
-            ),
-            "ribbon_btn",
-        )
-        self.btn_player.pack(side="left", padx=(1, 4))
-        create_tooltip(self.btn_player, "Insert Player Name tag ({0} / {playername}) (Ctrl+P)")
 
         self.lbl_voice_cue = self._tag_role(
             tk.Label(self.speaker_view_row, text="", bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1))),
@@ -396,99 +542,9 @@
         )
         self.lbl_segs_badge.pack(side="left", padx=(2, 4))
 
-        # Translation Lock Toggle Button (Rule 20 D8 / TRANSLATION-LOCK)
-        self.btn_lock_box = tk.Button(
-            self.speaker_view_row,
-            text="🔓",
-            font=("Segoe UI", max(8, u_sz - 1)),
-            bg=t["bg_panel"],
-            activebackground=t["highlight_bg"],
-            bd=1,
-            relief="solid",
-            cursor="hand2",
-            command=self.on_toggle_lock_current_box,
-            padx=3,
-            pady=0,
-        )
-        self.btn_lock_box.pack(side="left", padx=(2, 4))
-        create_tooltip(self.btn_lock_box, "Translation Lock (Ctrl+L) — Protect box from batch/paste/replace")
-
-        # Unified VIEW Group (Select Box, All Script, Preview) docked on right side of Speaker row (FEAT-03)
-        self.view_group = self._tag_role(
-            tk.Frame(self.speaker_view_row, bg=t["bg_editor"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
-            "ribbon"
-        )
-        self.view_group.pack(side="right", padx=(4, 0))
-
-        self.ico_sel_box = self.get_icon("box", (14, 14))
-        self.cb_sel_box = self._tag_role(
-            tk.Checkbutton(
-                self.view_group,
-                text=" Select Box",
-                image=self.ico_sel_box,
-                compound="left" if self.ico_sel_box else "none",
-                variable=self.var_select_box_mode,
-                command=self._on_toggle_select_box_mode,
-                font=("Segoe UI", max(8, u_sz - 2), "bold"),
-                bg=t["bg_editor"],
-                fg=t["fg_text"],
-                selectcolor=t["bg_panel"],
-                activebackground=t["bg_editor"],
-                activeforeground=t["misora_pink"],
-                cursor="hand2",
-            ),
-            "check_ribbon"
-        )
-        self.cb_sel_box.pack(side="left", padx=2, pady=1)
-        create_tooltip(self.cb_sel_box, "Toggle Multi-Box Selection Mode")
-
-        self.ico_all_script = self.get_icon("all_script", (14, 14))
-        self.cb_cont = self._tag_role(
-            tk.Checkbutton(
-                self.view_group,
-                text=" All Script",
-                image=self.ico_all_script,
-                compound="left" if self.ico_all_script else "none",
-                variable=self.var_continuous_view,
-                command=self._on_toggle_continuous_view,
-                font=("Segoe UI", max(8, u_sz - 2), "bold"),
-                bg=t["bg_editor"],
-                fg=t["fg_text"],
-                selectcolor=t["bg_panel"],
-                activebackground=t["bg_editor"],
-                activeforeground=t["misora_pink"],
-                cursor="hand2",
-            ),
-            "check_ribbon"
-        )
-        self.cb_cont.pack(side="left", padx=2, pady=1)
-        create_tooltip(self.cb_cont, "Toggle All Script / Continuous Stream View")
-
-        self.ico_preview = self.get_icon("preview", (14, 14))
-        self.cb_compiled = self._tag_role(
-            tk.Checkbutton(
-                self.view_group,
-                text=" Preview",
-                image=self.ico_preview,
-                compound="left" if self.ico_preview else "none",
-                variable=self.var_preview_compiled,
-                command=self._on_toggle_preview_compiled,
-                font=("Segoe UI", max(8, u_sz - 2), "bold"),
-                bg=t["bg_editor"],
-                fg=t["fg_text"],
-                selectcolor=t["bg_panel"],
-                activebackground=t["bg_editor"],
-                activeforeground=t["misora_pink"],
-                cursor="hand2",
-            ),
-            "check_ribbon"
-        )
-        self.cb_compiled.pack(side="left", padx=2, pady=1)
-        create_tooltip(self.cb_compiled, "Toggle Compiled Attribute Preview (read-only)")
-
-        # Row 2: Collapsible NGUI Ribbon (Left) + Text & Box Actions Toolbar (Right) (BUG-39, FEAT-04)
+        # Row 3: Collapsible NGUI Ribbon ONLY (default hidden via var_show_ngui_ribbon=False)
         self.ribbon_actions_row = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
-        self.ribbon_actions_row.pack(fill="x", padx=8, pady=(0, 4))
+        self.ribbon_actions_row.pack(fill="x", padx=6, pady=(0, 4))
 
         self.ribbon_frame = self._tag_role(
             tk.Frame(self.ribbon_actions_row, bg=t["bg_editor"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
@@ -675,55 +731,12 @@
         self.btn_size.pack(side="left", padx=1, pady=1)
         create_tooltip(self.btn_size, "Change Font Size (<size=...>)")
 
-        self._tag_role(tk.Label(self.ribbon_frame, text="|", bg=t["bg_editor"], fg=t["border"]), "label_ribbon_sep").pack(side="left", padx=1)
-
-        # History: Undo & Redo with illustrated icons
-        self.ico_undo = self.get_icon("undo", (16, 16))
-        self.btn_ribbon_undo = self._tag_role(
-            tk.Button(
-                self.ribbon_frame,
-                text="↶",
-                image=self.ico_undo,
-                fg=btn_fg,
-                bg=btn_bg,
-                activebackground=btn_hover,
-                activeforeground=btn_fg,
-                bd=1,
-                relief="raised",
-                cursor="hand2",
-                command=self.on_undo,
-            ),
-            "ribbon_undo_btn",
-        )
-        self.btn_ribbon_undo.pack(side="left", padx=1, pady=1)
-        create_tooltip(self.btn_ribbon_undo, "Undo (Ctrl+Z)")
-
-        self.ico_redo = self.get_icon("redo", (16, 16))
-        self.btn_ribbon_redo = self._tag_role(
-            tk.Button(
-                self.ribbon_frame,
-                text="↷",
-                image=self.ico_redo,
-                fg=btn_fg,
-                bg=btn_bg,
-                activebackground=btn_hover,
-                activeforeground=btn_fg,
-                bd=1,
-                relief="raised",
-                cursor="hand2",
-                command=self.on_redo,
-            ),
-            "ribbon_redo_btn",
-        )
-        self.btn_ribbon_redo.pack(side="left", padx=1, pady=1)
-        create_tooltip(self.btn_ribbon_redo, "Redo (Ctrl+Y)")
-
-        # Text & Box Actions Toolbar (docked on right side of ribbon_actions_row)
+        # Edit Group Toolbar (docked on right side of Row 2 speaker_view_row: Text | Box | Player | Undo/Redo)
         self.actions_bar = self._tag_role(
-            tk.Frame(self.ribbon_actions_row, bg=t["bg_editor"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
+            tk.Frame(self.speaker_view_row, bg=t["bg_editor"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
             "actions_toolbar"
         )
-        self.actions_bar.pack(side="right", padx=(2, 0))
+        self.actions_bar.pack(side="right", padx=(4, 0))
 
         # Text Actions Group (Select Whole Story, Cut, Copy, Paste)
         self.ico_sel_story = self.get_icon("select_story", (16, 16))
@@ -761,7 +774,7 @@
         self._tag_role(tk.Label(self.actions_bar, text="|", bg=t["bg_editor"], fg=t["border"]), "label_ribbon_sep").pack(side="left", padx=1)
 
         # Box Actions Group (New Box, Cut Box, Copy Box, Paste Box)
-        self.ico_plus = self.get_icon("plus", (16, 16))
+        self.ico_plus = self.get_icon("BoxD", (20, 20), dpi_aware=True)
         self.btn_box_new = self._tag_role(
             tk.Button(self.actions_bar, text="➕", image=self.ico_plus, fg=btn_fg, bg=btn_bg, activebackground=btn_hover, activeforeground=btn_fg, bd=1, relief="raised", cursor="hand2", command=self.on_box_new),
             "ribbon_btn"
@@ -769,7 +782,7 @@
         self.btn_box_new.pack(side="left", padx=1, pady=1)
         create_tooltip(self.btn_box_new, "New Dialogue Box (Ctrl+N)")
 
-        self.ico_box_cut = self.get_icon("box_cut", (18, 18))
+        self.ico_box_cut = self.get_icon("BoxCut", (20, 20), dpi_aware=True)
         self.btn_box_cut = self._tag_role(
             tk.Button(self.actions_bar, text="✂📦", image=self.ico_box_cut, fg=btn_fg, bg=btn_bg, activebackground=btn_hover, activeforeground=btn_fg, bd=1, relief="raised", cursor="hand2", command=self.on_box_cut),
             "ribbon_btn"
@@ -777,7 +790,7 @@
         self.btn_box_cut.pack(side="left", padx=1, pady=1)
         create_tooltip(self.btn_box_cut, "Cut Selected Box(es) (Ctrl+Alt+X)")
 
-        self.ico_box_copy = self.get_icon("box_copy", (18, 18))
+        self.ico_box_copy = self.get_icon("BoxCopy", (20, 20), dpi_aware=True)
         self.btn_box_copy = self._tag_role(
             tk.Button(self.actions_bar, text="📋📦", image=self.ico_box_copy, fg=btn_fg, bg=btn_bg, activebackground=btn_hover, activeforeground=btn_fg, bd=1, relief="raised", cursor="hand2", command=self.on_box_copy),
             "ribbon_btn"
@@ -785,7 +798,7 @@
         self.btn_box_copy.pack(side="left", padx=1, pady=1)
         create_tooltip(self.btn_box_copy, "Copy Selected Box(es) (Ctrl+Alt+C)")
 
-        self.ico_box_paste = self.get_icon("box_paste", (18, 18))
+        self.ico_box_paste = self.get_icon("BoxPaste", (20, 20), dpi_aware=True)
         self.btn_box_paste = self._tag_role(
             tk.Button(self.actions_bar, text="📥📦", image=self.ico_box_paste, fg=btn_fg, bg=btn_bg, activebackground=btn_hover, activeforeground=btn_fg, bd=1, relief="raised", cursor="hand2", command=self.on_box_paste),
             "ribbon_btn"
@@ -793,9 +806,80 @@
         self.btn_box_paste.pack(side="left", padx=1, pady=1)
         create_tooltip(self.btn_box_paste, "Paste Box(es) (Ctrl+Alt+V)")
 
+        self._tag_role(tk.Label(self.actions_bar, text="|", bg=t["bg_editor"], fg=t["border"]), "label_ribbon_sep").pack(side="left", padx=1)
+
+        # Player Button inside Edit Group right after Box Actions (U10, U12)
+        self.ico_player = self.get_icon("player", (16, 16))
+        self.btn_player = self._tag_role(
+            tk.Button(
+                self.actions_bar,
+                text="👤",
+                image=self.ico_player,
+                compound="none" if self.ico_player else "left",
+                font=("Segoe UI", max(8, u_sz - 1)),
+                bg=btn_bg,
+                fg=btn_fg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=1,
+                relief="raised",
+                padx=2,
+                pady=0,
+                cursor="hand2",
+                command=self.on_insert_playername,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_player.pack(side="left", padx=1, pady=1)
+        create_tooltip(self.btn_player, "Insert Player Name tag ({0} / {playername}) (Ctrl+P)")
+
+        self._tag_role(tk.Label(self.actions_bar, text="|", bg=t["bg_editor"], fg=t["border"]), "label_ribbon_sep").pack(side="left", padx=1)
+
+        # History: Undo & Redo at far right of Edit Group (U09, 4.2)
+        self.ico_undo = self.get_icon("undo", (16, 16))
+        self.btn_ribbon_undo = self._tag_role(
+            tk.Button(
+                self.actions_bar,
+                text="↶",
+                image=self.ico_undo,
+                fg=btn_fg,
+                bg=btn_bg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=1,
+                relief="raised",
+                cursor="hand2",
+                command=self.on_undo,
+            ),
+            "ribbon_undo_btn",
+        )
+        self.btn_ribbon_undo.pack(side="left", padx=1, pady=1)
+        create_tooltip(self.btn_ribbon_undo, "Undo (Ctrl+Z)")
+
+        self.ico_redo = self.get_icon("redo", (16, 16))
+        self.btn_ribbon_redo = self._tag_role(
+            tk.Button(
+                self.actions_bar,
+                text="↷",
+                image=self.ico_redo,
+                fg=btn_fg,
+                bg=btn_bg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=1,
+                relief="raised",
+                cursor="hand2",
+                command=self.on_redo,
+            ),
+            "ribbon_redo_btn",
+        )
+        self.btn_ribbon_redo.pack(side="left", padx=1, pady=1)
+        create_tooltip(self.btn_ribbon_redo, "Redo (Ctrl+Y)")
+
         # Respect initial ribbon visibility toggle without triggering premature preferences save
         if hasattr(self, "var_show_ngui_ribbon") and not self.var_show_ngui_ribbon.get():
             self.ribbon_frame.pack_forget()
+            self.ribbon_actions_row.pack_forget()
 
         gutter_bg = "#e8e8e8" if self._is_light_theme() else "#2d2d30"
         gutter_fg = "#707070" if self._is_light_theme() else "#858585"
@@ -824,6 +908,7 @@
             "ribbon_primary_btn"
         )
         self.btn_empty_open.pack(pady=(0, 8))
+        create_tooltip(self.btn_empty_open, "Open Files — Open story files, bundles, or folders (Ctrl+O)")
 
         self.lbl_empty_dnd_hint = self._tag_role(
             tk.Label(
@@ -884,11 +969,16 @@
         self.clean_editor_row = tk.Frame(text_container, bg=t["bg_panel"])
         self.clean_editor_row.pack(fill="both", expand=True)
 
+        # Horizontal Scrollbar for wrap="none" Dialogue Editor (packed bottom before side="left" children; Q-03)
+        self.clean_scroll_x = tk.Scrollbar(self.clean_editor_row, orient="horizontal")
+        self.clean_scroll_x.pack(side="bottom", fill="x")
+
         # Vertical Line Numbers Gutter for Clean View (#12)
+        d_font_tuple = self._get_dialogue_font_tuple(d_sz)
         self.gutter_clean = tk.Text(
             self.clean_editor_row,
             width=3,
-            font=("Consolas", d_sz),
+            font=d_font_tuple,
             bg=gutter_bg,
             fg=gutter_fg,
             bd=0,
@@ -907,9 +997,9 @@
 
         self.txt_dialogue = tk.Text(
             self.clean_editor_row,
-            wrap="word",
+            wrap="none",
             height=7,
-            font=(d_fam, d_sz),
+            font=d_font_tuple,
             bg=t["bg_editor"],
             fg=t["fg_text"],
             insertbackground=t["misora_pink"],
@@ -923,8 +1013,10 @@
             relief="solid",
             highlightthickness=0,
             undo=False,
+            xscrollcommand=self.clean_scroll_x.set,
         )
         self.txt_dialogue.pack(side="left", fill="both", expand=True)
+        self.clean_scroll_x.config(command=self.txt_dialogue.xview)
         self._configure_editor_rich_tags(self.txt_dialogue, d_fam, d_sz)
         self.txt_dialogue.bind("<KeyRelease>", lambda e: self._commit_widget_edit(self.txt_dialogue))
         self.txt_dialogue.bind("<<Cut>>", lambda e: self.after_idle(lambda: self._commit_widget_edit(self.txt_dialogue)))
@@ -1135,31 +1227,25 @@
         self.cont_editor_row = tk.Frame(self.continuous_wrap, bg=t["bg_panel"])
         self.cont_editor_row.pack(fill="both", expand=True, padx=8, pady=(0, 6))
 
-        # Card Stream Canvas & Scrollbar for Multi-Box Story Documents
+        # Virtualized All Script Canvas & Scrollbar for Multi-Box Story Documents (S10)
         self.cont_canvas = tk.Canvas(self.cont_editor_row, bg=t["bg_panel"], highlightthickness=0, bd=0)
-        self.cont_scroll_y = tk.Scrollbar(self.cont_editor_row, orient="vertical", command=self.cont_canvas.yview)
-        self.cont_canvas.configure(yscrollcommand=self.cont_scroll_y.set)
+        self.cont_scroll_y = tk.Scrollbar(self.cont_editor_row, orient="vertical", command=self._on_as_scrollbar)
         self.cont_stream_frame = tk.Frame(self.cont_canvas, bg=t["bg_panel"])
-        self.cont_canvas_window = self.cont_canvas.create_window((0, 0), window=self.cont_stream_frame, anchor="nw")
+        self.cont_canvas_window = None
 
         def _on_cont_canvas_configure(event):
-            if hasattr(self, "cont_canvas") and hasattr(self, "cont_canvas_window"):
-                new_w = event.width
+            if hasattr(self, "cont_canvas"):
+                new_w = int(getattr(event, "width", 0) or 0)
+                new_h = int(getattr(event, "height", 0) or 0)
                 if getattr(self, "_cont_resize_job", None) is not None:
                     try:
                         self.after_cancel(self._cont_resize_job)
                     except Exception:
                         pass
-                self._cont_resize_job = self.after(20, lambda w=new_w: self._resize_cont_canvas(w))
+                self._cont_resize_job = self.after(15, lambda w=new_w, h=new_h: self._on_as_viewport_resized(w, h))
         self.cont_canvas.bind("<Configure>", _on_cont_canvas_configure)
-
-        def _on_cont_frame_configure(event):
-            if hasattr(self, "cont_canvas"):
-                self.cont_canvas.configure(scrollregion=self.cont_canvas.bbox("all"))
-        self.cont_stream_frame.bind("<Configure>", _on_cont_frame_configure)
-
-        self.cont_canvas.bind("<MouseWheel>", self._on_cont_mousewheel)
-        self.cont_stream_frame.bind("<MouseWheel>", self._on_cont_mousewheel)
+        self.cont_canvas.bind("<MouseWheel>", self._on_as_mousewheel)
+        self.cont_stream_frame.bind("<MouseWheel>", self._on_as_mousewheel)
 
         # Vertical Line Numbers Gutter for Continuous View (Plain text fallback)
         self.gutter_cont = tk.Text(
@@ -1198,6 +1284,34 @@
             relief="solid",
             yscrollcommand=lambda *args: (self.cont_scroll_y.set(*args), self._sync_continuous_gutter_scroll(*args)),
         )
+
+        # Technique A: Single read-only Text widget for multi-box All Script view (U08 / U-7)
+        self.txt_all_script = tk.Text(
+            self.cont_editor_row,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            font=(d_fam, d_sz),
+            bg=t["bg_panel"],
+            fg=t["fg_text"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["misora_pink"],
+            padx=12,
+            pady=8,
+            spacing1=2,
+            spacing3=2,
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            yscrollcommand=self.cont_scroll_y.set,
+        )
+        self._install_shortcuts_bindtag(self.txt_all_script)
+        self.txt_all_script.bind("<Up>", lambda e: (self.on_prev_box(), "break")[1])
+        self.txt_all_script.bind("<Down>", lambda e: (self.on_next_box(), "break")[1])
+        self.txt_all_script.bind("<Control-a>", lambda e: (self.on_select_whole_story(), "break")[1])
+        self.txt_all_script.bind("<Control-A>", lambda e: (self.on_select_whole_story(), "break")[1])
+        self._configure_editor_rich_tags(self.txt_all_script, d_fam, d_sz)
 
         self.txt_continuous.tag_configure(
             "cont_divider",
@@ -1261,11 +1375,116 @@
         self.txt_continuous.bind("<Control-Shift-V>", lambda e: (self.on_paste_cross_box(), "break")[1])
         self.txt_continuous.bind("<Control-Shift-v>", lambda e: (self.on_paste_cross_box(), "break")[1])
 
-        # BOTTOM VIEW: Raw AST Script View (Technical Records)
+        # BOTTOM VIEW: Tabbed Quick Edit & Raw Commands (S10 U-03 + S19)
         bottom_view = self._tag_role(tk.Frame(self.v_paned, bg=t["bg_panel"]), "panel")
+        self.bottom_view = bottom_view
         self.v_paned.add(bottom_view, minsize=80, height=200, stretch="never")
 
-        raw_header = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        self.bottom_tab_bar = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        self.bottom_tab_bar.pack(fill="x", padx=8, pady=(4, 0))
+
+        self.btn_tab_quick_edit = tk.Button(
+            self.bottom_tab_bar,
+            text="Quick Edit",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=lambda: self._switch_bottom_tab("quick_edit"),
+        )
+        self.btn_tab_quick_edit.pack(side="left", padx=(0, 4))
+        create_tooltip(self.btn_tab_quick_edit, "Quick Edit — Edit active segment text without changing raw command layout")
+
+        self.btn_tab_raw_commands = tk.Button(
+            self.bottom_tab_bar,
+            text="Raw Commands",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=lambda: self._switch_bottom_tab("raw"),
+        )
+        self.btn_tab_raw_commands.pack(side="left", padx=(0, 4))
+        create_tooltip(self.btn_tab_raw_commands, "Raw Commands — Inspect or edit low-level binary/v2 command arguments")
+
+        # Quick Edit Tab Body (Q-22 unified single-box surface parity with Dialogue Editor; zero ruler / red overflow)
+        self.tab_quick_edit_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        qe_header = self._tag_role(tk.Frame(self.tab_quick_edit_frame, bg=t["bg_panel"]), "panel")
+        qe_header.pack(fill="x", padx=8, pady=(4, 2))
+        self.lbl_qe_title = self._tag_role(
+            tk.Label(qe_header, text="Quick Edit", font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"]),
+            "label_muted",
+        )
+        self.lbl_qe_title.pack(side="left")
+
+        self.lbl_qe_segs_badge = tk.Label(
+            qe_header,
+            text="",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            fg=t["fg_muted"],
+            bg=t["bg_panel"],
+            anchor="e",
+        )
+        self.lbl_qe_segs_badge.pack(side="right", padx=(0, 6))
+
+        self.qe_body_wrap = self._tag_role(tk.Frame(self.tab_quick_edit_frame, bg=t["bg_panel"]), "panel")
+        self.qe_body_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        qe_editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        qe_hl_fg = best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+        self.qe_scroll_y = tk.Scrollbar(self.qe_body_wrap, orient="vertical")
+        self.qe_scroll_x = tk.Scrollbar(self.qe_body_wrap, orient="horizontal")
+        self.txt_quick_edit = tk.Text(
+            self.qe_body_wrap,
+            wrap="none",
+            undo=False,
+            exportselection=True,
+            font=d_font_tuple,
+            bg=t["bg_editor"],
+            fg=qe_editor_fg,
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=qe_hl_fg,
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            padx=8,
+            pady=4,
+            state="normal",
+            xscrollcommand=self.qe_scroll_x.set,
+            yscrollcommand=self.qe_scroll_y.set,
+        )
+        self.qe_scroll_y.config(command=self.txt_quick_edit.yview)
+        self.qe_scroll_x.config(command=self.txt_quick_edit.xview)
+
+        self.lbl_qe_placeholder = tk.Label(
+            self.qe_body_wrap,
+            text="Select a dialogue box to edit",
+            font=("Segoe UI", u_sz),
+            fg=t["fg_muted"],
+            bg=t["bg_panel"],
+            anchor="center",
+        )
+        self.lbl_qe_placeholder.pack(fill="both", expand=True)
+
+        self._install_shortcuts_bindtag(self.txt_quick_edit)
+        self.txt_quick_edit.bind("<KeyRelease>", lambda _e: self._on_quick_edit_changed())
+        self.txt_quick_edit.bind("<<Paste>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
+        self.txt_quick_edit.bind("<<Cut>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
+        self.txt_quick_edit.bind("<FocusOut>", self._on_quick_edit_focus_out)
+        self.txt_quick_edit.bind("<Control-z>", lambda e: self._shortcut_undo())
+        self.txt_quick_edit.bind("<Control-y>", lambda e: self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
+        self._qe_seg_widgets: List[tk.Text] = []
+
+        # Raw Commands Tab Body (preserves lbl_raw_title == "Raw Commands" & S19 Edit Raw v2)
+        self.tab_raw_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        raw_header = self._tag_role(tk.Frame(self.tab_raw_frame, bg=t["bg_panel"]), "panel")
         raw_header.pack(fill="x", padx=8, pady=4)
         self._raw_edit_mode: bool = False
         self.lbl_raw_title = self._tag_role(
@@ -1324,7 +1543,7 @@
         )
         create_tooltip(self.btn_apply_raw, "Validate and apply Raw Commands v2 edits to workspace")
 
-        raw_container = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        raw_container = self._tag_role(tk.Frame(self.tab_raw_frame, bg=t["bg_panel"]), "panel")
         raw_container.pack(fill="both", expand=True, padx=8, pady=(0, 6))
 
         raw_scroll_y = tk.Scrollbar(raw_container)
@@ -1350,140 +1569,8 @@
         self.txt_raw.pack(fill="both", expand=True)
         raw_scroll_y.config(command=self.txt_raw.yview)
         raw_scroll_x.config(command=self.txt_raw.xview)
+        self._switch_bottom_tab("raw", flush=False)
 
     # -------------------------------------------------------------------------
     # Debug File Logging & Diagnostics (#14)
     # -------------------------------------------------------------------------
-    def _on_debug_settings_changed(self) -> None:
-        cats = {cat: (True if cat == ALWAYS_ON_CATEGORY else bool(var.get())) for cat, var in self.var_log_categories.items()}
-        self.logger.configure(
-            level_name=self.var_log_level.get(),
-            log_to_file=bool(self.var_log_to_file.get()),
-            categories=cats,
-        )
-        self._save_user_prefs(silent=True)
-        self.logger.info(
-            "UI / Theme / Config",
-            f"Debug settings updated (level={self.var_log_level.get()}, log_to_file={self.var_log_to_file.get()})",
-        )
-
-    def _sync_debug_menu_states(self) -> None:
-        exists_state = "normal" if DEBUG_LOG_PATH.is_file() else "disabled"
-        try:
-            self.debug_menu.entryconfig(self._idx_open_log, state=exists_state)
-            self.debug_menu.entryconfig(self._idx_clear_log, state=exists_state)
-        except Exception:
-            pass
-
-    def _on_open_debug_log_file(self) -> None:
-        if not DEBUG_LOG_PATH.is_file():
-            messagebox.showinfo("Debug Log", "Debug log file does not exist yet.")
-            return
-        try:
-            if sys.platform == "win32":
-                os.startfile(str(DEBUG_LOG_PATH))  # type: ignore[attr-defined]
-            else:
-                subprocess.Popen(["xdg-open", str(DEBUG_LOG_PATH)])
-        except Exception as exc:
-            self.logger.error("Errors & Exceptions", f"Failed to open log file: {exc}")
-
-    def _on_clear_debug_log_file(self) -> None:
-        if self.logger.clear_log_file():
-            self.logger.info("UI / Theme / Config", f"Cleared debug log file: {DEBUG_LOG_PATH}")
-            self.show_toast("✓ Cleared debug log file")
-
-    # -------------------------------------------------------------------------
-    # Speaker Attributes & Actor Quick Assignment
-    # -------------------------------------------------------------------------
-    def _on_speaker_dropdown_clicked(self) -> None:
-        """Display a clean popup menu of story actors and tools (#18)."""
-        if getattr(self, "is_box0_active", False):
-            return
-
-        t = self.theme
-        panel_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        menu = tk.Menu(self, tearoff=0, bg=t["bg_panel"], fg=panel_fg, activebackground=t["misora_pink"], activeforeground=best_contrast_fg(t["misora_pink"]))
-
-        # Known Story Actors listed directly at top level
-        if self.current_doc:
-            actors = [a for a in sorted(self.current_doc.actors()) if a]
-            for act in actors:
-                menu.add_command(
-                    label=act,
-                    command=lambda a=act: self._assign_speaker_to_current_box(a),
-                )
-            if actors:
-                menu.add_separator()
-
-        menu.add_command(label="Insert {playername}", command=lambda: self._assign_speaker_to_current_box("{playername}"))
-        menu.add_command(label="Clear Speaker (Narration)", command=lambda: self._assign_speaker_to_current_box(""))
-
-        try:
-            x = self.btn_speaker_dropdown.winfo_rootx()
-            y = self.btn_speaker_dropdown.winfo_rooty() + self.btn_speaker_dropdown.winfo_height()
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
-
-    def _assign_speaker_to_current_box(self, new_speaker: str) -> None:
-        if getattr(self, "is_box0_active", False):
-            return
-        self.speaker_var.set(new_speaker)
-        self._on_speaker_edited()
-        self.show_toast(f"Assigned speaker: {new_speaker or '(Narration)'}")
-
-    def _append_speaker_attribute(self, attr_suffix: str) -> None:
-        cur = self.speaker_var.get().strip()
-        new_val = f"{cur}{attr_suffix}" if cur else attr_suffix
-        self.speaker_var.set(new_val)
-        self._on_speaker_edited()
-        self.show_toast(f"Updated speaker: {new_val}")
-
-    def _prompt_append_speaker_attribute(self) -> None:
-        """Modal prompt to append a custom attribute/variant to current speaker."""
-        t = self.theme
-        dlg = tk.Toplevel(self)
-        dlg.title("Append Speaker Attribute")
-        dlg.geometry("380x150")
-        dlg.resizable(False, False)
-        dlg.transient(self)
-        dlg.grab_set()
-        dlg.configure(bg=t["bg_panel"])
-        apply_window_icon(dlg)
-
-        tk.Label(dlg, text="Enter Attribute (e.g. （サマー） or (Summer)):", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=best_contrast_fg(t["bg_panel"])).pack(padx=14, pady=(14, 6), anchor="w")
-        var_attr = tk.StringVar(master=dlg, value="（サマー）")
-        ent = tk.Entry(dlg, textvariable=var_attr, font=("Segoe UI", 10), bg=t["bg_editor"], fg=best_contrast_fg(t["bg_editor"]))
-        ent.pack(fill="x", padx=14, pady=4)
-        ent.focus_set()
-        ent.select_range(0, tk.END)
-
-        btn_row = tk.Frame(dlg, bg=t["bg_panel"])
-        btn_row.pack(fill="x", padx=14, pady=10)
-
-        def _safe_close(_e: Optional[tk.Event] = None):
-            safe_grab_release(dlg)
-            dlg.destroy()
-
-        def _commit():
-            val = var_attr.get().strip()
-            if val:
-                self._append_speaker_attribute(val)
-            _safe_close()
-
-        dlg.protocol("WM_DELETE_WINDOW", _safe_close)
-        dlg.bind("<Escape>", _safe_close)
-        ent.bind("<Return>", lambda e: _commit())
-        ttk.Button(btn_row, text="Append", style="Pink.TButton", command=_commit).pack(side="right", padx=(4, 0))
-        ttk.Button(btn_row, text="Cancel", style="TButton", command=_safe_close).pack(side="right")
-
-    # -------------------------------------------------------------------------
-    # Line Numbers Gutter & Column Ruler Synchronization (#12)
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _is_widget_packed(w: tk.Widget) -> bool:
-        try:
-            return bool(w.pack_info())
-        except Exception:
-            return False
-

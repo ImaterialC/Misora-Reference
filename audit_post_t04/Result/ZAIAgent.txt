@@ -1,0 +1,326 @@
+Continuing — reading the rest of `batch_sync` (Stage 3 write path and conflict gates), which is the heart of the XUAT edge-case audit.
+
+`batch_sync` write path is solid: key whitespace preserved (L579 reuses `m.raw_key`), BOM/encoding/newline round-trip via snapshot, stat-before-read freshness gate, and cross-file token classification. Remaining XUAT edge cases live in `detect_encoding_and_decode` / `norm_search` / `unescape_xuat_value`. Checking those, plus the `write_atomic_encoded` newline contract.
+
+Encoding contract verified — CP932 round-trip fails safe (encode error → `io_failed_tokens`, no write). One real edge found: **mixed CRLF/LF XUAT files get line-ending-normalized on sync write** (`encode_with_metadata` re-splits all `\r\n|\r|\n` variants when `newline` is not None). Now the undo/redo delta applier — the flagged `except` sites at L15684/15966/15999/16032.
+
+`write_atomic_utf8` at L15932/15934 — the imported helper was `write_atomic_encoded`. If `write_atomic_utf8` doesn't exist, every BulkFileDelta undo/redo on a plain-text file would raise NameError. Checking immediately, then reading the tail of `_apply_delta`.
+
+`write_atomic_utf8` exists (`misora.py:1497`, delegates to `write_atomic_encoded`) — false alarm resolved. But the L15966 `except: pass` is real and worse than cosmetic: on a failed `from_v2_text` the code falls through to L15968 and **downgrades the entry to plain-text while `current_doc` keeps the stale document**. Confirming the surrounding reachability, then `on_replace_all` and `_on_apply_import`.
+
+`on_replace_all`'s L15420 `except: pass` silently drops per-file scan failures (a corrupt file containing the term is excluded without notice) — low severity, noted. Now the highest-priority open item: **T-03 full root cause**. Reading the All Script card pool: bind, layout, visual state, click, and the Next/Prev dispatch.
+
+The unhighlight guard at L12096 (`old_card.bound_box_idx == old_idx`) is the pivotal detail — combined with pool recycling it's a candidate orphan vector. Need `_layout_as_visible_cards`, `_render_continuous_view`, and every `_set_as_active_card` caller to complete the chain.
+
+The layout loop self-heals via rebind, but L13025 calls `_set_as_active_card(None, idx)` — and with `old_idx=None` the unhighlight branch is **structurally skipped**. That's a plausible orphan generator. Reading all four call sites plus the Next/Prev/focus navigation to complete the root-cause chain.
+
+The T-03 picture is nearly complete — I can already see three statically provable orphan vectors (L13025 `None` old_idx; `_on_toggle_card_lock` mutating `current_box_idx` without highlight sync; patch-only setters). Repro 8 claims keyboard shortcuts leave *every* visited card purple with pin OFF, so I need the exact shortcut dispatch and `_navigate_pinned_speaker` to finish the chain.
+
+**T-03 root cause is now statically provable.** The unified mechanism: `on_next_box`/`on_prev_box` (L13410/13388) and `_navigate_pinned_speaker` (L13349/13360) **mutate `current_box_idx` first**, then call `_focus_continuous_box(self.current_box_idx)` — which captures `old_idx` from the *already-mutated* value (L12459), so `old_idx == new_idx` and `_set_as_active_card`'s unhighlight branch (`old_idx != new_idx`) is skipped. Every keyboard/pin step leaves the previous card purple. Card clicks capture `old_idx` before mutation, which is why only the immediately-previous card ever recovers — matching all 8 repros.
+
+Now Wave 2b: the 5 `winfo_ismapped` sites, `sanitize_window_geometry` (T-08a sub-item), and T-08b (I already spotted `self.minsize(980, 620)` at L2123 — snapped half of 1920 is 960 < 980).
+
+The five `winfo_ismapped` sites triage as *add-gating/fallback* idioms — the inverse of T-01's remove-gating bug — with safe defaults on unmapped. Now the T-08a sub-item: reading `sanitize_window_geometry` and the restore block that applies it.
+
+`sanitize_window_geometry` verified with two provable gaps (multi-monitor `x<0` clobber at L751; no work-area/taskbar clamp) — title-bar-on-screen holds only under single-monitor assumptions. Final evidence sweep: `_on_apply_import`'s flagged region, the T-08b Save/Revert widgets, then the zero-edit gate.
+
+Evidence collection complete. Running the zero-edit gate, then compiling the final report.
+
+Zero-edit gate **PASS**: git clean, 125 .pyc = baseline, no caches, all fingerprints unchanged. Audit complete — final report follows.
+
+---
+
+# MISORA POST-T-04 — READ-ONLY STABILIZATION, BUG & DEAD-CODE AUDIT (SUPPLEMENT)
+
+**Baseline:** `main` @ `8affb7c53b6af6047ace423c7e4d830a978eb644`, clean tree, `1.4.15`, symbol-index `CHECK PASS` (all read file SHA-256s match `MISORA_SYMBOL_INDEX.md` fingerprints). **Zero-edit gate re-verified post-audit:** `git status` empty · 125 .pyc = 125 · no `.ruff_cache`. No tool was installed; the ruff/vulture gap was covered by a stdlib-AST cross-reference tool run from my own workspace with `python -B -I` (90 files parsed, 0 errors). All snippets verbatim from `8affb7c5` working tree.
+
+---
+
+## Wave 0 — Test Infrastructure & Tk Teardown
+
+### [SCAN-001] `destroy()` never joins search/scan/MTL workers; Tk-bound thread closures survive interpreter teardown
+- **Wave & Severity:** Wave 0 — **P2** (deterministic `Variable.__del__`/`Tcl_AsyncDelete` abort surface during monolithic `unittest discover`; not proven an app-runtime crash — recoverable by process restart, hence not P1).
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:14403-14412` (`_start_search` thread stash), `misora.py:22452-22458` (`_scan_thread` stash), vs teardown `misora.py:2720-2877` (`destroy()`).
+- **Verbatim Snippet** (worker stash, search):
+  ```python
+  # misora.py:14403-14409
+          t = threading.Thread(
+              target=target_fn,
+              args=t_args,
+              kwargs=t_kwargs,
+              daemon=True
+          )
+          self._search_thread = t
+  ```
+  and scan: `misora.py:22454-22455` `t = threading.Thread(target=_worker, daemon=True)` / `self._scan_thread = t`. Teardown handles only one worker thread:
+  ```python
+  # misora.py:2767-2773
+          if hasattr(self, "_xuat_index_thread") and self._xuat_index_thread is not None:
+              try:
+                  if self._xuat_index_thread.is_alive():
+                      self._xuat_index_thread.join(timeout=1.0)
+              ...
+              self._xuat_index_thread = None
+  ```
+- **Failure Mechanism:** `_run_background_search` is a bound method (`target_fn = self._run_background_search`, `misora.py:14371`) and `_worker` closures capture `self` (e.g. `misora.py:14454` `bool(getattr(self, "_destroyed", False))`); `destroy()` sets cancel flags but never joins `_search_thread`, `_scan_thread`, or shuts down `_mtl_all_executor` (only `_cancel_mtl_all_batch` fires, which does `shutdown(wait=False, cancel_futures=True)` — queued `MisoraMTLAll` workers may still be mid-`_run_one`). Meanwhile `Tk.destroy()` (tkinter 3.12.10, `tkinter/__init__.py:2386-2394`) tears down the Tcl interpreter while those threads still hold `self` → the entire `MisoraApp` object graph (80+ `tk.Variable`s) becomes garbage only collectible by a **cyclic GC pass** (every `Variable.__init__` stores `self._root = master._root()` — `tkinter/__init__.py:398` — creating a root↔variable cycle). If any GC pass runs on a **non-main thread** (any live worker), `Variable.__del__` (`tkinter/__init__.py:410-415`) calls `self._tk.call(...)` cross-thread → `RuntimeError: main thread is not in main loop`; if it races interpreter shutdown → `Tcl_AsyncDelete` abort (`exit -2147483645`), matching the recorded `test_t08a`/`test_v15_s01` abort sites. **Correction to the prior audit:** `misora.py:14403` is the *search* worker, not the XUAT index worker (that one is `misora.py:19126`), and `sys.excepthook` stores a closure over `self` (`misora.py:2568-2574`) — a module-global root keeping every app alive until hook replacement.
+- **Minimal Verification Probe:** In one interpreter: create `MisoraApp(restore_session=False, show_splash=False)` with patched `CONFIG_PATH`, run `on_start_search()` against a large tree, call `app.destroy()`, then from a spawned `threading.Thread` call `gc.collect()` while mainloop is not running → expect `RuntimeError: main thread is not in main loop` from `Variable.__del__` in the worker-thread GC. Counting probe: after `destroy()`, `app._search_thread.is_alive()` is frequently still `True` (no join), proving the teardown gap.
+
+### [SCAN-002] Test harness: 13 Tk roots per monolithic run, 8 of 13 modules never `gc.collect()` between roots; 2 modules create roots with no `CONFIG_PATH` isolation
+- **Wave & Severity:** Wave 0 — **P3** (test-infra reliability only; explains why split runs pass and monolithic `discover` aborts; no product impact).
+- **Evidence Label:** `SOURCE-OBSERVED`
+- **Location:** `tests/test_s8b3_encoding_detection.py:73-77` (representative tearDown), `tests/test_s4_view_model_sync.py:45`, `tests/test_s5_bulk_replace_safety.py:41`.
+- **Verbatim Snippet:**
+  ```python
+  # tests/test_s8b3_encoding_detection.py:73-77
+      def tearDown(self):
+          try:
+              self.app.destroy()
+          except Exception:
+              pass
+  ```
+  ```python
+  # tests/test_s4_view_model_sync.py:45-48
+      root = tk.Tk()
+      ...
+      app = misora.MisoraApp.__new__(misora.MisoraApp)
+  ```
+- **Failure Mechanism:** 13 `Tk()` root creations across 11 modules per monolithic `discover`; modules without `gc.collect()` in tearDown (`test_s8b3`, `test_s8b1`, `test_s8a`, `test_s4`, `test_s5`, `test_p3_s03`, `test_p3_s05`, `test_p3_s09`, `test_v15_s01`, `test_v15_s05`, `test_v15_s11d`, `test_v15_s11b2`, `test_p3_s20/21`) defer destroyed-root collection to whichever GC trigger occurs later — often inside a later test or a worker thread (→ SCAN-001 mechanism). `test_s4`/`test_s5` build stubbed apps via `MisoraApp.__new__` (no config read — no hygiene issue) but still leak bare roots uncollected. The 3 non-fixture hygiene FAILs (`test_phase3::test_05`, `test_s9c_workspace_safety::test_04`, `test_v15_s01::test_probe_8`) are already-recorded baseline debt and were **not** re-reported.
+- **Minimal Verification Probe:** Run `python -B -m unittest discover -s tests` vs per-module runs; instrument `gc.callbacks` to log GC phase/thread between `tearDown` and next `setUp` — expect the first full collection of a destroyed root to land post-teardown (often in a foreign thread), correlating with the recorded `Variable.__del__` warnings starting in `test_s8b3`.
+
+---
+
+## Wave 1 — Data Integrity / Silent Swallowing / Sync & Delta Edge Cases
+
+### [SCAN-003] `_apply_delta` BulkFileDelta: failed v2 re-parse silently downgrades the document entry to plain text and desyncs `current_doc`
+- **Wave & Severity:** Wave 1 — **P2** (undo/redo of a multi-file Replace All that produces unparseable v2 leaves cache entry, checkpoints, and the active editor showing three different states, with dirty flag cleared; reachable via user Replace-All text that breaks v2 structure; recoverable by reload-from-disk, hence P2 not P1).
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:15940-15974` (`_apply_delta`, BulkFileDelta plain-text branch); specifically `misora.py:15966-15967`.
+- **Verbatim Snippet:**
+  ```python
+  # misora.py:15940-15948 (entry into branch) and 15965-15968 (fall-through)
+                              if open_k == active_k:
+                                  ...
+                                      active_updated = True
+                                  continue
+                              except Exception:
+                                  pass
+                          entry["plain_text"] = text_to_set
+                          entry["dirty"] = False
+  ```
+- **Failure Mechanism:** If `StoryDocument.from_v2_text(text_to_set)` raises (replacement text corrupts v2 structure), `except Exception: pass` swallows **and falls through** to `entry["plain_text"] = text_to_set; entry["dirty"] = False`. Result for an open v2 doc: `entry["doc"]` keeps the *old* doc object, `entry["plain_text"]` holds the new v2 text, and for the active file `self.current_doc` is never reassigned while `self._plain_text_content` is — the editor renders the stale doc, the saved checkpoint is re-recorded against the *new* text (`_record_saved_checkpoint(open_k, None, plain_text=...)`, L15970), and dirty is cleared — so the state looks saved while the displayed document differs from disk. No log line is emitted (unlike every sibling error path).
+- **Minimal Verification Probe:** Headless `MisoraApp` (test_s5-style), open a valid `#!priconne-story` doc, build a `BulkFileDelta` whose `new_tx` = original text with the header line mangled (`#!priconne-story` → `#Xpriconne-story`), call `_apply_delta(delta, reverse=True)` with the write patched to succeed → observe `entry["doc"] is not None`, `entry["plain_text"].startswith("#X...")`, `entry["dirty"] == False`, `current_doc` unchanged, and no log entry.
+
+### [SCAN-004] Failed preferences save is invisible on exit (`silent=True` swallows the user-facing path)
+- **Wave & Severity:** Wave 1 — **P3** (session prefs/geometry lost silently on exit if write fails — e.g. locked/temp-full config dir; no data-corruption of documents).
+- **Evidence Label:** `SOURCE-OBSERVED`
+- **Location:** `misora.py:3103-3104` (`_save_user_prefs` generic handler) + `misora.py:2625-2626` (`_on_app_exit` call).
+- **Verbatim Snippet:**
+  ```python
+  # misora.py:3103-3104
+          except Exception as e:
+              self.logger.error("UI / Theme / Config", f"Failed to save config '{CONFIG_PATH}': {e}")
+  # misora.py:2625-2626
+          self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
+          self._save_user_prefs(silent=True)
+  ```
+- **Failure Mechanism:** The generic handler only logs; unlike the `DPAPISecurityError` branch (L3095-3102) it never toasts — and on the exit path `silent=True` guarantees no toast is even possible. A failed `os.replace`/write at exit silently discards window geometry, open-file list, and view toggles for the next session. Note the same failure class on *startup* is explicitly protected ("Preserve parse-failed config before defaults", AGENTS §7) — the exit path is the asymmetric one.
+- **Minimal Verification Probe:** Launch app, patch `os.replace` to raise once, close window with a changed geometry → config file retains old geometry, exit completes, no toast/dialog appears (only a log line). Corrupt-write probe: `os.replace(tmp, CONFIG_PATH)` failing *after* tmp write leaves `misora_config.json.tmp` orphaned (L3090-3092 has no tmp cleanup on failure).
+
+### [SCAN-005] `on_replace_all` multi-file scan: per-file read/parse failures silently excluded from match count
+- **Wave & Severity:** Wave 1 — **P3** (scan-phase visibility; no corruption — errors just vanish from the summary).
+- **Evidence Label:** `SOURCE-OBSERVED`
+- **Location:** `misora.py:15389-15421` (`on_replace_all` candidate scan loop).
+- **Verbatim Snippet:**
+  ```python
+  # misora.py:15415-15421
+                      decoded = read_text_file_strictly(cf)
+                      c = len(matcher(decoded.text))
+                      if c > 0:
+                          matching_files[cf] = c
+                          total_matches += c
+                  except Exception:
+                      pass
+  ```
+- **Failure Mechanism:** A file containing the search term but failing strict decode (or a bundle that fails `load_bundle_story`) is skipped without any skipped-entry reporting (the search path has `initial_skipped` reporting; Replace All does not). User can confirm "Replace All" believing all candidate files were searched when some were unreadable.
+- **Minimal Verification Probe:** Folder with one valid `.txt` containing the term and one invalid-UTF-8 `.txt` also containing the term → Replace All reports matches only from the valid file, with no mention of the unreadable one; compare against Search, which reports it as skipped.
+
+### [SCAN-006] `close_file` fallback switch can leave a dangling active-file state if the next cached file vanished from disk
+- **Wave & Severity:** Wave 1 — **P3** (edge: file deleted/renamed externally mid-session; in-memory edits not lost, but active-state desync).
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:16311-16318` (`close_file`) + `misora.py:9608-9611` (`open_file` early return).
+- **Verbatim Snippet:**
+  ```python
+  # misora.py:16316-16318
+              if self.open_documents:
+                  next_file = next(iter(self.open_documents))
+                  self.open_file(next_file)
+  # misora.py:9608-9611
+          if not file_path.is_file():
+              self.logger.error("File I/O", f"Cannot find file: {file_path}")
+              messagebox.showerror("File Error", f"Cannot find file: {file_path}")
+              return
+  ```
+- **Failure Mechanism:** `close_file` tears down the active entry (L16298-16301: cache delete, undo prune, env dispose) *before* switching. If `open_file(next_file)` early-returns because `next_file` no longer exists, `current_file_path` still points at the just-closed file, `current_doc` was never reassigned by the `if self.open_documents` branch (the `else` reset at L16319-16339 is skipped), and no view refresh occurs — editor shows the closed document's pixels with no backing entry. Undo of that state re-opens nothing (journal pruned per AGENTS §6, correct).
+- **Minimal Verification Probe:** Open two files; delete file B on disk; close active file A → assert `app.current_file_path == A` while `A not in app.open_documents` and the editor still renders A's content.
+
+### [SCAN-007] Mixed CRLF/LF XUAT files are line-ending-normalized on `batch_sync`/`find_and_update` writes
+- **Wave & Severity:** Wave 1 — **P3** (untouched lines' endings rewritten to the dominant ending; content preserved; diff-noise for external VCS; uniformly-ended files unaffected).
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `core/xunity_sync.py:581-593` (`batch_sync` Stage 5) + `core/text_encoding.py:150-153` (`encode_with_metadata`).
+- **Verbatim Snippet:**
+  ```python
+  # core/text_encoding.py:150-153
+      if newline is not None:
+          # Split on any newline variant and rejoin with the target newline
+          lines = re.split(r"\r\n|\r|\n", text)
+          text = newline.join(lines)
+  ```
+  with `core/xunity_sync.py:587-593` always passing `newline=snap.newline` (non-None for any file containing `"\r\n"` per `text_encoding.py:127-128`).
+- **Failure Mechanism:** For a file with mixed endings, Stage 5 joins with the dominant `\r\n`, then `write_atomic_encoded(newline="\r\n")` re-splits on **all** variants — every LF-only line in the file is rewritten to CRLF even if that file's match list never touched it. Same pattern in `find_and_update` (`core/xunity_sync.py:335-342`). CP932 encode failures elsewhere fail safe (`io_failed_tokens`, no write) — verified no-defect.
+- **Minimal Verification Probe:** Write `k1=v1\r\nk2=v2\nk3=v3\r\n`, run `batch_sync` with one target matching `k1` → output bytes contain `\r\n` after `v2` (changed from `\n`); assert untouched-line ending drift.
+
+**Verified-no-defect (Wave 1, no finding raised):** BOM strip/re-write (`detect_encoding_and_decode` + snapshot `has_bom`); escaped `\n` values; duplicate-key C3/C1 gates with key whitespace preserved via `f"{m.raw_key}={escaped_val}"` (`xunity_sync.py:579`); stat-before-read freshness gate (change between `stat` and `read` is detected because the snapshot holds the *older* mtime); `Record.uid` from module-level `itertools.count(1)` (`core/story_ast.py:79,225`) makes `jp_source_cache` collision-free across documents; `register_jp_key` first-writer-wins guard verified; `on_open_paths_dialog` `r1..r5` dead locals are unused return tuples (cosmetic only); `voice_rec`/`target_uid` dead stores in `set_box_kind`/`delete_boxes`/`move_box` are benign unpacking (the owned span already includes the attached voice cue, per `misora`-side contract and `story_ast.py:896-899`).
+
+---
+
+## Wave 2 — UI & Lifecycle
+
+### [SCAN-008] **T-03 ROOT CAUSE (source-verified): Next/Prev/pin navigation captures `old_idx` *after* mutating `current_box_idx`, so `_set_as_active_card`'s unhighlight branch never runs**
+- **Wave & Severity:** Wave 2 — **P2** (`CONFIRMED` bug with 8 Windows repros; purely visual-state corruption, cleared by view switch — recoverable).
+- **Evidence Label:** `SOURCE-OBSERVED` (root cause) for a `CONFIRMED` bug — upgrades OPEN_ISSUES.md T-03 `ROOT-CAUSE: NEEDS-CODE-VERIFY`.
+- **Location:** `misora.py:13409-13412` (`on_next_box`), `misora.py:13387-13392` (`on_prev_box`), `misora.py:13348-13349 + 13363-13364` (`_navigate_pinned_speaker`) → `misora.py:12459 + 12486` (`_focus_continuous_box`) → `misora.py:12094-12097` (`_set_as_active_card`).
+- **Verbatim Snippets:**
+  ```python
+  # misora.py:13409-13412  (on_next_box — mutates FIRST)
+          if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
+              self.current_box_idx += 1
+              if self.var_continuous_view.get():
+                  self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+  # misora.py:12459      (_focus_continuous_box — reads the ALREADY-ADVANCED value)
+          old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+  # misora.py:12094-12097 (_set_as_active_card — unhighlight requires old != new)
+          if old_idx is not None and old_idx >= 0 and old_idx != new_idx:
+  ```
+  Pin path, same shape:
+  ```python
+  # misora.py:13348-13349, 13363-13364
+              self.is_box0_active = False
+              self.current_box_idx = nxt
+              ...
+          if self.var_continuous_view.get():
+              self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+  ```
+- **Failure Mechanism:** All three callers advance `self.current_box_idx` *before* delegating to `_focus_continuous_box(self.current_box_idx)`, which then computes `old_idx` from the *already-mutated* value → `old_idx == new_idx` → the `old_idx != new_idx` guard skips the unhighlight of the genuinely-previous card entirely (the highlight branch re-asserts the new card purple). Each keyboard/pin step therefore leaves the previous card purple and orphans accumulate — matching repro 8 (five visited cards #006..#010 all purple, pin OFF) and the pin repros. **Contrast (why clicks recover only the last one):** `_on_as_card_click` captures `old_idx` *before* mutation (`misora.py:12347-12350`), so a click unhighlights exactly the immediately-previous active card — earlier orphans persist, exactly repro 6/7. A full `_render_continuous_view` rebinds every pool card through `_bind_as_pool_card → _patch_as_card_header` (`misora.py:12052`, `is_active = ... self.current_box_idx == box_idx`, L11995-11996), resetting state — matching repro (ii) "switching Dialogue and back clears accumulated highlights."
+- **Secondary vectors (same invariant, lower frequency):** `misora.py:13025` `self._set_as_active_card(None, idx)` (speaker-rename in All Script) structurally skips the unhighlight branch (`old_idx is not None` fails); `misora.py:13430-13431` `_on_toggle_card_lock` sets `self.current_box_idx = box_idx; self.is_box0_active = False` with no highlight sync, desyncing `current_box_idx` from the visually-active card so the *next* legitimate transition unhighlights the wrong (non-purple) card.
+- **Minimal Verification Probe:** All-Script view, click card #3 (white). Press `Alt+Right` three times → assert after each step: number of cards with `highlightthickness==2` (active styling via `_apply_as_card_visual_state`) is 1 for clicks but grows to 4 after the keyboard steps; equivalently spy `_apply_as_card_visual_state(card, False)` and observe it never fires during `_focus_continuous_box` transitions from `on_next_box`. Root-cause-fix probe (for the future charter): capture `old_idx` before mutation in the three callers (or have `_focus_continuous_box` accept an explicit `old_idx`).
+
+### [SCAN-009] The 5 remaining `winfo_ismapped()` sites are add-gating/fallback idioms — none reproduces the T-01 remove-gating failure mode
+- **Wave & Severity:** Wave 2 — **No defect** (triage result; T-01's bug pattern was `ismapped()`-gating a *removal*, producing dual-visible state while withdrawn; these five gate *addition* or fall back to safe defaults).
+- **Evidence Label:** `SOURCE-OBSERVED` (triaged)
+- **Locations & Verbatim Snippets:**
+  ```python
+  # misora.py:10778-10780  (cb_dialogue_select — "pack if not mapped"; re-pack is idempotent)
+          if not self.cb_dialogue_select.winfo_ismapped():
+              if hasattr(self, "lbl_gd_title") and self.lbl_gd_title.winfo_exists():
+                  self.cb_dialogue_select.pack(side="left", padx=(10, 0), after=self.lbl_gd_title)
+  # misora.py:13756-13760  (ruler origin — unmapped falls back to gutter estimate inside try/except)
+                  if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
+                      x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + ...
+              except Exception:
+                  pass
+              self._draw_single_pixel_ruler(self.ruler_clean, max(0, x0_clean))
+  # misora.py:23597-23598  (comp_frame — "pack if not mapped", before lbl_status)
+          if not self.comp_frame.winfo_ismapped():
+              self.comp_frame.pack(fill="x", padx=14, pady=4, before=self.lbl_status)
+  ```
+  (L13767/13770 are the `first_txt`/`ruler_cont` halves of the same ruler fallback.)
+- **Failure Mechanism / Probe:** Worst case at each site is a redundant `pack` of an already-packed widget (no-op re-order) or a default-origin ruler draw while withdrawn — no dual-packed state, no stuck overlay. Probe: withdrawn-root startup sweep calling each guarded method — assert manager counts for `cb_dialogue_select`/`comp_frame` never exceed 1 and rulers always render at a sane origin on `deiconify`.
+
+### [SCAN-010] T-08a open sub-item: `sanitize_window_geometry` clamps only against the *primary full screen* — multi-monitor positions are clobbered and the work area (taskbar) is ignored
+- **Wave & Severity:** Wave 2 — **P3** (restored-position loss / bottom-under-taskbar; the specific "off-screen title bar" repro still `NEEDS-REPRO` because this path *does* guarantee a title bar on the primary monitor).
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:734-759` (`sanitize_window_geometry`), applied at `misora.py:2418-2423`.
+- **Verbatim Snippet:**
+  ```python
+  # misora.py:750-757
+      if screen_w > 0:
+          if x + 120 > screen_w or x < 0:
+              x = max(0, min(x, max(0, screen_w - w)))
+      # Clamp y coordinate so title bar (top 50px) is visible
+      if screen_h > 0:
+          if y + 50 > screen_h or y < 0:
+              y = max(0, min(y, max(0, screen_h - h)))
+  ```
+  with `misora.py:2420-2421`: `sw = self.winfo_screenwidth(); sh = self.winfo_screenheight()`.
+- **Failure Mechanism:** (a) Any saved `x < 0` (monitor left of primary) is forced to `x = max(0, …)` — legitimate left-monitor geometry is discarded every start; same for right-of-primary (`x + 120 > screen_w`). (b) Clamps use full screen bounds, never the work area (the codebase already has `_get_work_area`, `misora.py:202`, used only by tooltips) — a window restored to bottom-edge `y` sits under the taskbar. Title-bar-off-screen is *not* reproducible through this path on a single monitor (`y + 50 <= screen_h` enforced), so the reported repro needs the Project Lead's exact saved geometry / DPI-transition context to isolate (possibly the `deiconify()` in `_deferred_restore`, `misora.py:2506-2512`, racing a DPI change).
+- **Minimal Verification Probe:** Save geometry `1280x820-1536+100` (left monitor), restart → assert restored as `1280x820+0+100` (clobbered). Work-area probe: save `1280x820+0+260` with a 48px taskbar → window bottom at 1080 sits under it.
+
+### [SCAN-011] T-08b: `minsize(980, 620)` exceeds the 960px snap-half target — snapped geometry and minimum width are structurally incompatible
+- **Wave & Severity:** Wave 2 — **P3** (layout usability at snapped half-screen; `CONFIRMED` repro exists, the concrete widget clipping is `NEEDS-REPRO` at runtime).
+- **Evidence Label:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:2122-2123` (`MisoraApp.__init__`).
+- **Verbatim Snippet:**
+  ```python
+  # misora.py:2122-2123
+          self.geometry("1280x820")
+          self.minsize(980, 620)
+  ```
+- **Failure Mechanism:** Windows snap-half of 1920 = 960 px < Tk minimum 980. Tk enforces min size via `WM_GETMINMAXINFO`, so the snapped window either gets forced to 980 (overlapping the neighboring half by 20px) or the WM fights Tk and content lays out at 960 with right-edge clipping — the "Save/Revert" row (`btn_revert` `side="right"` in the action bar, `misora.py:9122-9123`, plus ribbon/search bar fixed widths) is the first casualty. Which widget actually clips requires runtime measurement at 960px.
+- **Minimal Verification Probe:** Snap to half on 1920×1080, then `app.winfo_width()` — expect 980 (overlap) instead of 960; screenshot the action bar at both outcomes and record which control clips first.
+
+---
+
+## Wave 3 — Dead Code (Conservative Policy — Opsi b)
+
+### [SCAN-012] 21 production symbols verified unreferenced; dunders and 2 intentional shims correctly excluded
+- **Wave & Severity:** Wave 3 — **P4/housekeeping** (no runtime impact; distinguishes harmless vs misleading dead code below).
+- **Evidence Label:** `VERIFIED-UNREFERENCED` for the list below (zero identifier references repo-wide — production + 66 test files parsed by AST, plus `.bat`/`.json`/`.md`/`.yml` text sweep excluding docs/archive; `command=`, `.bind`, `.after`, `.protocol`, `getattr`/`hasattr`, duck-typing and `__all__` re-export paths checked) — supersedes `UNVERIFIED-DEAD`.
+- **Verbatim Snippet (representative):**
+  ```python
+  # core/xunity_sync.py:188-190
+      def clear_jp_keys(self) -> None:
+          """Clear cached Japanese source keys."""
+          self.jp_source_cache.clear()
+  ```
+- **Upgraded to `VERIFIED-UNREFERENCED` (15):** `FontManager.resolve_font_family` (`core/font_manager.py:223-230`) · `MisoraLogger.is_category_enabled` (`core/logger.py:175-178`) · `MisoraLogger.get_history` (`core/logger.py:270-272`) · `MisoraLogger.clear_history` (`core/logger.py:274-277`) · `MasterUndoJournal.batch` `@contextmanager` (`core/undo_journal.py:209-216`; zero `.batch(` call sites repo-wide — the 15 string hits are the substring "batch" in `batch_sync`/test names) · `MasterUndoJournal._revision` / `_saved_revision` properties (`core/undo_journal.py:378-386`) · `CleanupAnalysis.selected_candidates` (`core/xuat_cleanup.py:110-111`) · `XUnitySyncManager.register_jp_keys` (`core/xunity_sync.py:173-176`) · `clear_jp_keys` (above) · `_ReplaceRowProxy.winfo_viewable` (`misora.py:1626-1627`; the proxy *is* used at `misora.py:5224` — only this method is dead) · `MisoraApp._copy_single_card_dialogue` (`misora.py:10632-10638`) · `_card_shortcut_wrap` (`misora.py:10640-10650`) · `_on_cont_mousewheel` (`misora.py:10681-10687`) · `_resize_cont_canvas` (`misora.py:10689-10696`; note its `_cont_resize_job` attr *is* still cancelled in `destroy()` L2828) · `_nearest_continuous_box_to_index` (`misora.py:12514-12516`) · `MisoraApp.on_open_bepinex_folder` (`misora.py:16906-16908`, docstring self-describes as backward-compat alias → harmless, deliberately retained public API) · `ImportFromXUATDialog._build_section_header` (`misora.py:20768-20780`) · `_select_candidate` (`misora.py:21424-21425`, superseded by `_select_section_candidate` L21427).
+- **Deliberately kept (2, do **not** delete without charter):** `MisoraApp._push_undo` (`misora.py:10886-10888`) — explicit no-op compat shim ("Fallback hook for callers expecting _push_undo"); `MisoraApp._toggle_continuous_shortcut` (`misora.py:9527-9530`) — zero dispatch bindings, referenced **only inside a negative-guard test string** (`tests/test_p3_s13_ribbon_shortcuts.py:270`, asserting `<Control-C>` is *not* bound to it; deletion would not break the test, but removal is a policy call).
+- **Correctly NOT dead (implicit dispatch — excluded from upgrade):** `Box.__deepcopy__` (`core/story_ast.py:317-321`, AGENTS §3 forbids breaking it), `XuatIndex.__bool__/__len__/__contains__/__getitem__` (`core/xuat_index.py:367-382`), `report_callback_exception` (`misora.py:2576`, Tk dispatch).
+- **New lower-tier items surfaced by the ruff/vulture substitute (F401/F841/constant analogues, all harmless):** 15 unused imports in `core/` (e.g. `core/mtl_engine.py:14 import sys`, `core/story_ast.py:11 import copy` — *note*: `copy` is used via `self.current_doc.records = copy.deepcopy(...)` in `misora.py:15732` on the app side, unused *inside story_ast itself*); dead constants `WS_RE`, `NO_SPEAKER_CMDS`, `DEFAULT_BREAKERS` (`core/story_ast.py:25,32,33`), `URL_RE` (`core/ngui_tags.py:27`), `ESCAPE_PREFIX` (`core/script_codec.py:33`), `SUPPORT_CAPTION_ID` (`misora.py:154`, self-documented backward-compat alias); ~21 dead-store locals (largest cluster: `r1..r5` in `on_open_paths_dialog`, `misora.py:17023-17106`).
+- **Minimal Verification Probe (any item):** `grep -rn "<name>" --include=*.py .` excluding its own `def` line → 0 hits; then grep non-`.py` repo files (`.bat`, `.json`, root `.md` docs) → only symbol-index/CHANGELOG provenance hits.
+
+### [SCAN-013] Prior-audit correction: `misora.py:14403` is the search worker, not the XUAT index worker
+- **Wave & Severity:** Wave 0 — **documentation correction** to `04_priority_watch_audit.md` §"Worker thread cleanup" (its `misora.py:14403` citation and Wave-0 text say "XUAT index background worker"; the XUAT index worker is `misora.py:19126`, correctly joined in teardown; the search worker at 14403 is the *unjoined* one).
+
+---
+
+## Deduplicated Summary Table
+
+| ID | Wave | Severity | Evidence | Location (symbol) | One-line finding |
+|---|---|---|---|---|---|
+| SCAN-001 | 0 | **P2** | SOURCE-OBSERVED + NEEDS-REPRO | `misora.py:14403/22455` vs `2720-2877` | `destroy()` joins only `_xuat_index_thread`; search/scan/MTL workers + `sys.excepthook` closure keep Tk graph alive → cross-thread `Variable.__del__` / `Tcl_AsyncDelete` in monolithic discover |
+| SCAN-002 | 0 | P3 | SOURCE-OBSERVED | `tests/test_s8b3…:73-77`, `test_s4/s5` roots | 13 roots/run; 8+ modules skip `gc.collect()`; roots outlive tearDown uncollected |
+| SCAN-003 | 1 | **P2** | SOURCE-OBSERVED + NEEDS-REPRO | `misora.py:15966-15974` (`_apply_delta`) | Failed v2 re-parse silently downgrades entry to plain text; `current_doc`/checkpoint/dirty desync |
+| SCAN-004 | 1 | P3 | SOURCE-OBSERVED | `misora.py:3103-3104` + `2626` | Prefs-save failure invisible on exit (`silent=True`, no toast; orphan `.tmp` on failed replace) |
+| SCAN-005 | 1 | P3 | SOURCE-OBSERVED | `misora.py:15420-15421` (`on_replace_all`) | Unreadable files silently excluded from Replace-All scan |
+| SCAN-006 | 1 | P3 | SOURCE-OBSERVED + NEEDS-REPRO | `misora.py:16316-16318` + `9608-9611` | Vanished next-file leaves dangling `current_file_path`/stale editor after close |
+| SCAN-007 | 1 | P3 | SOURCE-OBSERVED + NEEDS-REPRO | `xunity_sync.py:581-593` + `text_encoding.py:150-153` | Mixed-ending XUAT files normalized to dominant ending on sync write |
+| SCAN-008 | 2 | **P2** | SOURCE-OBSERVED root cause of CONFIRMED T-03 | `misora.py:13410/13388/13349 → 12459 → 12094` | **T-03:** Next/Prev/pin mutate `current_box_idx` before `old_idx` capture → unhighlight skipped; +L13025 `None` vector, +L13430 lock desync |
+| SCAN-009 | 2 | none | SOURCE-OBSERVED (triaged) | `10778, 13756-13770, 23597` | 5 `winfo_ismapped` sites are add-gating/fallback — no T-01-class defect |
+| SCAN-010 | 2 | P3 | SOURCE-OBSERVED + NEEDS-REPRO | `misora.py:734-759` + `2420-2421` | T-08a sub-item: primary-screen-only clamp; multi-monitor clobber; no work-area clamp |
+| SCAN-011 | 2 | P3 | SOURCE-OBSERVED + NEEDS-REPRO | `misora.py:2123` | T-08b: `minsize(980,620)` > 960px snap-half — structural incompatibility |
+| SCAN-012 | 3 | P4 | 15 × VERIFIED-UNREFERENCED, 2 kept | Wave 3 list | 21 unreferenced symbols verified (12 prior + 9 new); dunder/shim exclusions documented |
+| SCAN-013 | 0 | doc | SOURCE-OBSERVED | prior audit §Wave-0 | `misora.py:14403` mislabeled: search worker, not XUAT index worker |
+
+**Already-verified items not re-reported (per mandate):** F-GPT-03 exit/close abort semantics; `core/bundle_io.py` 7-gate atomic write + `_save_lock`; T-12 sync waiver; AST baseline (0 dup/0 unreachable/0 mutable-default/0 dead scripts). **Newly verified-no-defect this pass:** XUAT BOM/CP932/duplicate-key/freshness/whitespace contract; `Record.uid` global counter (no JP-key collision); `close_file` cache-hit switch preserves unsaved edits; `write_atomic_utf8` exists (`misora.py:1497`); `open_file` cache path (L9618-9630) and `_update_empty_state_visibility` (L9852-9875, T-01 fix intact); `_restore_bundle_atomic`/`_record_saved_checkpoint` except-pass blocks fail safe.
+
+---
+
+## Verification Boundary
+
+**Read in full or in targeted slices from `8affb7c5` (working tree, byte-verified by SHA-256 against the symbol index):**
+`misora.py` — L2115-2525 (init/splash/deferred restore), 2560-2877 (exit/destroy), 3028-3104 (`_save_user_prefs`), 734-759 (`sanitize_window_geometry`), 1604-1630 (`_ReplaceRowProxy`), 2115-2154, 2406-2514, 5224, 9527-9530, 9605-9925 (`open_file`/`_update_views` head), 10628-10696, 10770-10792, 10883-10888, 11930-12288 (AS card pool: visual state, bind, layout, click/nav), 12300-12366, 12367+ (`_render_continuous_view` entry), 12447-12516 (`_focus_continuous_box`), 12990-13031 (speaker rename), 13045-13083, 13331-13432 (pin nav, next/prev, lock), 14174-14259 (`_save_document_entry`), 14318-14412, 14449-14475, 14600-14640, 15330-15448 (`on_replace_all`), 15645-16033 (`_restore_bundle_atomic`, `_apply_delta` complete), 16256-16342 (`close_file`), 18445-18505 (MTL executor), 19040-19132, 19133-19147, 21515-21564, 21790-21812, 22430-22478, 23040-23084; `core/xunity_sync.py` 1-612 (full); `core/text_encoding.py` 66-200; `core/story_ast.py` 22-78, 79-100, 494-513, 828-922; `core/logger.py` full; `core/xuat_index.py` 470-539; `core/undo_journal.py` 208-216, 376-386; `core/xuat_cleanup.py` 104-112, 48-50, 387-389; `core/font_manager.py` 221-231; `core/ngui_tags.py` 17-28; `core/script_codec.py` 31-34; `assets/splash.py` full; tkinter 3.12.10 `Lib/tkinter/__init__.py` 299-340, 371-450, 671-698, 2384-2394, 2664-2676; `tests/test_s8b3_encoding_detection.py` 1-100, `tests/test_v15_s01_stability_remediation.py` 52-201, `tests/test_s4_view_model_sync.py` + `tests/test_s5_bulk_replace_safety.py` (root-lifecycle sections), `tests/test_p3_s13_ribbon_shortcuts.py` 262-275; all 21 candidate symbols via repo-wide identifier/string sweep (90 `.py` files AST-parsed; `.bat`/`.json`/root-docs text sweep).
+
+**Not read:** `docs/archive/**` (per mandate); `core/bundle_io.py` body (verified upstream, fingerprint-checked only); `core/mtl_engine.py` body (except line census); `core/workspace.py`, `core/security.py`, `core/search_engine.py` bodies; `misora.py` remaining ~60% (menu/ribbon builders 4709-6896, dialogue card widgets 7900-11930, quick-edit 12400-12990 remainder, project save 16413+, import dialog 20300-21514 remainder, MTL dialogs 22478-24003); tests other than those listed; runtime execution of any Misora code (probes are specified, not run — running them would write `__pycache__`/`misora_debug.log` and break the zero-edit gate).
+
+**Recommended next actions (require separate Project Lead charter; feature freeze observed — no fixes proposed here):** charter for T-03 root-cause fix (SCAN-008, highest value: three-line-order corrections + optional explicit `old_idx` parameter); charter for SCAN-003 rollback-or-surface decision in `_apply_delta`; Wave-0 test-infra charter (join/collect discipline) before the next monolithic-suite campaign.

@@ -1,560 +1,10 @@
-# misora.py PART 02/12 | ORIG L1424-L2898/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L1424:MisoraApp.__init__, L1723:MisoraApp.get_icon, L1727:MisoraApp.safe_clipboard_get, L1739:MisoraApp.safe_clipboard_set, L1755:MisoraApp._install_exception_hooks, L1764:MisoraApp.report_callback_exception, L1773:MisoraApp._on_app_exit, L1818:MisoraApp._on_root_destroy, L1873:MisoraApp.destroy, L1973:MisoraApp._load_user_prefs, L2097:MisoraApp._save_user_prefs, L2166:MisoraApp._detect_active_preset_name, L2173:MisoraApp._is_dark_color, L2178:MisoraApp._is_light_theme, L2182:MisoraApp._shift_hex, L2192:MisoraApp._tag_role, L2197:MisoraApp._apply_theme_and_fonts_live, L2490:MisoraApp.set_status, L2521:MisoraApp._reset_status, L2534:MisoraApp.show_toast, L2573:MisoraApp._display_toast, L2630:MisoraApp._dismiss_toast, L2653:MisoraApp._sweep_cstyle_tags, L2661:MisoraApp._configure_editor_rich_tags, L2713:MisoraApp._init_drag_and_drop, L2825:MisoraApp._cleanup_drag_and_drop, L2848:MisoraApp.on_force_open_file, L2858:MisoraApp._check_batch_safety
+# misora.py PART 03/17 | ORIG L2882-L4346/24004 | SHA:cae07e6eef41
+# SYMS: L2882:MisoraApp._load_user_prefs, L3028:MisoraApp._save_user_prefs, L3106:MisoraApp._detect_active_preset_name, L3113:MisoraApp._is_dark_color, L3118:MisoraApp._is_light_theme, L3122:MisoraApp._shift_hex, L3132:MisoraApp._tag_role, L3137:MisoraApp.dialogue_font_family, L3142:MisoraApp.dialogue_font_family, L3149:MisoraApp.dialogue_font_size, L3154:MisoraApp.dialogue_font_size, L3161:MisoraApp._get_available_font_families, L3167:MisoraApp._resolve_active_dialogue_font_parts, L3173:MisoraApp._get_dialogue_font_tuple, L3186:MisoraApp._apply_theme_and_fonts_live, L3551:MisoraApp.set_status, L3582:MisoraApp._reset_status, L3595:MisoraApp.show_toast, L3634:MisoraApp._display_toast, L3691:MisoraApp._dismiss_toast, L3714:MisoraApp._sweep_cstyle_tags, L3722:MisoraApp._configure_editor_rich_tags, L3774:MisoraApp._init_drag_and_drop, L3886:MisoraApp._cleanup_drag_and_drop, L3909:MisoraApp.on_force_open_file, L3919:MisoraApp._check_batch_safety, L3960:MisoraApp._on_dnd_settings_dialog, L4050:MisoraApp._handle_dropped_paths, L4140:MisoraApp._process_opened_folder, L4245:MisoraApp._set_project_folder, L4255:MisoraApp._resolve_xuat_text_root, L4270:MisoraApp._resolve_project_search_roots, L4307:MisoraApp._detect_environment, L4337:MisoraApp._get_backup_dir
 
-    def __init__(self, initial_path: Optional[str] = None, show_splash: bool = True, _progress_callback=None, restore_session: bool = True):
-        super().__init__()
-        self.title("Misora Editor: Unity3D Revision Tool & Story Editor")
-        self.geometry("1280x820")
-        self.minsize(980, 620)
-        self.withdraw()   # stay hidden until splash closes or ready
-
-        splash = None
-        if show_splash and _progress_callback is None:
-            try:
-                splash = MisoraSplashScreen(parent=self)
-                splash.process_events()
-            except Exception:
-                splash = None
-
-        def _rpt(val: float, msg: str = ""):
-            if splash:
-                try:
-                    splash.set_progress(val, msg)
-                    splash.process_events()
-                except Exception:
-                    pass
-            elif _progress_callback:
-                try:
-                    _progress_callback(val, msg)
-                except Exception:
-                    pass
-
-        _rpt(0.10, "Loading core modules…")
-        # Central Logger initialized early so startup & config load are recorded
-        self.logger = MisoraLogger(DEBUG_LOG_PATH)
-        self._install_exception_hooks()
-
-        # Path config & persistent workspace states (initialized before _load_user_prefs)
-        self.backup_folder: Optional[Path] = None
-        self.project_folder: Optional[Path] = None
-        self.bepinex_project_folder: Optional[Path] = None  # Backward-compatible alias
-        self.datamine_exe: Optional[Path] = None
-        self.external_editor_path: Optional[Path] = None
-        self.notepadpp_path: Optional[Path] = None
-        self._datamine_confirm_skip: bool = False
-        self._left_dock_tab: str = "search"
-        self._left_dock_width: int = 340
-        self._dock_collapsed: bool = False
-        self.show_line_numbers: bool = True
-        self.show_column_ruler: bool = False
-        self.mtl_config: MTLConfig = MTLConfig()
-        self._translator_dialog: Optional[Any] = None
-        self._side_drawer_pinned: bool = False
-        self.dnd_batch_threshold: int = 10
-        self.dnd_size_threshold_mb: float = 25.0
-        self.dnd_filter_binary: bool = True
-
-        _rpt(0.25, "Loading saved preferences…")
-        # Load persistent user preferences (fonts, theme colors, paths, mtl settings)
-        self.prefs: Dict[str, Any] = self._load_user_prefs()
-        self.theme: Dict[str, str] = dict(self.prefs["theme"])
-        THEME.update(self.theme)
-
-        dbg_cfg = self.prefs.get("debug", {})
-        self.logger.configure(
-            level_name=dbg_cfg.get("level", "Info"),
-            log_to_file=bool(dbg_cfg.get("log_to_file", False)),
-            categories=dbg_cfg.get("categories"),
-            log_file_path=DEBUG_LOG_PATH,
-        )
-
-        self.configure(bg=self.theme["bg_dark"])
-        apply_window_icon(self)
-
-        # State Variables
-        self.current_file_path: Optional[Path] = None
-        self.current_doc: Optional[StoryDocument] = None
-        self.current_unity_env: Any = None
-        self.current_text_obj: Any = None
-        self.current_box_idx: int = 0
-        self.is_box0_active: bool = False
-        self.var_box0_title: tk.StringVar = tk.StringVar(master=self, value="")
-        self.var_box0_subtitle: tk.StringVar = tk.StringVar(master=self, value="")
-        self.is_bundle_file: bool = False
-        self.is_dirty: bool = False
-        self._plain_text_content: str = ""
-        self.xuat_search_roots: List[Path] = []
-        self.xuat_index: Optional[XuatIndex] = None
-        self.xuat_entries: Optional[XuatIndex] = None
-        self._xuat_index_queue: queue.Queue = queue.Queue()
-        self._xuat_index_poll_id: Optional[str] = None
-        self._xuat_index_seq: int = 0
-        self._xuat_index_cancel: Optional[threading.Event] = None
-        self._xuat_global_choice_overrides: Dict[str, str] = {}
-        self._import_xuat_dialog: Optional[Any] = None
-        self._ui_ready: bool = False
-        self.selected_search_folder: Optional[Path] = None
-
-        # Steps 3-4: Undo journal & opened-files cache
-        self.undo_journal: MasterUndoJournal = MasterUndoJournal()
-        self.open_documents: Dict[Path, Any] = {}   # path -> open doc info dict
-
-        # Active NGUI Ribbon color state
-        self._active_ngui_color: str = "#7b42bc"
-        self._active_ngui_grad_end: str = "#ff7da7"
-        self._color_picker_win: Optional[NguiColorPickerPopup] = None
-
-        # Multi-box edit tracking for Continuous View & XUAT sync
-        self._original_box_texts: Dict[int, str] = {}
-        self._modified_boxes: Set[int] = set()
-        # S2: Per-document saved-state checkpoint map (SHA-256 fingerprints keyed by resolved str(path))
-        self._saved_state_checkpoints: Dict[str, str] = {}
-        self._cont_header_spans: Dict[int, Tuple[str, str]] = {}
-        self._suppress_continuous_events: bool = False
-        self._card_widgets: Dict[int, Dict[str, Any]] = {}
-        self.var_select_box_mode: tk.BooleanVar = tk.BooleanVar(master=self, value=False)
-        self._selected_boxes: Set[int] = set()
-        self._locked_boxes: Set[int] = set()
-        self._locked_box_uids: Set[int] = set()
-        self._modified_box_uids: Set[int] = set()
-        self._original_jp_by_uid: Dict[int, str] = {}
-        self._box_clipboard: List[Any] = []
-        self._is_speaker_pinned: bool = False
-        self._icon_cache: dict = {}
-        self._cont_resize_job: Optional[str] = None
-
-        # S8b-1: Toast & Status Notification Manager state
-        self._toast_queue: collections.deque = collections.deque()
-        self._toast_active: bool = False
-        self._toast_after_id: Optional[str] = None
-        self._status_after_id: Optional[str] = None
-        self._default_status_text: str = "Ready. Drag & Drop or open a .unity3d bundle or folder to begin."
-        self._toast_widget: Optional[tk.Label] = None
-
-        # Side Drawer (Customization, NGUI Glossary, & MTL) state
-        self._side_drawer_visible: bool = False
-        self._side_drawer_tab: str = "customize"
-        self._theme_swatch_buttons: Dict[str, tk.Button] = {}
-        self._theme_hex_vars: Dict[str, tk.StringVar] = {}
-        self._glossary_line_map: Dict[int, int] = {}
-        self._selected_glossary_idx: int = 0
-        self._filtered_glossary_items: List[Dict[str, str]] = list(NGUI_GLOSSARY_ITEMS)
-        self._mtl_drawer_queue: queue.Queue = queue.Queue()
-        self._mtl_drawer_poll_id: Optional[str] = None
-        self._mtl_drawer_pending: int = 0
-        self._mtl_drawer_req_seq: int = 0
-        self._mtl_drawer_latest_seq: Dict[str, int] = {}
-        self._mtl_drawer_cache: "collections.OrderedDict[Tuple[str, str], str]" = collections.OrderedDict()
-        self._mtl_drawer_mode: str = "dialogue"
-        self._mtl_drawer_cards: Dict[str, Dict[str, Any]] = {}
-        self._mtl_drawer_engine_vars: Dict[str, tk.BooleanVar] = {}
-        self._mtl_drawer_active_context: Optional[Tuple[str, int, Any, str]] = None
-        self._mtl_all_req_seqs: Dict[Tuple[Any, str], int] = {}
-        self._mtl_all_results: Dict[Tuple[str, int, Any, str], str] = {}
-        self._mtl_all_statuses: Dict[Tuple[str, int, Any, str], str] = {}
-        self._mtl_all_errors: Dict[Tuple[str, int, Any, str], str] = {}
-        self._mtl_all_selected_uid: Any = None
-        self._mtl_all_block_ranges: List[Tuple[int, int, Any]] = []
-        self._mtl_all_last_ctx: Optional[Tuple[str, int, Any, str]] = None
-        if not hasattr(self, "_mtl_drawer_enabled_engines") or not isinstance(self._mtl_drawer_enabled_engines, dict):
-            self._mtl_drawer_enabled_engines: Dict[str, bool] = {
-                "XUAT Cache": True,
-                "Google": True,
-                "DeepL": False,
-                "Local / Sugoi": False,
-                "LLM / OpenAI": False,
-            }
-
-        # Native Win32 Drag & Drop references (kept alive to prevent GC)
-        self._wndprocs: Dict[int, Tuple[Any, Any]] = {}
-        self._drop_hwnd: Any = None
-        self._dnd_in_progress: bool = False
-
-        # Debug Console state
-        self._console_visible: bool = bool(dbg_cfg.get("console_visible", False))
-        self.var_console_visible = tk.BooleanVar(master=self, value=self._console_visible)
-        self.var_log_to_file = tk.BooleanVar(master=self, value=bool(dbg_cfg.get("log_to_file", False)))
-        self.var_log_level = tk.StringVar(master=self, value=str(dbg_cfg.get("level", "Info")))
-        self.var_console_autoscroll = tk.BooleanVar(master=self, value=True)
-        self.var_log_categories: Dict[str, tk.BooleanVar] = {}
-        saved_cats = dbg_cfg.get("categories", {}) if isinstance(dbg_cfg.get("categories"), dict) else {}
-        for cat in LOG_CATEGORIES:
-            enabled = True if cat == ALWAYS_ON_CATEGORY else bool(saved_cats.get(cat, True))
-            self.var_log_categories[cat] = tk.BooleanVar(master=self, value=enabled)
-
-        # Background search worker & highlighting state
-        self.search_engine = ProjectSearchEngine()
-        self.sync_manager = XUnitySyncManager()
-        self.search_queue: queue.Queue = queue.Queue()
-        self.search_cancel_flag: bool = False
-        self.active_search_results: List[SearchResult] = []
-        self.active_search_options: Optional[SearchOptions] = None
-        self.search_file_groups: List[Dict[str, Any]] = []
-        self._file_group_lookup: Dict[str, Dict[str, Any]] = {}
-        self._result_line_map: Dict[int, Tuple[str, Any]] = {}
-        self._result_idx_to_line: Dict[int, int] = {}
-        self._selected_result_idx: Optional[int] = None
-
-        # Background MTL worker queue and request sequencing (Rule 15 / BUG-27)
-        self._mtl_queue: queue.Queue = queue.Queue()
-        self._mtl_request_seq: int = 0
-        self._latest_applied_mtl_seq: Dict[Any, int] = {}
-        self._mtl_poll_job: Optional[str] = None
-        self._hash_mtl_source = _hash_mtl_source
-        self._get_box_uid = _get_box_uid
-
-        # Auto-detect project paths
-        self._detect_environment()
-
-        _rpt(0.55, "Building UI layout…")
-        # Build UI
-        self._apply_styles()
-        self._build_menu()
-        self._build_search_bar()
-
-        _rpt(0.70, "Initializing editor panels…")
-        self._build_main_panels()
-        self._build_side_drawer()
-        self._build_status_bar()
-        self._bind_shortcuts()
-
-        _rpt(0.85, "Applying theme and fonts…")
-        # Sync initial widget fonts & colors with saved preferences
-        self._apply_theme_and_fonts_live(save=False)
-        self._update_empty_state_visibility()
-
-        # Flush config on exit and unhook Win32 WNDPROC cleanly
-        self.protocol("WM_DELETE_WINDOW", self._on_app_exit)
-        self.bind("<Destroy>", self._on_root_destroy)
-
-        _rpt(0.85, "Enabling drag & drop…")
-        # Enable native OS Drag & Drop safely on the outer frame HWND
-        self._init_drag_and_drop()
-
-        # Start periodic poll for background tasks
-        self._search_poll_job = self.after(100, self._process_search_queue)
-        self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
-
-        # Restore saved window geometry and view toggles (Bug #2 / S9c)
-        if hasattr(self, "_saved_geometry") and self._saved_geometry:
-            try:
-                sw = self.winfo_screenwidth()
-                sh = self.winfo_screenheight()
-                safe_geom = sanitize_window_geometry(self._saved_geometry, sw, sh)
-                self.geometry(safe_geom)
-            except Exception:
-                pass
-        if hasattr(self, "_saved_continuous_view") and hasattr(self, "var_continuous_view"):
-            if self._saved_continuous_view:
-                self.var_continuous_view.set(True)
-                self._on_toggle_continuous_view()
-            else:
-                self.var_continuous_view.set(False)
-        if hasattr(self, "_saved_sync_xuat") and hasattr(self, "var_sync_xuat"):
-            self.var_sync_xuat.set(self._saved_sync_xuat)
-
-        _rpt(1.00, "Ready!")
-        self.logger.info("UI / Theme / Config", f"Misora initialized. Config path: {CONFIG_PATH}")
-
-        if splash:
-            splash.close()
-
-        # Reveal the main window instantly (DEP-9 / AGENTS.md §22)
-        self.deiconify()
-
-        self._rpt_done = True
-        self._ui_ready = True
-        # Defer session file restoration to idle loop so startup never hangs (BUG-35)
-        def _deferred_restore() -> None:
-            if not self.winfo_exists() or getattr(self, "_destroyed", False):
-                return
-            if restore_session and getattr(self, "xuat_search_roots", None) and self.xuat_index is None:
-                self._refresh_xuat_index_async()
-            if initial_path and os.path.exists(initial_path):
-                init_p = Path(initial_path)
-                if init_p.is_dir():
-                    try:
-                        self._process_opened_folder(init_p, source_label="Initial Path")
-                    except Exception as exc:
-                        self.logger.error("File I/O", f"Failed opening initial folder '{initial_path}': {exc}")
-                else:
-                    try:
-                        self.open_file(init_p)
-                    except Exception as exc:
-                        self.logger.error("File I/O", f"Failed opening initial file '{initial_path}': {exc}")
-            elif restore_session and hasattr(self, "_saved_opened_files") and self._saved_opened_files:
-                for fp in self._saved_opened_files:
-                    fp_exists = Path(fp).exists() if isinstance(fp, (str, Path)) else False
-                    if fp_exists:
-                        try:
-                            self.open_file(fp)
-                        except Exception as exc:
-                            self.logger.error("File I/O", f"Failed restoring session file '{fp}': {exc}")
-                if hasattr(self, "_saved_active_file") and self._saved_active_file:
-                    act_exists = Path(self._saved_active_file).exists() if isinstance(self._saved_active_file, (str, Path)) else False
-                    if act_exists:
-                        try:
-                            self.open_file(self._saved_active_file)
-                        except Exception as exc:
-                            self.logger.error("File I/O", f"Failed activating session file '{self._saved_active_file}': {exc}")
-
-        self.after_idle(_deferred_restore)
-
-    def get_icon(self, name: str, size: Tuple[int, int] = (18, 18)) -> Optional[tk.PhotoImage]:
-        """Retrieve an illustrated icon PhotoImage bound to this MisoraApp Tk instance."""
-        return get_icon(name, size, master=self)
-
-    def safe_clipboard_get(self) -> str:
-        """Read text from clipboard with retry on TclError and CRLF/CR normalization (AGENTS.md Rule 14)."""
-        for _ in range(5):
-            try:
-                val = self.clipboard_get()
-                return val.replace("\r\n", "\n").replace("\r", "\n")
-            except tk.TclError:
-                time.sleep(0.05)
-            except Exception:
-                break
-        return ""
-
-    def safe_clipboard_set(self, text: str) -> None:
-        """Write text to clipboard with retry on TclError (AGENTS.md Rule 14)."""
-        for _ in range(5):
-            try:
-                self.clipboard_clear()
-                self.clipboard_append(text)
-                self.update_idletasks()
-                return
-            except tk.TclError:
-                time.sleep(0.05)
-            except Exception:
-                break
-
-    # -------------------------------------------------------------------------
-    # Global Exception Hooks & Exit Lifecycle
-    # -------------------------------------------------------------------------
-    def _install_exception_hooks(self) -> None:
-        def _sys_excepthook(exc_type, exc_value, exc_tb):
-            if issubclass(exc_type, KeyboardInterrupt):
-                sys.__excepthook__(exc_type, exc_value, exc_tb)
-                return
-            self.logger.exception("Unhandled Python exception:", exc_value)
-
-        sys.excepthook = _sys_excepthook
-
-    def report_callback_exception(self, exc, val, tb) -> None:  # type: ignore[override]
-        self.logger.exception("Unhandled Tkinter callback exception:", val)
-        try:
-            err_msg = f"Error: {val}"
-            self.set_status(err_msg, is_error=True)
-            self.show_toast(err_msg, duration_ms=4000, is_accent=False, is_error=True, status_bar=False)
-        except Exception:
-            pass
-
-    def _on_app_exit(self) -> None:
-        """Save configuration cleanly on window close and exit (S3).
-
-        Prompts Save/Discard/Cancel per dirty document.
-        Aborts exit if Cancel is chosen or if any save fails.
-        """
-        if not self._flush_active_widget():
-            return
-
-        dirty_paths = [
-            p for p, d in list(self.open_documents.items())
-            if (p == self.current_file_path and self.is_dirty) or d.get("dirty")
-        ]
-        if self.current_file_path and self.is_dirty:
-            cur_p = Path(self.current_file_path).resolve()
-            if cur_p not in [p.resolve() for p in dirty_paths]:
-                dirty_paths.append(cur_p)
-
-        for p in dirty_paths:
-            ans = messagebox.askyesnocancel(
-                "Unsaved Changes",
-                f"'{p.name}' has unsaved changes.\nSave before exiting?",
-                parent=self,
-            )
-            if ans is None:
-                return
-            if ans:
-                if not self._save_document_entry(p):
-                    return
-
-        # Sweep pending after jobs first (BUG-32)
-        try:
-            for job_id in self.tk.call("after", "info"):
-                try:
-                    self.after_cancel(job_id)
-                except Exception:
-                    pass
-        except Exception:
-            pass
-
-        self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
-        self._save_user_prefs(silent=True)
-        self._cleanup_drag_and_drop()
-        self.destroy()
-
-    def _on_root_destroy(self, event: tk.Event) -> None:
-        if event.widget is self:
-            self._destroyed = True
-            try:
-                for job_id in self.tk.call("after", "info"):
-                    try:
-                        self.after_cancel(job_id)
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            if hasattr(self, "_search_poll_job") and self._search_poll_job:
-                try:
-                    self.after_cancel(self._search_poll_job)
-                except Exception:
-                    pass
-                self._search_poll_job = None
-            if hasattr(self, "_mtl_poll_job") and self._mtl_poll_job:
-                try:
-                    self.after_cancel(self._mtl_poll_job)
-                except Exception:
-                    pass
-                self._mtl_poll_job = None
-            if hasattr(self, "_mtl_drawer_poll_id") and self._mtl_drawer_poll_id:
-                try:
-                    self.after_cancel(self._mtl_drawer_poll_id)
-                except Exception:
-                    pass
-                self._mtl_drawer_poll_id = None
-            if hasattr(self, "_xuat_index_cancel") and self._xuat_index_cancel is not None:
-                try:
-                    self._xuat_index_cancel.set()
-                except Exception:
-                    pass
-                self._xuat_index_cancel = None
-            if hasattr(self, "_xuat_index_poll_id") and self._xuat_index_poll_id:
-                try:
-                    self.after_cancel(self._xuat_index_poll_id)
-                except Exception:
-                    pass
-                self._xuat_index_poll_id = None
-            if hasattr(self, "_toast_after_id") and self._toast_after_id:
-                try:
-                    self.after_cancel(self._toast_after_id)
-                except Exception:
-                    pass
-                self._toast_after_id = None
-            if hasattr(self, "_status_after_id") and self._status_after_id:
-                try:
-                    self.after_cancel(self._status_after_id)
-                except Exception:
-                    pass
-                self._status_after_id = None
-            self._cleanup_drag_and_drop()
-
-    def destroy(self) -> None:
-        self._destroyed = True
-        # Sweep all pending Tk after jobs first (BUG-32)
-        try:
-            for job_id in self.tk.call("after", "info"):
-                try:
-                    self.after_cancel(job_id)
-                except Exception:
-                    pass
-        except Exception:
-            pass
-
-        if hasattr(self, "_search_poll_job") and self._search_poll_job:
-            try:
-                self.after_cancel(self._search_poll_job)
-            except Exception:
-                pass
-            self._search_poll_job = None
-        if hasattr(self, "_mtl_poll_job") and self._mtl_poll_job:
-            try:
-                self.after_cancel(self._mtl_poll_job)
-            except Exception:
-                pass
-            self._mtl_poll_job = None
-        if hasattr(self, "_mtl_drawer_poll_id") and self._mtl_drawer_poll_id:
-            try:
-                self.after_cancel(self._mtl_drawer_poll_id)
-            except Exception:
-                pass
-            self._mtl_drawer_poll_id = None
-        if hasattr(self, "_xuat_index_cancel") and self._xuat_index_cancel is not None:
-            try:
-                self._xuat_index_cancel.set()
-            except Exception:
-                pass
-            self._xuat_index_cancel = None
-        if hasattr(self, "_xuat_index_poll_id") and self._xuat_index_poll_id:
-            try:
-                self.after_cancel(self._xuat_index_poll_id)
-            except Exception:
-                pass
-            self._xuat_index_poll_id = None
-        if hasattr(self, "_toast_after_id") and self._toast_after_id:
-            try:
-                self.after_cancel(self._toast_after_id)
-            except Exception:
-                pass
-            self._toast_after_id = None
-        if hasattr(self, "_status_after_id") and self._status_after_id:
-            try:
-                self.after_cancel(self._status_after_id)
-            except Exception:
-                pass
-            self._status_after_id = None
-        if hasattr(self, "_toast_queue"):
-            self._toast_queue.clear()
-        if hasattr(self, "_toast_widget") and self._toast_widget:
-            try:
-                self._toast_widget.destroy()
-            except Exception:
-                pass
-            self._toast_widget = None
-        self._toast_active = False
-
-        for job_attr in ("_cont_resize_job", "_eyedropper_after_id"):
-            if hasattr(self, job_attr):
-                job_id = getattr(self, job_attr)
-                if job_id:
-                    try:
-                        self.after_cancel(job_id)
-                    except Exception:
-                        pass
-                    setattr(self, job_attr, None)
-
-        # S8b-2: Dispose all open document environments and prune icon cache
-        try:
-            for entry in list(getattr(self, "open_documents", {}).values()):
-                if isinstance(entry, dict) and entry.get("env"):
-                    dispose_unity_env(entry["env"])
-            if getattr(self, "current_unity_env", None):
-                dispose_unity_env(self.current_unity_env)
-                self.current_unity_env = None
-            prune_icon_cache(self)
-        except Exception:
-            pass
-
-        self._cleanup_drag_and_drop()
-        try:
-            super().destroy()
-        finally:
-            # Terminate background logger last inside safe try/except (BUG-32)
-            if hasattr(self, "logger") and self.logger:
-                try:
-                    self.logger.close()
-                except Exception:
-                    pass
-
-    # -------------------------------------------------------------------------
-    # Persistent Preferences & Contrast-Safe Theme Helpers (#2 & #13)
-    # -------------------------------------------------------------------------
     def _load_user_prefs(self) -> Dict[str, Any]:
         """Load saved font, theme & debug settings from misora_config.json."""
         merged_theme = dict(DEFAULT_PREFS["theme"])
         merged_debug: Dict[str, Any] = {
-            "console_visible": False,
             "log_to_file": False,
             "level": "Info",
             "categories": {cat: True for cat in LOG_CATEGORIES},
@@ -572,7 +22,17 @@
                 raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     if isinstance(raw.get("dialogue_font_family"), str) and raw["dialogue_font_family"].strip():
-                        prefs["dialogue_font_family"] = raw["dialogue_font_family"].strip()
+                        raw_fam = raw["dialogue_font_family"].strip()
+                        if hasattr(self, "font_manager"):
+                            migrated_fam, was_migrated = self.font_manager.migrate_legacy_font(raw_fam)
+                            prefs["dialogue_font_family"] = migrated_fam
+                            if was_migrated:
+                                self._font_migration_notice = (
+                                    f"Migrated legacy font '{raw_fam}' to '{migrated_fam}'."
+                                )
+                                self.logger.info("UI / Theme / Config", self._font_migration_notice)
+                        else:
+                            prefs["dialogue_font_family"] = raw_fam
                     for k, lo, hi in (
                         ("dialogue_font_size", 8, 28),
                         ("raw_font_size", 7, 22),
@@ -589,8 +49,7 @@
                                 merged_theme[tk_key] = hv.strip().lower()
                     saved_dbg = raw.get("debug")
                     if isinstance(saved_dbg, dict):
-                        if isinstance(saved_dbg.get("console_visible"), bool):
-                            merged_debug["console_visible"] = saved_dbg["console_visible"]
+                        # Legacy console_visible key is tolerated and silently ignored (RM-01)
                         if isinstance(saved_dbg.get("log_to_file"), bool):
                             merged_debug["log_to_file"] = saved_dbg["log_to_file"]
                         if saved_dbg.get("level") in LOG_LEVELS:
@@ -663,6 +122,20 @@
                         if isinstance(val, bool):
                             defaults[eng_name] = val
                     self._mtl_drawer_enabled_engines = defaults
+                raw_xc = raw.get("xuat_cleanup")
+                if isinstance(raw_xc, dict):
+                    if isinstance(raw_xc.get("safety_backup_enabled"), bool):
+                        self.xuat_safety_backup_enabled = raw_xc["safety_backup_enabled"]
+                    arch_dir_str = raw_xc.get("archive_dir")
+                    if isinstance(arch_dir_str, str) and arch_dir_str.strip():
+                        self.xuat_archive_dir = Path(arch_dir_str.strip())
+                    arch_ext_str = raw_xc.get("archive_ext")
+                    if isinstance(arch_ext_str, str) and arch_ext_str.strip():
+                        ext_clean = arch_ext_str.strip()
+                        self.xuat_archive_ext = ext_clean if ext_clean.startswith(".") else "." + ext_clean
+                    arch_strat = raw_xc.get("archive_strategy")
+                    if isinstance(arch_strat, str) and arch_strat in VALID_ARCHIVE_STRATEGIES:
+                        self.xuat_archive_strategy = arch_strat
             except Exception as exc:
                 self.logger.warning("UI / Theme / Config", f"Failed to parse {CONFIG_PATH}: {exc}")
                 try:
@@ -678,11 +151,6 @@
         """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
         try:
             dbg_snapshot = self.logger.get_config_snapshot()
-            dbg_snapshot["console_visible"] = (
-                bool(self.var_console_visible.get())
-                if hasattr(self, "var_console_visible")
-                else self._console_visible
-            )
             self.prefs["debug"] = dbg_snapshot
 
             payload = {
@@ -721,8 +189,22 @@
                 "window_geometry": self.geometry() if hasattr(self, "geometry") else "",
                 "continuous_view": bool(self.var_continuous_view.get()) if hasattr(self, "var_continuous_view") else False,
                 "sync_xuat": bool(self.var_sync_xuat.get()) if hasattr(self, "var_sync_xuat") else True,
-                "show_ngui_ribbon": bool(self.var_show_ngui_ribbon.get()) if hasattr(self, "var_show_ngui_ribbon") else getattr(self, "_saved_show_ngui_ribbon", True),
+                "show_ngui_ribbon": bool(self.var_show_ngui_ribbon.get()) if hasattr(self, "var_show_ngui_ribbon") else getattr(self, "_saved_show_ngui_ribbon", False),
                 "mtl_drawer_enabled_engines": dict(getattr(self, "_mtl_drawer_enabled_engines", {})),
+                "xuat_cleanup": {
+                    "safety_backup_enabled": bool(
+                        self.var_xuat_safety_backup.get()
+                        if hasattr(self, "var_xuat_safety_backup")
+                        else getattr(self, "xuat_safety_backup_enabled", True)
+                    ),
+                    "archive_dir": str(self.xuat_archive_dir) if getattr(self, "xuat_archive_dir", None) else "",
+                    "archive_ext": str(getattr(self, "xuat_archive_ext", DEFAULT_ARCHIVE_EXT) or DEFAULT_ARCHIVE_EXT),
+                    "archive_strategy": (
+                        self.xuat_archive_strategy
+                        if getattr(self, "xuat_archive_strategy", "combined") in VALID_ARCHIVE_STRATEGIES
+                        else "combined"
+                    ),
+                },
             }
             # In-memory serialization before file write ensures DPAPISecurityError never truncates config (BUG-33)
             encoded_payload = json.dumps(payload, indent=2, ensure_ascii=False)
@@ -774,14 +256,64 @@
         setattr(widget, "_misora_role", role)
         return widget
 
+    @property
+    def dialogue_font_family(self) -> str:
+        """Resolved active Tk font family backed by self.prefs."""
+        return self._resolve_active_dialogue_font_parts()[0]
+
+    @dialogue_font_family.setter
+    def dialogue_font_family(self, value: str) -> None:
+        val = str(value).strip() or PRESET_GLOBAL
+        self.prefs["dialogue_font_family"] = val
+        if hasattr(self, "var_font_family") and val in BUILTIN_FONT_PRESETS:
+            self.var_font_family.set(val)
+
+    @property
+    def dialogue_font_size(self) -> int:
+        """Active dialogue font size (pt) backed by self.prefs."""
+        return int(self.prefs.get("dialogue_font_size", 11))
+
+    @dialogue_font_size.setter
+    def dialogue_font_size(self, value: int) -> None:
+        sz = max(8, min(28, int(value)))
+        self.prefs["dialogue_font_size"] = sz
+        if hasattr(self, "var_dlg_font_sz"):
+            self.var_dlg_font_sz.set(sz)
+
+    def _get_available_font_families(self) -> Tuple[str, ...]:
+        try:
+            return tuple(tkfont.families(root=self))
+        except Exception:
+            return ()
+
+    def _resolve_active_dialogue_font_parts(self) -> Tuple[str, Optional[str]]:
+        sel = self.prefs.get("dialogue_font_family", PRESET_GLOBAL)
+        if hasattr(self, "font_manager"):
+            return self.font_manager.resolve_font_parts(sel, available_families=self._get_available_font_families())
+        return (str(sel or "Segoe UI"), None)
+
+    def _get_dialogue_font_tuple(self, size: Optional[int] = None, *styles: str) -> Tuple[Any, ...]:
+        fam, weight = self._resolve_active_dialogue_font_parts()
+        sz = int(size if size is not None else self.dialogue_font_size)
+        style_list: List[str] = []
+        if weight and weight not in styles:
+            style_list.append(weight)
+        for st in styles:
+            if st and st not in style_list:
+                style_list.append(st)
+        if style_list:
+            return (fam, sz, *style_list)
+        return (fam, sz)
+
     def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         """Re-apply current theme colors (with WCAG contrast) and font sizes across all active widgets."""
         THEME.update(self.theme)
         self._apply_styles()
 
         t = self.theme
-        d_fam = self.prefs["dialogue_font_family"]
-        d_sz = int(self.prefs["dialogue_font_size"])
+        d_fam = self.dialogue_font_family
+        d_sz = self.dialogue_font_size
+        d_font_tuple = self._get_dialogue_font_tuple(d_sz)
         r_sz = int(self.prefs["raw_font_size"])
         u_sz = int(self.prefs["ui_font_size"])
 
@@ -862,30 +394,41 @@
                         activeforeground=grn,
                     )
                 elif role == "check_panel":
+                    panel_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], panel_fg)
+                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], t["fg_text"], "#ffffff")
                     w.configure(
                         bg=t["bg_panel"],
-                        fg=panel_fg,
+                        fg=panel_chk_fg,
                         selectcolor=t["bg_dark"],
                         activebackground=t["bg_panel"],
-                        activeforeground=panel_fg,
+                        activeforeground=panel_chk_fg,
+                        disabledforeground=panel_dis_fg,
                         font=("Segoe UI", u_sz),
                     )
                 elif role == "check_accent":
+                    panel_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], panel_fg)
+                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], t["fg_text"], "#ffffff")
+                    accent_chk_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
                     w.configure(
                         bg=t["bg_panel"],
-                        fg=panel_fg,
+                        fg=panel_chk_fg,
                         selectcolor=t["bg_dark"],
                         activebackground=t["bg_panel"],
-                        activeforeground=t["misora_pink"],
+                        activeforeground=accent_chk_fg,
+                        disabledforeground=panel_dis_fg,
                         font=("Segoe UI", max(8, u_sz - 1), "bold"),
                     )
                 elif role == "check_ribbon":
+                    editor_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_editor"], editor_fg)
+                    editor_chk_fg = _ensure_wcag_fg(editor_fg, t["bg_panel"], t["fg_text"], "#ffffff")
+                    ribbon_act_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_editor"], t["fg_text"], "#ffffff")
                     w.configure(
                         bg=t["bg_editor"],
-                        fg=editor_fg,
+                        fg=editor_chk_fg,
                         selectcolor=t["bg_panel"],
                         activebackground=t["bg_editor"],
-                        activeforeground=t["misora_pink"],
+                        activeforeground=ribbon_act_fg,
+                        disabledforeground=editor_dis_fg,
                         font=("Segoe UI", max(8, u_sz - 1), "bold"),
                     )
                 elif role == "entry_editor":
@@ -951,7 +494,14 @@
         gutter_bg = "#e8e8e8" if self._is_light_theme() else "#2d2d30"
         gutter_fg = "#707070" if self._is_light_theme() else "#858585"
         if hasattr(self, "gutter_clean"):
-            self.gutter_clean.configure(bg=gutter_bg, fg=gutter_fg)
+            self.gutter_clean.configure(
+                bg=gutter_bg,
+                fg=gutter_fg,
+                font=d_font_tuple,
+                pady=8,
+                spacing1=3,
+                spacing3=3,
+            )
             self._apply_gutter_overflow_tag(self.gutter_clean)
         if hasattr(self, "gutter_cont"):
             self.gutter_cont.configure(bg=gutter_bg, fg=gutter_fg)
@@ -961,7 +511,7 @@
             self.ruler_cont.configure(bg=gutter_bg)
 
         self.txt_dialogue.configure(
-            font=(d_fam, d_sz),
+            font=d_font_tuple,
             bg=t["bg_editor"],
             fg=editor_fg,
             insertbackground=t["misora_pink"],
@@ -974,9 +524,10 @@
         self._configure_editor_rich_tags(self.txt_dialogue, d_fam, d_sz)
         self._apply_overflow_highlights(self.txt_dialogue)
         self._redraw_pixel_rulers()
+        self._update_char_overflow_indicator()
 
         self.txt_continuous.configure(
-            font=(d_fam, d_sz),
+            font=d_font_tuple,
             bg=t["bg_editor"],
             fg=editor_fg,
             insertbackground=t["misora_pink"],
@@ -986,9 +537,61 @@
             bd=1,
             relief="solid",
         )
+        if hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+            self.cont_canvas.configure(bg=t["bg_panel"])
+        if hasattr(self, "txt_all_script"):
+            self.txt_all_script.configure(
+                font=d_font_tuple,
+                bg=t["bg_panel"],
+                fg=editor_fg,
+                selectbackground=t["highlight_bg"],
+                selectforeground=hl_fg,
+            )
+            self._configure_editor_rich_tags(self.txt_all_script, d_fam, d_sz)
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() and self.current_doc:
+            self._render_continuous_view()
+        if hasattr(self, "_update_bottom_tab_styles"):
+            self._update_bottom_tab_styles()
+        if hasattr(self, "qe_body_wrap") and self.qe_body_wrap.winfo_exists():
+            self.qe_body_wrap.configure(bg=t["bg_panel"])
+        if hasattr(self, "lbl_qe_segs_badge") and self.lbl_qe_segs_badge.winfo_exists():
+            self.lbl_qe_segs_badge.configure(
+                font=("Segoe UI", max(8, u_sz - 1), "bold"),
+                fg=t["fg_muted"],
+                bg=t["bg_panel"],
+            )
+        if hasattr(self, "lbl_qe_placeholder") and self.lbl_qe_placeholder.winfo_exists():
+            self.lbl_qe_placeholder.configure(
+                font=("Segoe UI", u_sz),
+                fg=t["fg_muted"],
+                bg=t["bg_panel"],
+            )
+        if hasattr(self, "txt_quick_edit") and self.txt_quick_edit.winfo_exists():
+            self.txt_quick_edit.configure(
+                font=d_font_tuple,
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+                selectbackground=t["highlight_bg"],
+                selectforeground=hl_fg,
+            )
+        if hasattr(self, "_qe_seg_widgets"):
+            for qw in self._qe_seg_widgets:
+                try:
+                    if qw is not getattr(self, "txt_quick_edit", None) and qw.winfo_exists():
+                        qw.configure(
+                            font=d_font_tuple,
+                            bg=t["bg_editor"],
+                            fg=editor_fg,
+                            insertbackground=t["misora_pink"],
+                            selectbackground=t["highlight_bg"],
+                            selectforeground=hl_fg,
+                        )
+                except Exception:
+                    pass
         if hasattr(self, "txt_box0_summary"):
             self.txt_box0_summary.configure(
-                font=(d_fam, d_sz),
+                font=d_font_tuple,
                 bg=t["bg_editor"],
                 fg=editor_fg,
                 insertbackground=t["misora_pink"],
@@ -1001,14 +604,14 @@
             self._configure_editor_rich_tags(self.txt_box0_summary, d_fam, d_sz)
         if hasattr(self, "entry_box0_title"):
             self.entry_box0_title.configure(
-                font=(d_fam, d_sz),
+                font=d_font_tuple,
                 bg=t["bg_editor"],
                 fg=editor_fg,
                 insertbackground=t["misora_pink"],
             )
         if hasattr(self, "entry_box0_subtitle"):
             self.entry_box0_subtitle.configure(
-                font=(d_fam, d_sz),
+                font=d_font_tuple,
                 bg=t["bg_editor"],
                 fg=editor_fg,
                 insertbackground=t["misora_pink"],
@@ -1475,4 +1078,391 @@
                 if not ok:
                     return False
         return True
+
+    def _on_dnd_settings_dialog(self) -> None:
+        """Dialog to configure Drag & Drop safety thresholds and filters."""
+        t = self.theme
+        dlg = tk.Toplevel(self)
+        dlg.title("Drag & Drop Safety Settings")
+        dlg.geometry("480x280")
+        dlg.minsize(440, 240)
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.configure(bg=t["bg_panel"])
+
+        fg_panel = best_contrast_fg(t["bg_panel"])
+        fg_editor = best_contrast_fg(t["bg_editor"])
+
+        content = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=16)
+        content.pack(fill="both", expand=True)
+
+        tk.Label(
+            content,
+            text="Drag & Drop Safety Settings",
+            font=("Segoe UI", 11, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="w", pady=(0, 10))
+
+        var_filter = tk.BooleanVar(master=dlg, value=getattr(self, "dnd_filter_binary", True))
+        cb = tk.Checkbutton(
+            content,
+            text="Filter out binary files (.exe, .dll, images, media, archives) on drop",
+            variable=var_filter,
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+        )
+        cb.pack(anchor="w", pady=(0, 10))
+
+        # Row 1: Batch threshold
+        r1 = tk.Frame(content, bg=t["bg_panel"])
+        r1.pack(fill="x", pady=4)
+        tk.Label(r1, text="Batch prompt threshold (files):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=28, anchor="w").pack(side="left")
+        var_batch = tk.StringVar(master=dlg, value=str(getattr(self, "dnd_batch_threshold", 10)))
+        ent_batch = tk.Entry(r1, textvariable=var_batch, width=8, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+        ent_batch.pack(side="left", padx=4)
+        tk.Label(r1, text="(0 = never prompt)", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left", padx=4)
+
+        # Row 2: Size threshold
+        r2 = tk.Frame(content, bg=t["bg_panel"])
+        r2.pack(fill="x", pady=4)
+        tk.Label(r2, text="Large file threshold (MB):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=28, anchor="w").pack(side="left")
+        var_size = tk.StringVar(master=dlg, value=str(getattr(self, "dnd_size_threshold_mb", 25.0)))
+        ent_size = tk.Entry(r2, textvariable=var_size, width=8, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+        ent_size.pack(side="left", padx=4)
+        tk.Label(r2, text="(0 = never prompt)", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left", padx=4)
+
+        # Bottom buttons
+        btn_bar = tk.Frame(dlg, bg=t["bg_panel"], padx=18, pady=12)
+        btn_bar.pack(fill="x", side="bottom")
+
+        def _safe_close(_e: Optional[tk.Event] = None):
+            safe_grab_release(dlg)
+            dlg.destroy()
+
+        def _save():
+            try:
+                b_val = max(0, int(var_batch.get().strip()))
+            except ValueError:
+                b_val = 10
+            try:
+                s_val = max(0.0, float(var_size.get().strip()))
+            except ValueError:
+                s_val = 25.0
+            self.dnd_batch_threshold = b_val
+            self.dnd_size_threshold_mb = s_val
+            self.dnd_filter_binary = bool(var_filter.get())
+            self._save_user_prefs(silent=True)
+            self.lbl_status.config(text="Drag & Drop safety settings saved.")
+            safe_grab_release(dlg)
+            dlg.destroy()
+            messagebox.showinfo(
+                "Settings Saved",
+                "Drag & Drop safety settings have been saved.",
+                parent=self,
+            )
+
+        dlg.protocol("WM_DELETE_WINDOW", _safe_close)
+        dlg.bind("<Escape>", _safe_close)
+        ttk.Button(btn_bar, text="Save Settings", style="Accent.TButton", command=_save).pack(side="left", padx=(0, 6))
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=_safe_close).pack(side="left")
+
+    def _handle_dropped_paths(self, paths: List[Path]) -> None:
+        """Process files or folders dropped onto the Misora window safely."""
+        self._dnd_in_progress = False  # reset early so crashes don't lock DnD
+        try:
+            if not paths:
+                return
+            self.logger.info("Drag & Drop", f"Received {len(paths)} dropped item(s): {[str(p) for p in paths]}")
+
+            known_binary_exts = {
+                ".exe", ".dll", ".so", ".dylib", ".bin", ".dat",
+                ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tga",
+                ".zip", ".7z", ".rar", ".tar", ".gz", ".bz2",
+                ".db", ".sqlite", ".db3",
+                ".mp3", ".wav", ".ogg", ".flac", ".aac",
+                ".mp4", ".mkv", ".avi", ".mov", ".usm",
+                ".pdf", ".doc", ".docx", ".xls", ".xlsx"
+            }
+
+            files = [p for p in paths if p.is_file()]
+            dirs = [p for p in paths if p.is_dir()]
+
+            # Guard: check for completely empty files (0 bytes)
+            if files:
+                empty_files = [f for f in files if f.stat().st_size == 0]
+                if empty_files and len(empty_files) == len(files):
+                    self.lbl_status.config(text="Dropped file(s) are empty (0 bytes). Scope and documents unchanged.")
+                    messagebox.showwarning(
+                        "Empty File(s)",
+                        f"The dropped file(s) are completely empty (0 bytes).\n\n"
+                        f"No files were opened, and search/project scopes were left unchanged.",
+                        parent=self
+                    )
+                    return
+
+            # 1. Process dropped files
+            if files:
+                misora_files = [f for f in files if f.suffix.lower() == MISORA_WORKSPACE_EXT and f.stat().st_size > 0]
+                regular_files = [f for f in files if f.suffix.lower() != MISORA_WORKSPACE_EXT]
+                if misora_files:
+                    self.open_project(misora_files[0])
+                files = regular_files
+
+            if files:
+                filter_bin = getattr(self, "dnd_filter_binary", True)
+                if filter_bin:
+                    to_open = [f for f in files if f.suffix.lower() not in known_binary_exts and f.stat().st_size > 0]
+                    skipped = [f for f in files if f.suffix.lower() in known_binary_exts or f.stat().st_size == 0]
+                else:
+                    to_open = [f for f in files if f.stat().st_size > 0]
+                    skipped = [f for f in files if f.stat().st_size == 0]
+
+                if skipped and not to_open:
+                    self.lbl_status.config(
+                        text=f"Skipped {len(skipped)} binary/unsupported file(s). Use 'File -> Force Open Any File...' to override."
+                    )
+                    self.logger.warning("Drag & Drop", f"Skipped binary/empty files: {[f.name for f in skipped]}")
+                elif to_open:
+                    if self._check_batch_safety(to_open):
+                        opened = 0
+                        for f in to_open:
+                            try:
+                                self.open_file(f)
+                                opened += 1
+                            except Exception as exc:  # noqa: BLE001
+                                self.logger.error("Drag & Drop", f"Could not open {f.name}: {exc}")
+                        msg = f"Opened {opened} file(s) via drag & drop."
+                        if skipped:
+                            msg += f" ({len(skipped)} binary file(s) skipped)"
+                        self.lbl_status.config(text=msg)
+                    else:
+                        self.lbl_status.config(text="File drop cancelled by user.")
+
+            # 2. Process dropped folder(s)
+            if dirs:
+                if len(dirs) > 1:
+                    extra_count = len(dirs) - 1
+                    extra_names = ", ".join(f"'{d.name}'" for d in dirs[1:4])
+                    if extra_count > 3:
+                        extra_names += f" and {extra_count - 3} more"
+                    warn_msg = f"Multiple folders dropped ({len(dirs)}). Opened first folder '{dirs[0].name}'; remaining {extra_count} folder(s) ignored."
+                    self.lbl_status.config(text=warn_msg)
+                    self.show_toast(f"⚠ Only 1 folder opened. {extra_count} ignored: {extra_names}")
+                    self.logger.warning("Drag & Drop", warn_msg)
+                self._process_opened_folder(dirs[0], source_label="Drag & Drop")
+        except Exception as exc:
+            self.logger.exception("Error while handling dropped path(s):", exc)
+            messagebox.showerror("Drag & Drop Error", f"Failed to open dropped item:\n{exc}")
+        finally:
+            self._dnd_in_progress = False
+
+    def _process_opened_folder(self, folder: Path, source_label: str = "Folder") -> None:
+        """Handle opening a folder with consistent multi-file prompt, batch safety, and scope assignment."""
+        folder = Path(folder).resolve()
+        try:
+            story_files = (
+                sorted(folder.glob("*.unity3d")) +
+                sorted(folder.glob("*.asset")) +
+                sorted(folder.glob("*.txt"))
+            )
+        except (OSError, PermissionError) as scan_err:
+            self.logger.error(source_label, f"Error scanning folder '{folder}': {scan_err}")
+            messagebox.showerror("Folder Access Error", f"Could not access folder '{folder.name}':\n{scan_err}", parent=self)
+            return
+
+        if not story_files:
+            if source_label == "Drag & Drop":
+                self.lbl_status.config(
+                    text=f"Dropped folder '{folder.name}' contains no story files (.unity3d/.asset/.txt). Scope unchanged."
+                )
+                self.show_toast(f"No story files in: {folder.name}")
+                messagebox.showwarning(
+                    "No Story Files Found",
+                    f"Folder '{folder.name}' contains no Princess Connect story files (.unity3d, .asset, .txt).\n\n"
+                    f"Search and project scopes were left completely unchanged.",
+                    parent=self
+                )
+                return
+
+            ans = True
+            if source_label not in ("Test", "unittest"):
+                ans = messagebox.askyesno(
+                    "Set Search Scope",
+                    f"No story files (.unity3d, .asset, .txt) were found in '{folder.name}'.\n\n"
+                    f"Do you want to set your search scope to this folder anyway?",
+                    parent=self,
+                    default=messagebox.NO
+                )
+            if ans:
+                self.selected_search_folder = folder
+                self.last_opened_dir = folder
+                self.folder_path_var.set(str(folder))
+                self.scope_var.set("folder")
+                self._sync_scope_widgets()
+                self._save_user_prefs(silent=True)
+                self.lbl_status.config(text=f"Search scope set to folder: '{folder.name}' (no story files found to open)")
+                self.show_toast(f"Search folder set to: {folder.name}")
+            return
+
+        self.last_opened_dir = folder
+        if len(story_files) == 1:
+            try:
+                self.open_file(story_files[0])
+                self.scope_var.set("current")
+                self._sync_scope_widgets()
+                self._save_user_prefs(silent=True)
+                self.lbl_status.config(
+                    text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File(s)."
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.logger.error(source_label, f"Could not open {story_files[0].name}: {exc}")
+        else:
+            ans = messagebox.askyesnocancel(
+                "Open Folder Story Files",
+                f"Found {len(story_files)} story file(s) in folder '{folder.name}'.\n\n"
+                f"  Yes    – Open all {len(story_files)} files as editor tabs\n"
+                f"  No     – Set search scope to this folder only (open nothing)\n"
+                f"  Cancel – Abort: do nothing, keep current state",
+                default=messagebox.YES,
+            )
+            if ans is True:
+                if self._check_batch_safety(story_files):
+                    opened = 0
+                    for sf in story_files:
+                        try:
+                            self.open_file(sf)
+                            opened += 1
+                        except Exception as exc:  # noqa: BLE001
+                            self.logger.error(source_label, f"Could not open {sf.name}: {exc}")
+                    # When all files are opened into tabs, switch scope to Current File(s)
+                    self.scope_var.set("current")
+                    self._sync_scope_widgets()
+                    self._save_user_prefs(silent=True)
+                    self.lbl_status.config(
+                        text=f"Opened {opened} file(s) into tabs. Search scope set to Current File(s)."
+                    )
+                else:
+                    self.lbl_status.config(text=f"{source_label} cancelled by user.")
+            elif ans is False:
+                # "No" = Set search scope to this folder only (open nothing)
+                self.selected_search_folder = folder
+                self.folder_path_var.set(str(folder))
+                self.scope_var.set("folder")
+                self._sync_scope_widgets()
+                self._save_user_prefs(silent=True)
+                self.lbl_status.config(
+                    text=f"Search scope set to folder: '{folder.name}' ({len(story_files)} story file(s) found). No files opened."
+                )
+                self.show_toast(f"Search folder set to: {folder.name}")
+            else:
+                # "Cancel" = Abort: do nothing, touch nothing!
+                self.lbl_status.config(text=f"{source_label} cancelled. No changes made.")
+
+    # -------------------------------------------------------------------------
+    # Environment & WCAG Contrast-Safe ttk Styling (#13, #4, #7)
+    # -------------------------------------------------------------------------
+    def _set_project_folder(self, folder: Union[str, Path]) -> None:
+        """Central setter for project_folder; replaces XUAT search roots cleanly (Rule 1)."""
+        p = Path(folder)
+        self.project_folder = p
+        self.bepinex_project_folder = p
+        xuat_dir = self._resolve_xuat_text_root(p)
+        self.xuat_search_roots = [xuat_dir] if (xuat_dir and xuat_dir.exists()) else []
+        if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
+            self._refresh_xuat_index_async()
+
+    def _resolve_xuat_text_root(self, proj_dir: Optional[Path]) -> Optional[Path]:
+        """Resolve XUAT text root strictly to Translation\\en\\Text (or Text)."""
+        if not proj_dir:
+            return None
+        candidates = [
+            proj_dir / "src" / "BepInEx" / "Translation" / "en" / "Text",
+            proj_dir / "BepInEx" / "Translation" / "en" / "Text",
+            proj_dir / "Translation" / "en" / "Text",
+            proj_dir / "Text",
+        ]
+        for c in candidates:
+            if c.is_dir():
+                return c
+        return proj_dir if proj_dir.is_dir() else None
+
+    def _resolve_project_search_roots(self, proj_dir: Optional[Path]) -> List[Path]:
+        """
+        Resolve Project Search cleanly into explicit bounded (Text, RedirectedResources) directories.
+        Uses OR condition so if only Text exists, it returns [Text] without falling through to [proj_dir].
+        CRITICAL INVARIANT: Strictly excludes BepInEx/plugins/ and BepInEx/config/.
+        """
+        if not proj_dir or not Path(proj_dir).exists():
+            return []
+        p = Path(proj_dir)
+
+        # Check candidate locations for Text and RedirectedResources (OR condition per Guard 1)
+        sub_bases = [
+            p / "BepInEx" / "Translation" / "en",
+            p / "Translation" / "en",
+            p,
+        ]
+        for base in sub_bases:
+            if base.is_dir():
+                t_dir = base / "Text"
+                r_dir = base / "RedirectedResources"
+                roots = []
+                if t_dir.is_dir():
+                    roots.append(t_dir)
+                if r_dir.is_dir():
+                    roots.append(r_dir)
+                if roots:
+                    return roots
+
+        # If base is itself Text or RedirectedResources
+        if p.name.lower() in ("text", "redirectedresources") and p.is_dir():
+            return [p]
+
+        # Plain directory without BepInEx structure: return p, but never plugins or config
+        if p.is_dir() and p.name.lower() not in ("plugins", "config"):
+            return [p]
+        return []
+
+    def _detect_environment(self) -> None:
+        """Auto-detect Priconne mod/translation project roots (BepInEx, MelonLoader, XUAT) and Notepad++."""
+        candidates = [
+            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx\Translation\en"),
+            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx"),
+        ]
+        active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if active_proj and active_proj.exists():
+            candidates.insert(0, active_proj)
+
+        found_proj = None
+        for c in candidates:
+            if c.exists():
+                found_proj = c
+                break
+
+        # If user has not explicitly configured project_folder, adopt the detected mod root
+        if not getattr(self, "project_folder", None) and found_proj:
+            self._set_project_folder(found_proj)
+        elif getattr(self, "project_folder", None):
+            self._set_project_folder(self.project_folder)
+
+        # Auto-detect Notepad++ if not already set
+        if not self.notepadpp_path or not Path(self.notepadpp_path).exists():
+            for npp_dir in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+                candidate = Path(npp_dir) / "Notepad++" / "notepad++.exe"
+                if candidate.is_file():
+                    self.notepadpp_path = candidate
+                    break
+
+    def _get_backup_dir(self) -> Path:
+        """Return user-configured backup folder, defaulting to SCRIPT_DIR / 'backups'."""
+        if self.backup_folder:
+            p = Path(self.backup_folder)
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        default_bak = SCRIPT_DIR / "backups"
+        default_bak.mkdir(parents=True, exist_ok=True)
+        return default_bak
 

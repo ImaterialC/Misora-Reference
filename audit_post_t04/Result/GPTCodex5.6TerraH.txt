@@ -1,0 +1,143 @@
+Read-only audit completed against `main @ 8affb7c53b6af6047ace423c7e4d830a978eb644` (`v1.4.15`). No files changed and no tests were run.
+
+### Findings
+
+**[SCAN-001] All Script navigation passes the new box as both old and new active card**
+
+- **Wave & severity:** Wave 2 — P2. High reachability in All Script keyboard/button navigation; visual-state corruption is recoverable by rebuilding/switching view.
+- **Evidence:** `CONFIRMED + SOURCE-OBSERVED`
+- **Location:** `misora.py:13394-13414` (`on_next_box`); `misora.py:12458-12486` (`_focus_continuous_box`)
+- **Verbatim snippets:**
+
+```python
+if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
+    self.current_box_idx += 1
+    if self.var_continuous_view.get():
+        self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+```
+
+```python
+total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
+old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+if box_idx == -1:
+    self.is_box0_active = True
+    target_idx = -1
+else:
+    self.is_box0_active = False
+    self.current_box_idx = max(0, min(box_idx, total - 1)) if total > 0 else 0
+```
+
+- **Failure mechanism & probe:** `on_next_box()` and `on_prev_box()` mutate `current_box_idx` before calling `_focus_continuous_box()`. That method then captures the already-mutated value as `old_idx`; `_set_as_active_card(old_idx, target_idx)` consequently does not de-style the previously active card. Repeat Next/Prev in All Script with Select Box and Pin off; prior cards retain `highlight_bg` purple styling. This confirms the documented T-03 root cause is navigation-state ordering, not `_selected_boxes`.
+
+**[SCAN-002] Replace All silently excludes files whose scan raises**
+
+- **Wave & severity:** Wave 1 — P2. A multi-file replacement can complete without operating on every selected candidate; recoverable only by manually discovering and rerunning the missed file.
+- **Evidence:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:15389-15421` (`on_replace_all`)
+- **Verbatim snippet:**
+
+```python
+for cf in candidate_files:
+    try:
+        if cf.suffix.lower() in (".unity3d", ".asset"):
+            bundle_env = None
+            try:
+                b_doc, bundle_env, _, _ = load_bundle_story(cf)
+```
+
+```python
+    except Exception:
+        pass
+
+if not matching_files:
+    messagebox.showinfo("Replace All", f"No matches for '{find_text}' found across {len(candidate_files)} files.")
+```
+
+- **Failure mechanism & probe:** A malformed/unreadable text file or bundle that raises during decoding/loading is omitted without a log, warning, or skipped-file count. The confirmation count can therefore understate the requested scope. Probe with two candidate files, mock `read_text_file_strictly()` or `load_bundle_story()` to raise for one, and verify Replace All proceeds for the other without reporting the skipped path.
+
+**[SCAN-003] Tk-variable lifetime remains an unmitigated monolithic-test teardown risk**
+
+- **Wave & severity:** Wave 0 — P2 for test/CI reliability; not established as an end-user runtime crash.
+- **Evidence:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:2720-2741` (`MisoraApp.destroy`); `tests/test_s8b2_memory_guards.py:71-83`
+- **Verbatim snippets:**
+
+```python
+def destroy(self) -> None:
+    self._destroyed = True
+    self.search_cancel_flag = True
+    if hasattr(self, "_search_cancel_event") and self._search_cancel_event is not None:
+        try:
+            self._search_cancel_event.set()
+```
+
+```python
+def tearDown(self):
+    try:
+        self.app.destroy()
+    except Exception:
+        pass
+    clear_icon_cache()
+```
+
+- **Failure mechanism & probe:** teardown cancels jobs and eventually calls `super().destroy()`, but does not release the numerous `tk.Variable` references held on the app before Tcl interpreter destruction. Test instances retain `self.app` through `tearDown`; later GC can invoke `Variable.__del__` after Tcl is gone, matching the recorded `Variable.__del__` / `Tcl_AsyncDelete` watch. Probe only with the recorded monolithic discovery run; do not treat this as current deterministic failure until reproduced.
+
+**[SCAN-004] Half-screen width has no responsive action-bar fallback**
+
+- **Wave & severity:** Wave 2 — P2. Confirmed usability clipping at snapped width; no data-integrity effect.
+- **Evidence:** `SOURCE-OBSERVED + NEEDS-REPRO`
+- **Location:** `misora.py:2121-2124` (`MisoraApp.__init__`); `misora.py:9111-9128` (action bar)
+- **Verbatim snippets:**
+
+```python
+self.title("Misora: Story Editor")
+self.geometry("1280x820")
+self.minsize(980, 620)
+# Use super().withdraw() internally so initial splash hiding never flips _caller_withdrew (Q-05)
+```
+
+```python
+self.btn_revert = ttk.Button(action_bar, text=" Revert Box", image=self.ico_revert, compound="left", style="TButton", command=self.on_revert_box)
+self.btn_revert.pack(side="right", padx=4)
+
+self.ico_save = self.get_icon("save", (15, 15))
+self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
+self.btn_save.pack(side="right", padx=4)
+```
+
+- **Failure mechanism & probe:** a snapped 960px half-screen is below the 980px minimum, while the action bar keeps a long Save button, Revert button, XUAT checkbox, and status label in one non-wrapping packed row. Snap at 1920×1080, leave the left dock open, and inspect the action row at 100% and 125% DPI.
+
+### Wave 3 — verified-unreferenced inventory
+
+Repository-wide exact-symbol searches covered production code, tests, Tk `command=`, `.bind`, `.after`, `.protocol`, `getattr`, and `hasattr` use. No public top-level production function was unreferenced. These 12 requested candidates have no in-repository caller/callback beyond their declaration, so they are `VERIFIED-UNREFERENCED` in this pinned tree.
+
+| Location | Symbol | Assessment |
+|---|---|---|
+| `core/xuat_cleanup.py:110-111` | `CleanupAnalysis.selected_candidates` | Harmless convenience accessor. |
+| `core/font_manager.py:223-230` | `FontManager.resolve_font_family` | Harmless wrapper around live `resolve_font_parts`. |
+| `core/xunity_sync.py:188-190` | `XUnitySyncManager.clear_jp_keys` | Unused destructive cache-reset API; misleading future surface. |
+| `misora.py:1626-1627` | `_ReplaceRowProxy.winfo_viewable` | Unused compatibility proxy method. |
+| `misora.py:10632-10638` | `_copy_single_card_dialogue` | Legacy per-card clipboard helper. |
+| `misora.py:10640-10650` | `_card_shortcut_wrap` | Legacy editable-card NGUI helper. |
+| `misora.py:10681-10687` | `_on_cont_mousewheel` | Legacy non-virtualized continuous-canvas handler. |
+| `misora.py:10689-10696` | `_resize_cont_canvas` | Legacy non-virtualized canvas-resize handler. |
+| `misora.py:12514-12516` | `_nearest_continuous_box_to_index` | Unused compatibility shim. |
+| `misora.py:16906-16908` | `on_open_bepinex_folder` | Unwired legacy alias. |
+| `misora.py:20768-20780` | `ImportFromXUATDialog._build_section_header` | Superseded by group-header builder. |
+| `misora.py:21424-21425` | `ImportFromXUATDialog._select_candidate` | Superseded wrapper around `_select_section_candidate`. |
+
+Minimal verification for each is an exact-symbol repository search at `8affb7c5`; a future removal decision would still require a dedicated runtime callback regression pass.
+
+| ID | Severity | Result |
+|---|---:|---|
+| SCAN-001 | P2 | T-03 root cause source-verified |
+| SCAN-002 | P2 | Silent Replace All partial-scan risk |
+| SCAN-003 | P2 | Existing Tcl teardown watch remains unresolved |
+| SCAN-004 | P2 | T-08b layout mechanism source-observed |
+| Wave 3 | Low | 12 requested methods verified unreferenced |
+
+### Verification boundary
+
+Read directly from the pinned commit using `git show`, primarily `misora.py` lifecycle, navigation, card-pool, geometry, Replace All, save, undo, XUAT-dialog, worker, and action-bar ranges; `core/font_manager.py:180-241`, `core/xunity_sync.py:100-220`, `core/xuat_cleanup.py:80-112,705-1046`; and the two Tk test setup/teardown bases.
+
+I did not run tests, instantiate Tk, inspect `docs/archive/`, or claim runtime reproduction. The checked-in symbol index was used only as a locator: its embedded source revision is `02de57f…`, so pinned `8affb7c5` source—not the index—was treated as evidence.

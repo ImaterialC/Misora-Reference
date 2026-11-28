@@ -1,121 +1,19 @@
-# misora.py PART 12/12 | ORIG L16053-L17315/17315 | SHA:ec4d9bfc8ec6
-# SYMS: L16053:ImportFromXUATDialog._on_apply_import, L16153:ImportFromXUATDialog._on_close, L16176:class MTLSettingsDialog, L16178:MTLSettingsDialog.__init__, L16338:MTLSettingsDialog._on_cancel, L16342:MTLSettingsDialog._open_ai_prompt, L16345:MTLSettingsDialog._get_draft_config, L16366:MTLSettingsDialog._on_test_connection, L16384:MTLSettingsDialog._schedule_poll, L16394:MTLSettingsDialog._poll_worker_queue, L16414:MTLSettingsDialog._on_close, L16425:MTLSettingsDialog._on_save, L16447:class AIPromptSettingsDialog, L16449:AIPromptSettingsDialog.__init__, L16549:AIPromptSettingsDialog._on_cancel, L16553:AIPromptSettingsDialog._reset_default, L16557:AIPromptSettingsDialog._copy_prompt_now, L16561:AIPromptSettingsDialog._apply_settings_to_app, L16567:AIPromptSettingsDialog._save_and_close, L16579:class TranslatorAssistantDialog, L16584:TranslatorAssistantDialog.__init__, L16715:TranslatorAssistantDialog._toggle_pin_top, L16722:TranslatorAssistantDialog._schedule_poll, L16732:TranslatorAssistantDialog._poll_worker_queue, L16803:TranslatorAssistantDialog._on_close, L16815:TranslatorAssistantDialog._on_engine_change, L16819:TranslatorAssistantDialog.refresh_box, L16847:TranslatorAssistantDialog._on_prev, L16851:TranslatorAssistantDialog._on_next, L16855:TranslatorAssistantDialog._on_translate, L16898:TranslatorAssistantDialog._on_fetch_all, L16962:TranslatorAssistantDialog._use_comp_text, L16966:TranslatorAssistantDialog._on_apply, L17009:TranslatorAssistantDialog._on_apply_and_next, L17013:TranslatorAssistantDialog._on_copy, L17021:class BatchTranslateDialog, L17023:BatchTranslateDialog.__init__, L17095:BatchTranslateDialog._end_undo_batch, L17104:BatchTranslateDialog._schedule_poll, L17114:BatchTranslateDialog._on_close, L17136:BatchTranslateDialog._start_batch, L17220:BatchTranslateDialog._poll_worker_queue, L17292:def main
-
-    def _on_apply_import(self) -> bool:
-        """Show Pre-Apply summary prompt and apply unlocked, non-skipped boxes in ONE Undo batch."""
-        doc = self.app.current_doc
-        if not doc or not doc.boxes:
-            return False
-
-        translate_speakers = bool(self.var_translate_speakers.get())
-        to_import_nums: List[int] = []
-        lock_skipped_nums: List[int] = []
-        user_skipped_nums: List[int] = []
-        missing_count = 0
-        plan: List[Tuple[int, Any, str, str]] = []
-
-        for row in self._rows:
-            b_idx = row["box_idx"]
-            b_num = b_idx + 1
-            if self.app.is_box_locked(b_idx) or row["is_locked"]:
-                lock_skipped_nums.append(b_num)
-                continue
-            if row["var_skip"].get():
-                user_skipped_nums.append(b_num)
-                continue
-            cands = row["candidates"]
-            if not cands:
-                missing_count += 1
-                continue
-            box = doc.boxes[b_idx]
-            new_tx = cands[row["cand_idx"]].value
-            new_sp = box.speaker
-            if translate_speakers and b_idx in self._speaker_matches and box.kind == "print":
-                new_sp = self._speaker_matches[b_idx]
-            to_import_nums.append(b_num)
-            plan.append((b_idx, row["box_uid"], new_sp, new_tx))
-
-        prompt = (
-            "Confirm XUAT Import Summary:\n\n"
-            f"1. Boxes to import ({len(to_import_nums)}): {self._format_box_list(to_import_nums)}\n"
-            f"2. Skipped — Translation Lock (🔒) ({len(lock_skipped_nums)}): {self._format_box_list(lock_skipped_nums)}\n"
-            f"3. Skipped — User Skip ({len(user_skipped_nums)}): {self._format_box_list(user_skipped_nums)}\n"
-            f"4. Missing / Untranslated: {missing_count} box(es)\n\n"
-            "Proceed with importing these translations?"
-        )
-        if not messagebox.askyesno("Confirm XUAT Import", prompt, parent=self):
-            return False
-
-        if not plan:
-            self.app.show_toast("No eligible boxes to import.")
-            return False
-
-        self.app._commit_widget_edit()
-
-        applied_count = 0
-        self.app.undo_journal.begin_batch("Import from XUAT")
-        try:
-            for b_idx, b_uid, new_sp, new_tx in plan:
-                if not (0 <= b_idx < len(doc.boxes)):
-                    continue
-                if self.app.is_box_locked(b_idx):
-                    continue
-                old_box = doc.boxes[b_idx]
-                old_sp = old_box.speaker
-                old_tx = old_box.clean_text
-                if new_sp == old_sp and new_tx == old_tx:
-                    continue
-                old_segs = [s.text for s in old_box.segs]
-                # Mutate AST first (BUG-13)
-                doc.inject_box(b_idx, new_sp, new_tx)
-                new_segs = [s.text for s in doc.boxes[b_idx].segs]
-                self.app.undo_journal.record(
-                    BoxEditDelta(
-                        box_index=b_idx,
-                        old_speaker=old_sp,
-                        new_speaker=new_sp,
-                        old_text=old_tx,
-                        new_text=new_tx,
-                        file_path=str(self.app.current_file_path) if self.app.current_file_path else "",
-                        box_uid=b_uid,
-                        source="xuat_import",
-                        old_seg_texts=old_segs,
-                        new_seg_texts=new_segs,
-                    )
-                )
-                self.app._modified_boxes.add(b_idx)
-                if b_uid is not None and hasattr(self.app, "_modified_box_uids"):
-                    self.app._modified_box_uids.add(b_uid)
-                applied_count += 1
-        finally:
-            self.app.undo_journal.end_batch()
-
-        if applied_count > 0:
-            self.app._mark_document_dirty(self.app.current_file_path)
-            self.app._dirty_state_changed()
-            self.app._update_views()
-            self.app.show_toast(f"✓ Imported XUAT translations for {applied_count} box(es)")
-        else:
-            self.app.show_toast("No changes were applied from XUAT.")
-
-        self._on_close()
-        return applied_count > 0
+# misora.py PART 17/17 | ORIG L22839-L24004/24004 | SHA:cae07e6eef41
+# SYMS: L22839:XuatCleanupDialog._on_close, L22860:class MTLSettingsDialog, L22862:MTLSettingsDialog.__init__, L23022:MTLSettingsDialog._on_cancel, L23026:MTLSettingsDialog._open_ai_prompt, L23029:MTLSettingsDialog._get_draft_config, L23050:MTLSettingsDialog._on_test_connection, L23068:MTLSettingsDialog._schedule_poll, L23078:MTLSettingsDialog._poll_worker_queue, L23098:MTLSettingsDialog._on_close, L23109:MTLSettingsDialog._on_save, L23134:class AIPromptSettingsDialog, L23136:AIPromptSettingsDialog.__init__, L23236:AIPromptSettingsDialog._on_cancel, L23240:AIPromptSettingsDialog._reset_default, L23244:AIPromptSettingsDialog._copy_prompt_now, L23248:AIPromptSettingsDialog._apply_settings_to_app, L23254:AIPromptSettingsDialog._save_and_close, L23266:class TranslatorAssistantDialog, L23271:TranslatorAssistantDialog.__init__, L23402:TranslatorAssistantDialog._toggle_pin_top, L23409:TranslatorAssistantDialog._schedule_poll, L23419:TranslatorAssistantDialog._poll_worker_queue, L23490:TranslatorAssistantDialog._on_close, L23502:TranslatorAssistantDialog._on_engine_change, L23506:TranslatorAssistantDialog.refresh_box, L23534:TranslatorAssistantDialog._on_prev, L23538:TranslatorAssistantDialog._on_next, L23542:TranslatorAssistantDialog._on_translate, L23585:TranslatorAssistantDialog._on_fetch_all, L23649:TranslatorAssistantDialog._use_comp_text, L23653:TranslatorAssistantDialog._on_apply, L23697:TranslatorAssistantDialog._on_apply_and_next, L23701:TranslatorAssistantDialog._on_copy, L23709:class BatchTranslateDialog, L23711:BatchTranslateDialog.__init__, L23783:BatchTranslateDialog._end_undo_batch, L23792:BatchTranslateDialog._schedule_poll, L23802:BatchTranslateDialog._on_close, L23824:BatchTranslateDialog._start_batch, L23908:BatchTranslateDialog._poll_worker_queue, L23981:def main
 
     def _on_close(self) -> None:
-        self._focused_box_widget = None
-        self._rows.clear()
-        self._filter_buttons.clear()
-        self._speaker_matches.clear()
-        self.var_translate_speakers = None
-        try:
-            for w in (self.list_canvas, self.rows_frame):
-                if w and w.winfo_exists():
-                    w.unbind("<MouseWheel>")
-                    w.unbind("<Configure>")
-        except Exception:
-            pass
-        if getattr(self.app, "_import_xuat_dialog", None) is self:
-            self.app._import_xuat_dialog = None
+        self._cancel_async_work()
+        self._item_to_cand.clear()
+        self._cand_items.clear()
+        self.var_duplicate_scope = None  # type: ignore[assignment]
+        self.var_linebreak_policy = None  # type: ignore[assignment]
+        self.var_archive_strategy = None  # type: ignore[assignment]
+        self.var_archive_dir = None  # type: ignore[assignment]
+        self.var_archive_ext = None  # type: ignore[assignment]
+        self.var_allow_unarchived = None  # type: ignore[assignment]
+        self.var_include_applied = None  # type: ignore[assignment]
+        if getattr(self.app, "_xuat_cleanup_dialog", None) is self:
+            self.app._xuat_cleanup_dialog = None
         safe_grab_release(self)
         if self.winfo_exists():
             self.destroy()
@@ -380,7 +278,10 @@ class MTLSettingsDialog(tk.Toplevel):
             except Exception:
                 pass
             self._poll_job = None
+        prev_engine = getattr(self.app.mtl_config, "active_engine", None)
         self.app.mtl_config = self._get_draft_config()
+        if prev_engine != self.app.mtl_config.active_engine and hasattr(self.app, "_cancel_mtl_all_batch"):
+            self.app._cancel_mtl_all_batch()
         if self.app.mtl_config.use_xuat_cache and getattr(self.app, "xuat_index", None) is None:
             if hasattr(self.app, "_refresh_xuat_index_async"):
                 self.app._refresh_xuat_index_async()
@@ -932,6 +833,7 @@ class TranslatorAssistantDialog(tk.Toplevel):
         box_uid = old_box.uid
 
         try:
+            self.app._flush_quick_edit_session(sync_from_widget=False)
             doc.inject_box(b_idx, old_sp, new_text)
         except Exception as e:
             self.app.logger.exception(f"Failed to apply translation to box {b_idx}:", e)
@@ -1189,6 +1091,7 @@ class BatchTranslateDialog(tk.Toplevel):
                     if doc and 0 <= b_idx < len(doc.boxes):
                         if not self.app.is_box_locked(b_idx):
                             # Mutate AST first (S07 / BUG-13)
+                            self.app._flush_quick_edit_session(sync_from_widget=False)
                             doc.inject_box(b_idx, spk, new_tx)
                             self.app.undo_journal.record(
                                 BoxEditDelta(
