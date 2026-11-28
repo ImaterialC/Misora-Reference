@@ -1,12 +1,6 @@
 ## Response:
 gpt-6-t-mini
 
-Saya akan mengaudit baseline yang dipatok, bukan mengandalkan ringkasan commit atau laporan AST saja. Urutannya: ambil lima dokumen wajib dan laporan `audit_post_t04`, lalu telusuri kode sumber berdasarkan gelombang prioritas; setiap temuan yang saya laporkan akan dibatasi pada bukti yang benar-benar dapat saya kutip, dan saya akan tandai jelas bagian yang belum bisa diverifikasi.
-
-**Wave 0 — preliminary source evidence\:** the pinned `misora.py` confirms that both `_on_root_destroy()` and `destroy()` sweep `after` jobs and request MTL-batch cancellation. `_on_root_destroy()` explicitly joins the XUAT-index thread for at most one second, but the six reported daemon-thread start sites do not all have corresponding joins in that handler. That is a lifecycle risk, not yet proof that those workers call Tk after teardown; I’m tracing their queue/callback guards and the MTL executor cancellation path before classifying it.
-
-**Wave 2 — T-03 sudah mempunyai kandidat akar masalah yang jauh lebih spesifik.** `on_next_box()` dan `on_prev_box()` mengubah `current_box_idx` sebelum memanggil `_focus_continuous_box()`, sementara helper tersebut kemudian mengambil nilai `current_box_idx` sebagai `old_idx`\. Akibatnya indeks lama hilang sebelum `_set_as_active_card()` sempat menghapus highlight kartu sebelumnya. Saya sedang memeriksa jalur speaker-pin dan virtualized-card recycling untuk memastikan tidak ada penjelasan alternatif atau faktor kedua.
-
 # MISORA — Post-T-04 Read-Only Audit
 
 (READ-ONLY) (Pinned commit accessible)
