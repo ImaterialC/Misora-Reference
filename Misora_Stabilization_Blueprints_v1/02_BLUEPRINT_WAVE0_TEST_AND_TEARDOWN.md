@@ -1,104 +1,90 @@
-# WAVE 0 BLUEPRINT — TEST HYGIENE, TKINTER TEARDOWN & WORKER LIFECYCLE (`1.4.15.1` – `1.4.15.3`)
+# WAVE 0 BLUEPRINT — TEST HYGIENE, TKINTER TEARDOWN & WORKER LIFECYCLE (`STAB-W0-01`..`STAB-W0-03`)
 
-**Wave Objective:** Establish a deterministic, zero-abort, zero-hygiene-failure test baseline before modifying any core AST, bundle, XUAT, or UI logic in Waves 1–2.  
-**Canonical Entries Covered:** `MAP-001`, `MAP-002`, `MAP-003`, `MAP-004`, `MAP-005`, `MAP-006`, `MAP-007`, `MAP-008`, `MAP-009` (all 9 Wave 0 entries) + 3 pre-existing non-fixture hygiene fails + 4-part version activation.
-
----
-
-## Session 1 — `STAB-W0-01` (Target `v1.4.15.1`) — Test Hygiene & 4-Part Versioning Activation
-
-- **Status:** Detailed implementation plan already exists in Repo B: `STAB_W0_01_Implementation_Plan.md` (Rev 2 @ `3a2e6d568340a8617e2c81636096bf9ab13e5b5d`, blob `b80fc1578ddb5b603c74a9a7c697427e2de725c9`).
-- **Scope:** Strictly 13 allowlisted files in Commit 1 (`__init__.py`, `misora_config.default.json` [CREATE ONLY], 6 test files, 5 governance/doc files) + Step 2 N-4 post-commit `docs/architecture/MISORA_SYMBOL_INDEX.md` follow-up (zero `tools/**` edits, zero version bump).
-- **4 Mandatory Overrides Folded into Execution Charter:**
-  1. Single `## E. Automated test hygiene debt — STAB-W0-01 reconciled` heading in `docs/project/OPEN_ISSUES.md` (zero duplicate Section E).
-  2. Convert `DOCS-02` in `PROJECT_STATE.md` from `(current)` active authority to historical note; provenance tag `63035967`; zero `file:///D:/...` links.
-  3. Move `self.assertIsNotNone(about_dlg)` and ALL post-`on_about()` assertions inside `try...finally` in `tests/test_v15_s01_stability_remediation.py`.
-  4. Rollback of `misora_config.default.json` requires BOTH verified session-ownership flag AND exact SHA-256 (`17D4C74FE5147721039DD5CBF304B7DC741BA3EBDA510E7720247A63B18B48E6`) match.
-- **Expected Suite State After Session 1:** `516 = 476 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (split-run; remaining 3 FAIL + 2 ERROR + 35 SKIP are strictly missing proprietary fixture `storydata_1001005.unity3d`). Monolithic `unittest discover` abort (`MAP-001`) remains honestly reported as deferred to Session 2.
+**Wave Objective:** Achieve a deterministic, zero-abort monolithic test suite and leak-free Tk/dialog/worker teardown before modifying Wave 1 data-safety logic.  
+**Exact Canonical Entries Covered (9/9):** `MAP-001`, `MAP-002`, `MAP-003`, `MAP-004`, `MAP-005`, `MAP-006`, `MAP-007`, `MAP-008`, `MAP-009`.
 
 ---
 
-## Session 2 — `STAB-W0-02` (Target `v1.4.15.2`) — `Tcl_AsyncDelete` Root-Cause Bisect & Teardown Hardening
+## `STAB-W0-01` (`v1.4.15.1`) — COMPLETED & PUSHED
 
-**Canonical IDs:** `MAP-001` (Diagnostic Watch Umbrella), `MAP-004` (independent dialog/worker teardown), `MAP-007` (Tk `Variable` retention & test `tearDown` GC), `MAP-008` (global `sys.excepthook` closure retention), `MAP-009` (unjoined daemon workers retaining `self`).
+- **Commits on `ImaterialC/Misora-Editor` `main`:**
+  - Commit 1: `4212a792633ff868f4ebf3b55122659fde878bcb` (13 allowlisted files; `__version__ = "1.4.15.1"`, `DEC-16`, restored `misora_config.default.json`, fixed 3 non-fixture fails & `test_v15_s02:253` docstring, cleaned `63035967` provenance & Section E).
+  - Commit 2 (N-4): `46b683044abeb42f8ab2e2dcea143e5176ef5ba8` (regenerated `docs/architecture/MISORA_SYMBOL_INDEX.md` — `CHECK PASS`).
+  - Subsequent Repo Commit: `6176c162b1ddda730a9209d5993e47556fc1ee1b` (`Cloud Sync` workflow/scripts; production `.py` unchanged).
+- **Verified Post-`STAB-W0-01` Tally:** Targeted 8-suite gate `56/56 OK`; 7-batch split-run across `516` tests = `476 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`0` non-fixture failures; remaining debt strictly missing `storydata_1001005.unity3d`). Monolithic `unittest discover` remains subject to `MAP-001` (`Tcl_AsyncDelete`).
+
+---
+
+## `STAB-W0-02` (Next Session — `v1.4.15.2`) — `Tcl_AsyncDelete` Bisect, Test Harness Hygiene & Core Teardown
+
+**Exact Canonical IDs:** `MAP-001` (Diagnostic Watch Umbrella), `MAP-002` (13 Tk roots / 8/13 `gc.collect()` / 2 missing `CONFIG_PATH` isolations), `MAP-005` (`04_priority_watch_audit.md` doc erratum — administrative close ONLY), `MAP-007` (80+ Tk `Variable` references + dialog variables), `MAP-008` (`sys.excepthook` & daemon closures retaining `self`), `MAP-009` (duplicated teardown between `destroy()` and `_on_root_destroy()`).  
+*(Dynamic Scope Rule: If Phase 2A bisect proves a `MAP-004` dialog/executor worker triggers monolithic `Tcl_AsyncDelete`, pull that sub-item into `STAB-W0-02` immediately rather than deferring it to `STAB-W0-03`.)*
 
 ### Strict Two-Phase Execution Mandate (NO BLIND PATCHING)
 
-#### Phase 2A — Read-Only Instrumentation & Bisect (Mandatory Before Any Code Edit)
-1. Reproduce the monolithic `py -3.12 -B -m unittest discover -s tests` abort (`Tcl_AsyncDelete: async handler deleted by the wrong thread` or `Variable.__del__` error) and capture verbatim stderr, exit code, and failing test boundary.
-2. Run a read-only bisect harness (in-memory `-c` script, zero files written inside `D:\Misora-Editor`) to isolate:
-   - The minimal test module pair `(Module_A, Module_B)` that triggers `Tcl_AsyncDelete`.
-   - Active non-main threads (`threading.enumerate()`) alive after `app.destroy()`.
-   - Strong reference retainers (`gc.get_referrers(app)`) keeping `MisoraApp` or `tk.Variable` instances alive after `app.destroy()` (testing specifically `sys.excepthook`, daemon worker closures, and dialog references).
-3. **Escalation Check:** If bisect reveals a root cause completely outside `MAP-004`/`007`/`008`/`009`, STOP and escalate findings to external reviewers before writing Phase 2B patches.
+#### Phase 2A — Read-Only Instrumentation & Empirical Bisect (Before Any Code Edit)
+1. Reproduce monolithic `py -3.12 -B -m unittest discover -s tests` over `N_base` runs (e.g., 5 runs) to measure baseline abort rate `p` and capture verbatim stderr, exit code, and failing module boundary.
+2. Run a read-only in-memory bisect script (`py -3.12 -B -c ...`, zero files written to `D:\Misora-Editor`) to isolate:
+   - Minimal failing module pair `(Module_A, Module_B)`;
+   - Harness-only experiment: verify whether adding main-thread `gc.collect()` in `tearDown()` alone stops the abort (testing `ZA` hypothesis on `MAP-002` before altering production teardown);
+   - Active non-main threads (`threading.enumerate()`) and strong referrers (`gc.get_referrers(app)`) surviving `app.destroy()`;
+   - Empirically compare clearing `tk.Variable` references BEFORE vs AFTER `super().destroy()` on the main Tk thread.
+3. **Escalation Gate:** If bisect identifies a root cause completely outside `MAP-002/004/007/008/009`, STOP and escalate to external reviewers before Phase 2B.
 
-#### Phase 2B — Targeted Fixes (Scoped Strictly to Proven Causes + Verified Teardown Leaks)
-1. **`MAP-008` (`misora.py:2567-2574`, `_install_exception_hooks`):**
-   - Store the previous `sys.excepthook` (and `threading.excepthook` if hooked) on `self._prev_excepthook`.
-   - Hold `self` via `weakref.ref(self)` inside the hook closure (never a strong closure reference to `MisoraApp`).
-   - Restore `sys.excepthook` cleanly inside `MisoraApp.destroy()` if the current hook is still this instance's installed hook.
-2. **`MAP-004` (`misora.py:2802-2811, 22079, 22390-22397, 22839`, `XuatCleanupDialog` teardown):**
-   - In `MisoraApp.destroy()`, when closing tracked child dialogs, invoke `dlg._on_close()` (if callable) instead of calling `dlg.destroy()` directly so `_scan_cancel_event.set()`, `_poll_job` cancellation, and worker shutdown run deterministically.
-   - Ensure `XuatCleanupDialog._on_close()` is idempotent (safe if invoked twice).
-3. **`MAP-009` (`misora.py:2767-2773, 14403, 18497/18500, 23635, 23884-23905`, unjoined daemon workers):**
-   - Audit every background daemon thread spawned by `MisoraApp` / dialogs (`search`, `MTL`, `compare`, `batch translate`, `xuat_index`).
-   - Signal their cancel/stop events during `destroy()`, pass data snapshots instead of strong `self` references where feasible (or guard callbacks with weakref + `_is_destroying` flag), and perform a bounded `thread.join(timeout=...)` so background threads do not outlive `destroy()` and trigger `Variable.__del__` on a non-main thread during GC.
-4. **`MAP-007` (`misora.py:2720-2877` `destroy()` & Tk test `tearDown` hygiene):**
-   - In `MisoraApp.destroy()`, explicitly cancel remaining `after` jobs and detach/clear `tk.Variable` attributes owned by `self` (on the main Tk thread BEFORE `super().destroy()`), eliminating cross-thread finalization hazards.
-   - Where test modules create Tk roots without forcing main-thread GC (verified in Phase 2A bisect), add deterministic `app.destroy()` + `gc.collect()` in `tearDown()` on the main thread.
-
-### Likely File Allowlist
-- `misora.py` (strictly `destroy()`, `_install_exception_hooks()`, `XuatCleanupDialog._on_close()`, and proven worker teardown sites)
-- Affected Tk test modules (only those proven by Phase 2A bisect) + 1 new dedicated regression test file `tests/test_stab_w0_02_teardown_lifecycle.py`
-- Governance/doc closeout files (`__init__.py` -> `1.4.15.2`, `AGENTS.md`, `PROJECT_STATE.md`, `OPEN_ISSUES.md`, `CHANGELOG.md`) + N-4 follow-up `MISORA_SYMBOL_INDEX.md`.
+#### Phase 2B — Targeted Fixes (Anchored by Symbol, Re-Pinned at Live `HEAD`)
+1. **`MAP-009` — Unify Duplicated Teardown (`destroy()` vs `_on_root_destroy()`):**
+   - Extract a single idempotent `_teardown_app_resources()` helper invoked by both `destroy()` and `_on_root_destroy()` (preserving `if event.widget is not self: return` guard on `<Destroy>`).
+   - Sweep ALL live child `tk.Toplevel` instances via `list(self.winfo_children())` (covering `_xuat_cleanup_dialog`, `_xuat_cleanup_settings_dialog`, `_import_xuat_dialog`, `_translator_dialog`, `_color_picker_win`, `_support_me_dialog`, `_about_dialog`, `MTLSettingsDialog`, `BatchTranslateDialog`) using a **non-interactive** close path (e.g., `dlg._on_close(interactive=False)` or `_cleanup_for_teardown()` that NEVER displays `messagebox` or calls `wait_window()`, and is strictly idempotent if called twice).
+2. **`MAP-008` — Eliminate `sys.excepthook` & Daemon Closure Retention of `self`:**
+   - In `_install_exception_hooks()`: store `self._prev_excepthook` and capture `app_ref = weakref.ref(self)` inside the hook closure (ZERO strong reference to `MisoraApp`). In `_teardown_app_resources()`, restore `sys.excepthook = self._prev_excepthook` ONLY if `sys.excepthook is self._installed_excepthook`.
+   - Audit daemon worker closures: fix hidden closure leak at `XuatCleanupDialog` (`misora.py:22382`: change `self._format_scan_progress(...)` to `XuatCleanupDialog._format_scan_progress(...)` so `_worker` does not capture `self -> self.app`), and audit `_search_thread` (`L14403`) + other daemon threads so workers never retain strong `self` or invoke Tk/`after` directly from worker threads.
+   - **Deadlock-Free Join Rule:** Before calling any bounded `thread.join(timeout=...)` on the Tk main thread, verify that the worker ONLY posts results to a thread-safe `queue.Queue` and NEVER calls `app.after()` / `tk.call()` synchronously (which would deadlock when mainloop is not running).
+3. **`MAP-007` — Safe Main-Thread Cleanup of Tk `Variable` References:**
+   - Inside `_teardown_app_resources()` (main Tk thread, order confirmed by Phase 2A), cancel pending `after` jobs and detach `tk.Variable` attributes owned by `self` (including container dicts `var_log_categories`, `_theme_hex_vars`, `_mtl_drawer_engine_vars`) WITHOUT deleting non-Tk data attributes inspected by tests post-`destroy()`.
+   - Also clear dialog-owned `tk.Variable` containers (e.g., `ImportFromXUATDialog._rows` `var_skip`/`var_scope`) inside each dialog's `_on_close()` before `destroy()`.
+4. **`MAP-002` — Test Harness Isolation & Main-Thread GC:**
+   - Isolate `CONFIG_PATH` in the 2 un-isolated test modules (`tests/test_s8b2`, `s8b3`, `s4`, `s5` — verified via grep at Phase 2A) so no test reads/writes local `misora_config.json`.
+   - Add deterministic `app.destroy()` + main-thread `gc.collect()` in `tearDown()` of the 8/13 Tk test modules lacking it.
+5. **`MAP-005` — Administrative Erratum Closeout (ZERO Edits to Immutable Artifacts):**
+   - Record `MAP-005` (`04_priority_watch_audit.md` mislabeling `misora.py:14403` search worker as XUAT index worker `L19126`) as `RECONCILED-DOC-ERRATUM` (`C-18`) in `OPEN_ISSUES.md` without touching any of the 25 immutable Repo B files.
 
 ### Required TDD & Acceptance Criteria
-- New unit tests proving:
-  1. `sys.excepthook` does not retain a strong reference to a destroyed `MisoraApp` (`weakref.ref(app)()` becomes `None` after `destroy()` + `gc.collect()`).
-  2. `MisoraApp.destroy()` triggers `XuatCleanupDialog._on_close()` and sets `_scan_cancel_event`.
-  3. Destroyed `MisoraApp` leaves zero orphan Tk `Variable` objects finalized on worker threads.
-  4. Bounded shutdown leaves zero leaking app-owned worker threads referencing `self`.
-- **Primary Gate:** Monolithic `py -3.12 -B -m unittest discover -s tests` runs to completion **3 consecutive times** with ZERO `Tcl_AsyncDelete` abort and ZERO new test regressions.
+- New regression test file `tests/test_stab_w0_02_teardown_lifecycle.py`:
+  1. `weakref.ref(app)()` becomes `None` after `app.destroy()` + `gc.collect()` (proving `sys.excepthook` & closures do not retain `MisoraApp`).
+  2. Calling `_teardown_app_resources()` / `destroy()` twice is idempotent and closes tracked/untracked child `Toplevel` dialogs non-interactively without hanging.
+  3. Worker threads joined during `destroy()` post only to queues (test verifies a worker making zero Tk calls exits cleanly under bounded join with zero deadlock/RuntimeError).
+  4. `XuatCleanupDialog._worker` closure holds zero strong reference to `XuatCleanupDialog` / `MisoraApp`.
+- **Statistical Monolithic Discover Gate:** Using Phase 2A baseline abort probability `p`, execute monolithic `py -3.12 -B -m unittest discover -s tests` for `N >= max(5, ceil(ln(0.05) / ln(1 - p)))` consecutive runs (e.g., if `p = 0.30`, `N >= 9` runs; if `p = 1.0`, `N = 5` runs) with **ZERO** `Tcl_AsyncDelete` aborts and `0` new regressions.
 
 ---
 
-## Session 3 — `STAB-W0-03` (Target `v1.4.15.3`) — Timer & Dialog Worker Teardown Hygiene
+## `STAB-W0-03` (Planned) — MTL Poll Isolation, Dialog Teardown & Daemon Executor Hygiene
 
-**Canonical IDs:** `MAP-002`, `MAP-003`, `MAP-005`, `MAP-006`.
+**Exact Canonical IDs:** `MAP-003` (shared `_mtl_drawer_pending` 50 ms poll loop), `MAP-004` (independent dialog/worker teardown: `XuatCleanupDialog`, `MTLSettingsDialog`, `_mtl_all_executor`), `MAP-006` (`ImportFromXUATDialog` worker/button race).
 
 ### Technical Fix Designs
 
-1. **`MAP-002` — Permanent 50 ms Poll Loop After Cancelling Translate All (`misora.py:18435, 17895, 17976-17977, 18136`):**
-   - **Root Cause:** `_cancel_mtl_all_batch()` cancels futures without resetting `_mtl_drawer_pending` (and/or cancelling the active `_mtl_drawer_poll_job`), leaving `_poll_mtl_drawer_queue()` rescheduling itself at 20 Hz until app exit.
-   - **Fix:** Inside `_cancel_mtl_all_batch()`, reset `_mtl_drawer_pending = False` (or clear pending set/counter), drain/discard stale queue items for the cancelled generation, cancel any scheduled `after` poll job cleanly, and ensure `_poll_mtl_drawer_queue()` stops rescheduling when idle/cancelled.
-   - **Invariant:** Cancelling Translate All mid-flight MUST NOT break subsequent Translate All invocations (generation token increments cleanly).
+1. **`MAP-003` — Per-Generation / Per-Mode Pending Tracking (`misora.py:17875, 17975-17977, 18119-18139, 18435`):**
+   - **Critical Constraint:** `_mtl_drawer_pending` is shared across **3 paths** (Dialogue-mode cards `L17875`, single-box All Script refresh `L18290`, and All Script Translate All batch `L18435`). NEVER reset a global counter to `0` on batch cancel (doing so would prematurely stop polling while an active Dialogue-mode request is in flight!).
+   - **Fix Design:** Track single-request pending count (`_mtl_single_pending: int`) separately from per-generation batch pending (`_mtl_batch_pending: Dict[int, int]`).
+     - `_cancel_mtl_all_batch()` increments generation, removes/cancels ONLY the cancelled generation's pending count, discards queued results carrying the cancelled generation token, and cancels `_mtl_drawer_poll_id` ONLY when `_mtl_single_pending == 0` AND all active batch pending counts == `0` AND the queue is empty.
+     - Ensure cancelled/pre-start futures still clean up cleanly and subsequent Translate All runs work normally.
 
-2. **`MAP-003` — `MTLSettingsDialog` Overwrites `WM_DELETE_WINDOW` Leaking `_poll_job` (`misora.py:22881, 23014, 23022-23024, 23098-23107`):**
-   - **Root Cause:** Second `protocol("WM_DELETE_WINDOW", self._on_cancel)` overwrites `self._on_close`, and `_on_cancel()` fails to cancel `self._poll_job` when the dialog closes during a connection test.
-   - **Fix:** Unify close/cancel teardown into a single idempotent cleanup helper (`_cleanup_poll_and_close()`) called by both `_on_close()` and `_on_cancel()`, cancelling `self._poll_job` (with `after_cancel` guarded by `try...except tk.TclError`), setting `self._poll_job = None`, and setting cancel/closed flag so background callbacks do not touch destroyed widgets.
+2. **`MAP-004` — Dialog Close Unification, Unguarded Worker Constructor & Process-Exit Daemon Workers (`misora.py:2329, 2810-2817, 18133-18139, 18473, 22079, 22343-22458, 22881-23107`):**
+   - **`MTLSettingsDialog` (`L22881, 23014-23024, 23098-23107`):** Unify `WM_DELETE_WINDOW`, `Cancel`, and `<Escape>` through ONE idempotent close helper (`_cleanup_and_close()`) that cancels `_poll_job` (guarded by `try...except tk.TclError`), sets `_poll_job = None`, marks `_closed = True`, and destroys the dialog.
+   - **`MTLSettingsDialog._on_test_connection()` (`L23059-23062`):** Wrap the entire worker body starting BEFORE `MTLEngine(cfg)` in `try...except Exception as exc:`, posting the existing tuple format `("test_result", seq, False, f"Error: {exc}")` so `_poll_worker_queue()` deterministically re-enables the Test button, displays the error, and stops polling.
+   - **`XuatCleanupDialog` (`L22079, 22343-22458`):** Ensure `_on_close(interactive=False)` sets `_scan_cancel_event`, cancels `_poll_job`, joins `_scan_thread` boundedly (queue-only worker), and is idempotent.
+   - **`_mtl_all_executor` Process-Exit Hang (`L18133-18139, 18473`):** Note that `L18136` ALREADY calls `shutdown(wait=False, cancel_futures=True)`, which does NOT prevent `concurrent.futures.thread._python_exit` (`atexit`) from joining in-flight non-daemon worker threads for up to `timeout_sec` (12–60 s).
+     - **Fix:** Replace `ThreadPoolExecutor(max_workers=3)` in `_on_mtl_all_script_translate_all` with a lightweight daemon worker pool (`3` `threading.Thread(..., daemon=True)` workers reading a bounded `queue.Queue`, preserving `pending_sem = Semaphore(8)` and cooperative `batch_cancel`). First grep `tests/` for `_mtl_all_executor` and maintain a compatible shutdown shim if any test inspects that attribute.
 
-3. **`MAP-005` — Non-Daemon `ThreadPoolExecutor` Holding Process Exit (`misora.py:18133-18139, 18473`; `core/mtl_engine.py:82`):**
-   - **Root Cause:** Standard `concurrent.futures.ThreadPoolExecutor` uses non-daemon threads (`atexit` joins them at interpreter exit); an in-flight HTTP request with `timeout_sec=12.0` can hang process exit for up to 12 seconds.
-   - **Fix:** During `MisoraApp.destroy()` / MTL shutdown:
-     - Set a cooperative cancellation flag checked before/after requests;
-     - Call `executor.shutdown(wait=False, cancel_futures=True)`;
-     - Evaluate whether replacing/wrapping the MTL worker pool with daemon-safe worker management or shorter cooperative polling/socket-abort is cleanest without breaking `test_p3_s11_mtl_threading.py` or `test_s6_threading_decoupling.py`.
-   - **Invariant:** Do NOT break active MTL translation cancellation UX or existing threading tests (`test_p3_s11`, `test_s6`).
-
-4. **`MAP-006` — `MTLSettingsDialog` Test Connection Worker Unguarded Constructor (`misora.py:23059-23062`):**
-   - **Root Cause:** `MTLEngine(cfg)` runs before/outside `try...except` inside the worker thread; if construction raises (e.g., invalid config/endpoint), the thread dies silently, leaving the Test button permanently disabled and the 50 ms poll loop spinning forever.
-   - **Fix:** Wrap the entire worker body (starting from `MTLEngine(cfg)` construction through test execution) in `try...except Exception as exc:` and always post a terminal result tuple `("error", str(exc))` to the result queue in `except` (or guarantee terminal sentinel via `finally`), so the poller always re-enables the button, displays the error, and stops polling.
-
-### Likely File Allowlist
-- `misora.py` (strictly the 4 targeted MTL/dialog sites)
-- `core/mtl_engine.py` (only if cooperative cancel hook is needed for `MAP-005`; otherwise untouched)
-- New regression test file `tests/test_stab_w0_03_timer_dialog_hygiene.py`
-- Governance/doc closeout files (`__init__.py` -> `1.4.15.3`, `AGENTS.md`, `PROJECT_STATE.md`, `OPEN_ISSUES.md`, `CHANGELOG.md`) + N-4 follow-up `MISORA_SYMBOL_INDEX.md`.
+3. **`MAP-006` — `ImportFromXUATDialog` Reload/Callback Race (`misora.py:18440, 19178-19186`):**
+   - **Root Cause:** When concurrent XUAT reloads increment `_xuat_index_seq`, `_poll_xuat_index_queue()` discards callbacks with `cb_seq < self._xuat_index_seq`, leaving `ImportFromXUATDialog` Reload/Apply buttons permanently disabled.
+   - **Fix:** When the latest reload completes (`_xuat_index_seq`), invoke ALL queued pending callbacks `(cb_seq, cb)` with `(latest_idx, latest_err)` (guarded by widget `winfo_exists()` check) so no dialog ever stalls permanently disabled on concurrent reloads or early errors.
 
 ### Required TDD & Acceptance Criteria
-- Failing-first tests covering:
-  1. `_cancel_mtl_all_batch()` stops `_poll_mtl_drawer_queue` rescheduling (zero pending poll job after cancel) and allows a fresh batch to succeed afterward.
-  2. Closing `MTLSettingsDialog` via Cancel OR `WM_DELETE_WINDOW` during active test connection cancels `_poll_job` and causes zero `TclError`.
-  3. `MTLEngine(cfg)` raising `ValueError`/`RuntimeError` in test-connection worker posts error result, stops poll loop, and re-enables Test button.
-  4. Executor shutdown path calls `shutdown(wait=False, cancel_futures=True)` and does not block app teardown when a mocked request sleeps.
-- Regression suites: `test_p3_s11_mtl_threading.py`, `test_s6_threading_decoupling.py`, `test_s8a_dialog_grab_safety.py`, `test_stab_w0_02_teardown_lifecycle.py`, plus full suite verification.
+- New regression test file `tests/test_stab_w0_03_timer_dialog_hygiene.py`:
+  1. `MAP-003`: Cancelling Translate All batch stops 50 ms poll when idle, discards late results from cancelled generation, allows retry batch to succeed, AND keeps polling alive when a concurrent Dialogue-mode MTL request is still pending.
+  2. `MAP-004` (`MTLSettingsDialog`): Closing via `WM_DELETE_WINDOW`, `Cancel`, and `<Escape>` during active test connection cancels `_poll_job` cleanly with zero `TclError`; `MTLEngine(cfg)` raising inside worker posts `("test_result", seq, False, ...)`, re-enables button, and stops poll.
+  3. `MAP-004` (Process Exit): **Subprocess exit test** spawning a Python child process with an in-flight sleeping MTL request (e.g., 10 s sleep), cancelling/tearing down, and asserting the subprocess exits cleanly within `< 2.0 s` (proving `atexit` hang is truly eliminated).
+  4. `MAP-006`: Concurrent XUAT index reload (seq 1 superseded by seq 2) still invokes `ImportFromXUATDialog` callback and re-enables Reload/Apply buttons.
+- Regression suites: `test_p3_s11_mtl_threading.py`, `test_s6_threading_decoupling.py`, `test_s8a_dialog_grab_safety.py`, `test_p3_s22_import_xuat.py`, `test_stab_w0_02_teardown_lifecycle.py`.

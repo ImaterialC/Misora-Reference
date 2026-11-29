@@ -1,128 +1,107 @@
-# WAVE 2 BLUEPRINT (UI & LIFECYCLE) & WAVE 3 VERIFICATION POLICY (`1.4.15.12` – `1.4.15.15`)
+# WAVE 2 BLUEPRINT (UI & LIFECYCLE) & WAVE 3 VERIFICATION POLICY (`STAB-W2-01`..`STAB-W3-01`)
 
-**Wave 2 Objective:** Resolve all 3 remaining ACTIVE functional UI/lifecycle bugs (`T-03`, `T-08a` startup geometry + Win32 x64 ctypes, and `T-08b-1` snap-half reachability) while strictly respecting Feature Freeze (zero ribbon redesign, zero hover/selection feature work).  
-**Wave 3 Policy:** Strictly verification-only / opt-in behind a separate post-Wave-2 Project Lead charter.  
-**Canonical Entries Covered:** Wave 2 (`MAP-040`..`MAP-046`, 7 entries) + Wave 3 (`MAP-050`..`MAP-056`, 7 entries).
+**Wave 2 Objective:** Close all 7 canonical UI/lifecycle entries (`T-03`, `T-08a` startup geometry + Win32 x64 `HMONITOR`, `T-08b-1` narrow reachability, `winfo_ismapped` watch, and `MAP-046` disposition) while strictly honoring Feature Freeze.  
+**Wave 3 Policy:** Strictly `VERIFICATION-ONLY` behind a separate post-Wave-2 Project Lead charter (`ZERO` code deletion authorized here).  
+**Exact Canonical Entries Covered:** Wave 2 (`MAP-040`..`MAP-046`, 7 entries) + Wave 3 (`MAP-050`..`MAP-056`, 7 entries) + `STAB-EXTRA-03`.
 
 ---
 
-## Session 12 — `STAB-W2-01` (Target `v1.4.15.12`) — `T-03`: All Script Stale Purple Highlight
+## `STAB-W2-01` — `T-03`: All Script Stale Purple Highlight
 
-**Canonical ID:** `MAP-040` (`T-03`, ACTIVE — symptom CONFIRMED across 8 Windows repros; root cause `SOURCE-OBSERVED`; `_selected_boxes` hypothesis DISPROVEN).
+**Exact Canonical IDs:** `MAP-040` (primary pre-mutating callers — symptom `CONFIRMED` across 8 Windows repros; `_selected_boxes` DISPROVEN), `MAP-041` (secondary pool-card reuse/binding watch — MUST probe before patching!).
 
-### Verified Root Cause & Secondary Vectors
-- **Primary Root Cause (`misora.py:13410, 13388, 13349/13360, 7017, 14793 -> 12459 -> 12094`):** Four navigation callers mutate `self.current_box_idx = target_idx` BEFORE calling `_focus_continuous_box(target_idx)`. Inside `_focus_continuous_box()`, `old_idx = self.current_box_idx` equals `target_idx`, so the unhighlight branch for the previously highlighted card is skipped, leaving stale purple highlight behind.
-- **Secondary Vectors (`misora.py:13025, 13430`, and `_bind_as_pool_card` `L12041-12060`):**
-  - Recycled pool cards in `_bind_as_pool_card()` do not unconditionally re-apply/reset active vs inactive styling from data state (`box_idx == self.current_box_idx`).
-  - Additional state-transition paths at `L13025` and `L13430` can drift from the visually highlighted card index.
-
-### Technical Fix Design
-1. **Single Data-Driven Visual Contract:**
-   - Track the *visually highlighted* box index separately (e.g., `self._cont_highlighted_box_idx: Optional[int]`) from `self.current_box_idx`, so unhighlighting NEVER depends on whether a caller mutated `self.current_box_idx` early.
-   - Implement a single helper `_sync_continuous_active_highlight(target_idx)` that:
-     - Unhighlights `self._cont_highlighted_box_idx` (if different and currently bound in pool),
-     - Highlights `target_idx` (if currently bound in pool),
-     - Updates `self._cont_highlighted_box_idx = target_idx`.
-2. **Pool-Card Recycle Invariant (`_bind_as_pool_card` `L12041-12060`):**
-   - Every time a pooled card is bound to `box_idx`, unconditionally apply active purple style iff `box_idx == self.current_box_idx` and inactive neutral style otherwise (zero stale visual state surviving widget recycling).
-3. **Caller Audit:** Audit all 4 primary callers (`13410`, `13388`, `13349/13360`, `7017`, `14793`) plus `13025`, `13430`, and box-0 boundary edge cases (`target_idx == 0` falsiness traps!).
-4. **Scope Lock:** Do NOT implement `T-10` hover/multi-selection highlight (strictly deferred).
-
-### Likely File Allowlist
-- `misora.py` (strictly All Script continuous-card focus/highlight and pool-bind paths)
-- New regression test file `tests/test_stab_w2_01_t03_all_script_highlight.py`
-- Governance/doc closeout files + N-4 follow-up.
+### Technical Fix Designs
+1. **Pre-Flight Probe for `MAP-041` (`misora.py:12041-12060, 12114-12220`):**
+   - Note that `_bind_as_pool_card()` already calls `_patch_as_card_header()` -> `_apply_as_card_visual_state()`, whereas **reused cards** in `_layout_as_visible_cards()` (`L12202-12206`) with matching `(b_idx, b_uid)` skip `_bind_as_pool_card()` when `force_rebind=False`. Probe both paths first to confirm the exact failing trigger before patching.
+2. **Primary Callers + Lock-Toggle Caller (`MAP-040`):**
+   - Audit all navigation callers (`on_next_box`, `on_prev_box`, `_navigate_pinned_speaker`, `_jump_to_speaker`, plus `_on_toggle_card_lock` at `misora.py:13424-13432` -> `on_toggle_lock_current_box` `L13467`, and audit-only check on `L13025`/`L13430` without changing unless probe proves a bug).
+3. **Single Data-Driven Visual Invariant (Box 0 & Reuse Safe):**
+   - Define exact active predicate:
+     `is_active = (not getattr(self, "is_box0_active", False)) and (b_idx == self.current_box_idx)`
+   - Always use `is not None` for index checks (NEVER `if old_idx:` — prevents Box index `0` falsiness bug and cleanly distinguishes Box 0 metadata slot `-1` from dialogue box `0`!).
+   - Track `self._as_highlighted_idx: Optional[int] = None` AND reset it to `None` in `_clear_card_registry()`, `_render_continuous_view()`, `open_file()`, `close_file()`, `_clear_editor_to_empty_state()`, and view toggles.
+   - In `_sync_as_active_highlight(target_idx)`: perform a lightweight O(1) sweep over `self._as_visible_cards` (~10–15 visible cards) so mathematically **at most 1 visible card** can ever hold active purple styling (and **0 cards** when `is_box0_active == True`), and apply visual state sync on reused cards in `_layout_as_visible_cards()`.
+4. **Scope Lock:** Zero `T-10` hover/multi-selection feature work.
 
 ### Required TDD & Windows QA
-- Headless TDD: rapid Prev/Next/Jump/Click/Box-0/Scroll-Recycle transitions leave **at most 1** card in active purple style, always matching `self.current_box_idx`.
+- New regression test file `tests/test_stab_w2_01_t03_all_script_highlight.py`:
+  1. Rapid Prev/Next/Jump/Pinned-Speaker/Lock-Toggle transitions leave `<= 1` purple card matching `current_box_idx`.
+  2. Switching to Box 0 (`is_box0_active == True`, `current_box_idx == 0`) leaves **0** dialogue cards highlighted purple.
+  3. Scrolling an active card out of pool, advancing Next to an unbound card, and scrolling back leaves zero stale highlights.
+  4. Tab switch / pool rebuild / empty state resets highlight state cleanly.
 - Regression suites: `test_v15_s03_all_script_preview_paste.py`, `test_v15_s10_all_script_quick_edit.py`, `test_v15_s11c_quick_edit_unified.py`.
-- **Mandatory Windows Manual QA:** Reproduce all 8 original `T-03` Windows steps (including rapid keyboard nav, clicking distant cards, scrolling across pool recycle boundaries, and returning to Box 0).
+- **Mandatory Windows Manual QA:** Re-run all 8 original `T-03` Windows repro scenarios.
 
 ---
 
-## Session 13 — `STAB-W2-02` (Target `v1.4.15.13`) — `T-08a` Open Sub-Item (Startup Geometry) & Win32 x64 ctypes
+## `STAB-W2-02` — `T-08a` Open Sub-Item (Startup Geometry) & Win32 x64 `HMONITOR`
 
-**Canonical IDs:** `MAP-041` (P2), `MAP-044` (P2 conditional — Windows x64 multi-monitor), `MAP-045` (P2), `MAP-046` (P2).
+**Exact Canonical IDs:** `MAP-042` (`T-08a` startup geometry clamping), `MAP-044` (`_get_monitor_work_area()` missing 64-bit Win32 `ctypes` prototypes).
 
 ### Technical Fix Designs
-
-1. **`MAP-041` — Regex in `sanitize_window_geometry()` Rejects Windows `+-N` Offsets (`misora.py:738-740, 3067`):**
-   - **Root Cause:** Tk on Windows emits geometries like `"1936x1048+-8+-8"` (maximized/snapped/left-monitor offsets); the current regex rejects `+-` and returns the raw geometry unclamped.
-   - **Fix:** Support signed Tk offsets `([+-]-?\d+)([+-]-?\d+)` (parsing `+-8` cleanly as `-8`, `++8` or `+8` as `+8`, `--8` rejected/handled safely), matching canonical Tk geometry syntax.
-
-2. **`MAP-045` — Clamping Uses Primary Screen Only, Ignoring Taskbar & Secondary Monitors (`misora.py:749-757`):**
-   - **Fix:** Replace `winfo_screenwidth()`/`winfo_screenheight()` primary-only clamping with monitor work-area clamping via `_get_work_area(x, y)` (already hardened with Win32 x64 prototypes in `T-08a` tooltip scope!).
-   - Preserve valid negative coordinates on secondary monitors left/above primary, while clamping off-screen / disconnected-monitor coordinates cleanly into the nearest valid monitor work area (respecting taskbar bounds).
-
-3. **`MAP-046` — Startup Clamping Not Re-Applied After `deiconify()` (`misora.py:2420-2425, 2456-2514`, `_deferred_restore`):**
-   - **Fix:** Re-validate/re-clamp window geometry once after `deiconify()` / window manager placement settles in `_deferred_restore()` (without fighting user-maximized state or causing visible flicker).
-
-4. **`MAP-044` — `_get_monitor_work_area()` Missing 64-Bit Win32 `ctypes` Prototypes (`misora.py:7132-7168`):**
-   - **Root Cause:** `MonitorFromPoint` and `GetMonitorInfoW` lack explicit `argtypes`/`restype` (defaulting to 32-bit `c_int`, truncating 64-bit `HMONITOR` handles on Windows x64 speaker autocomplete popups).
-   - **Fix:** Consolidate `_get_monitor_work_area()` to delegate directly to the already-prototyped `_get_work_area()` helper (single source of truth for Win32 `HMONITOR` / `MONITORINFO` with `ctypes.wintypes.HANDLE` / `c_void_p` prototypes — eliminating duplicate ctypes definitions).
-
-### Likely File Allowlist
-- `misora.py` (strictly `sanitize_window_geometry`, `_deferred_restore`, `_get_monitor_work_area`)
-- New regression test file `tests/test_stab_w2_02_t08a_geometry_win64.py`
-- Governance/doc closeout files + N-4 follow-up.
+1. **`MAP-042` — `sanitize_window_geometry()` & `_deferred_restore()` (`misora.py:734-763, 2417-2512, 3067`):**
+   - **Backward-Compatible Signature:** Add optional `work_area: Optional[Tuple[int, int, int, int]] = None` parameter to `sanitize_window_geometry(geom_str, screen_w, screen_h, work_area=None)` (defaults to `(0, 0, screen_w, screen_h)` when `None`, so synthetic unit tests never depend on host monitor taskbar geometry).
+   - **Signed Tk Offset Parsing (`+-N` vs `-N`):** Distinguish `+(-?\d+)` (left/top offset, allowing `+-8` -> `-8`) from `-(\d+)` (Tk right/bottom-edge offset) while rejecting malformed `--8`; always emit canonical `f"{w}x{h}+{x}+{y}"` and verify idempotency (`sanitize(sanitize(g)) == sanitize(g)`).
+   - **Center-Point Monitor Selection (Anti-DWM `-8` Teleport Bug):** In `MisoraApp`, resolve `work_area` using the window's **center point** `_get_work_area(x + w // 2, y + h // 2, fallback_widget=self)` — NOT top-left `(x, y)` — so a Windows Aero-bordered window at `x = -8` on primary monitor `(0..1920)` is NOT teleported onto a left secondary monitor `(-1920..0)`!
+   - **Clamp Order:** Clamp size first (`w = min(w, work_w)`, `h = min(h, work_h)`), then clamp `(x, y)` inside `(work_left, work_top, work_right, work_bottom)` with `y >= work_top` enforced last so title bar is never clipped off-screen.
+   - **Maximized (`"zoomed"`) Guard in `_deferred_restore()`:** Re-clamp after `deiconify()` ONLY when `self.state() == "normal"` (NEVER shrink or un-maximize a `"zoomed"` window).
+2. **`MAP-044` — Win32 x64 Prototype Consolidation (`misora.py:7132-7167`):**
+   - Audit return tuple and `None`-fallback semantics of `_get_work_area()` (`misora.py:202`, already hardened in `T-08a` tooltip scope) vs `_get_monitor_work_area()`.
+   - Delegate `_get_monitor_work_area(x, y)` directly to `_get_work_area(x, y, fallback_widget=self)` (using private `ctypes.WinDLL("user32")` rather than mutating global `ctypes.windll.user32` cache if `_get_work_area()` doesn't already use a private handle).
 
 ### Required TDD & Windows QA
-- Unit tests:
-  1. `"1936x1048+-8+-8"` parses and clamps cleanly without returning raw unclamped geometry.
-  2. Valid secondary monitor negative coordinates (e.g., `x = -1200` within mocked monitor work area `(-1920, 0, 0, 1040)`) are preserved; disconnected monitor coordinates (`x = -5000`) clamp onto primary work area.
-  3. Post-`deiconify()` `_deferred_restore` path applies clamping.
-  4. `_get_monitor_work_area()` uses explicit 64-bit `HMONITOR` prototypes (`c_void_p` / `wintypes.HMONITOR`, never default `c_int`).
+- New regression test file `tests/test_stab_w2_02_t08a_geometry_win64.py`:
+  1. `"1936x1048+-8+-8"` parses, clamps, round-trips through save/load (`L3067`), and is idempotent; `-8` (right-edge) vs `+-8` (negative left) handled distinctly; `--8` safely handled.
+  2. Dual-monitor center-point test: `1000x800+-8+0` selects primary monitor `(0..1920)`, NOT left monitor `(-1920..0)`; valid left monitor `(-1200, 100)` preserved; disconnected monitor `(-5000, 100)` clamps to primary work area with `y >= work_top`.
+  3. Post-`deiconify()` `_deferred_restore()` clamps `"normal"` windows and leaves `"zoomed"` windows untouched.
+  4. **Behavioral 64-bit `HMONITOR` test:** Mock handle `> 2**32` (e.g., `0x1_0000_0042`) passes intact without 32-bit truncation.
 - Regression suites: `test_t08a_tooltip_clamping.py`, `test_t01_empty_state_overlay.py`, `test_v15_s05_speaker_console_about.py`.
-- **Mandatory Windows Manual QA:** Multi-monitor launch, disconnected secondary monitor simulation, taskbar clamping, and speaker autocomplete positioning on secondary monitor.
+- **Mandatory Windows Manual QA:** Dual-monitor launch, disconnected secondary monitor simulation, taskbar clamping, maximized launch, and speaker autocomplete on secondary monitor.
 
 ---
 
-## Session 14 — `STAB-W2-03` (Target `v1.4.15.14`) — `T-08b-1` Snap-Half ~960 px Reachability & `winfo_ismapped` Watch
+## `STAB-W2-03` — `T-08b-1` Narrow Reachability, `winfo_ismapped` Watch & `MAP-046` Disposition
 
-**Canonical IDs:** `MAP-042` (`T-08b`, ACTIVE — symptom CONFIRMED), `MAP-043` (P3/P4 watch — 5 remaining `winfo_ismapped()` calls).
+**Exact Canonical IDs:** `MAP-043` (`T-08b` snap-half ~960px reachability), `MAP-045` (5 remaining `winfo_ismapped()` calls), `MAP-046` (`T-06b` / `Q-04.1.2/3` coverage watch).
 
 ### Technical Fix Designs
-
-1. **`MAP-042` — `minsize(980, 620)` & Non-Wrapping Pack Order Clipping Save/Revert at ~960 px (`misora.py:2123, 9104-9128, 5709`):**
-   - **Root Cause:** Minimum width `980 px` exceeds Windows 1080p half-screen snap (`960 px`), and left-to-right non-wrapping pack order clips `Save File / Patch Bundle`, `Revert Box`, and `All Script / Preview` controls on narrow windows (especially at 125% DPI).
-   - **Narrow Fix Design (Strictly `T-08b-1` — NO `T-08`/`T-09` Ribbon Redesign):**
-     - Lower `minsize` width safely (e.g., `minsize(880, 600)` or `minsize(900, 600)` — verify exact minimum usable floor in headless/Windows tests) so 960 px snap-half fits without horizontal clipping.
-     - Reorder pack priority (`side=tk.RIGHT` critical action buttons packed before flexible/expandable center spacers or compact padding/width adjustments) so `Save File / Patch Bundle`, `Revert Box`, and `All Script / Preview` are NEVER pushed off-screen at `960 px` width.
-   - **Invariant:** Preserve all existing widget attributes, shortcuts, and layout tests (`test_v15_s04_layout_drawer_controls.py`, `test_p3_s13_ribbon_shortcuts.py`, `test_p3_s14_toolbar_search_ui.py`).
-
-2. **`MAP-043` — Audit of 5 Remaining `winfo_ismapped()` Calls (`misora.py:10778, 13756, 13767, 13770, 23597`):**
-   - **Verified Fact:** NOT a dual-pack `T-01` bug (`L10778` & `L23597` are idempotent re-packs; `L13756/13767/13770` are intentional unmapped ruler-offset fallbacks).
-   - **Action:** Verify each site explicitly; only switch `L10778` / `L23597` to `winfo_manager()` if proven cleaner and zero-risk, otherwise document verified-safe and close `MAP-043`.
-
-### Likely File Allowlist
-- `misora.py` (strictly `minsize` + critical toolbar/action pack order + audited `MAP-043` site if needed)
-- New regression test file `tests/test_stab_w2_03_t08b1_narrow_reachability.py`
-- Governance/doc closeout files + N-4 follow-up.
+1. **`MAP-043` — Primary Fix: Right-First Pack Priority in `_build_status_bar()` (`misora.py:2121-2125, 9092-9132`):**
+   - **Verified Root Cause:** In `_build_status_bar()`, `self.lbl_status` is packed FIRST (`side="left"`, `L9102`) while `cb_sync_xuat`, `btn_revert`, and `btn_save` are packed LAST (`side="right"`, `L9116-9127`), causing long status text to push critical Save/Revert buttons off-screen on narrow windows.
+   - **Primary Fix (No `T-08`/`T-09` Ribbon Redesign):**
+     - Pack `btn_save` FIRST (`side="right"`), then `btn_revert` (`side="right"`), then `cb_sync_xuat` (`side="right"`), and pack `lbl_status` LAST (`side="left", fill="x", expand=True`, with `width=1, anchor="w"`) so `lbl_status` truncates gracefully instead of pushing critical action buttons off-screen.
+     - Audit top header bar (`All Script` / `Preview` controls) with the same pack-priority principle (critical controls packed before flexible spacers/truncated labels; optionally compact button padding/labels at narrow widths while preserving all existing widget attributes and shortcuts).
+     - **Secondary Fix (`minsize`):** Check tests for any assertion on `980`; lower `minsize` safely (e.g., `minsize(800, 580)` or `minsize(880, 600)` per empirical widget width measurement at 100% and 125% DPI) so Windows snap-half never clips horizontally.
+2. **`MAP-045` — Verified Disposition of 5 `winfo_ismapped()` Sites (`misora.py:10778, 13756, 13767, 13770, 23597`):**
+   - **KEEP `winfo_ismapped()`** on `L13756, 13767, 13770` (`_redraw_pixel_rulers`, where `winfo_rootx()` requires mapped widgets).
+   - Probe `L10778` (`_update_dialogue_select_box_ui`) and `L23597` (`TranslatorAssistantDialog._on_fetch_all`) explicitly; switch to `winfo_manager() != "pack"` only if probe confirms zero side effects, otherwise document verified-safe and close `MAP-045`.
+3. **`MAP-046` — Explicit Coverage Disposition:**
+   - Record explicitly in `OPEN_ISSUES.md` closeout that `T-06b` remains `DEFERRED` under Feature Freeze and `Q-04.1.2/3` remains `MANUAL-PENDING` (zero unauthorized scope expansion).
 
 ### Required TDD & Windows QA
-- Headless geometry/bbox test at `960x720` proving `Save File / Patch Bundle`, `Revert Box`, and `All Script / Preview` have positive width and `x + width <= window_width`.
-- **Mandatory Windows Manual QA:** Win+Left / Win+Right snap-half on 1920x1080 at **100% DPI** and **125% DPI** confirming all critical action controls are visible and clickable.
+- New regression test file `tests/test_stab_w2_03_t08b1_narrow_reachability.py`:
+  1. Realized headless `root.update()` bbox tests at BOTH **`946x720`** (1080p 100% DPI snap-half client width) and **`768x720`** (125% DPI effective width) asserting `winfo_rootx() + winfo_width() <= root.winfo_rootx() + root.winfo_width()` and positive width for `btn_save`, `btn_revert`, and `All Script` / `Preview` controls even with a 200-character status bar message!
+- Regression suites: `test_v15_s04_layout_drawer_controls.py`, `test_p3_s13_ribbon_shortcuts.py`, `test_p3_s14_toolbar_search_ui.py`.
+- **Mandatory Windows Manual QA:** Win+Left / Win+Right snap-half on 1920×1080 at **100% DPI** and **125% DPI** confirming all critical action controls are visible and clickable.
 
 ---
 
-## Session 15 — `STAB-W3-01` (Target `v1.4.15.15`, OPTIONAL — SEPARATE CHARTER REQUIRED) — Conservative Dead Code Verification & Selective Cleanup
+## `STAB-W3-01` (OPTIONAL — SEPARATE POST-WAVE-2 CHARTER REQUIRED) — Conservative Dead Code Verification
 
-**Canonical IDs:** `MAP-050`, `MAP-051`, `MAP-052`, `MAP-053`, `MAP-054`, `MAP-055`, `MAP-056` (7 entries).
+**Exact Canonical IDs:** `MAP-050`, `MAP-051`, `MAP-052`, `MAP-053`, `MAP-054`, `MAP-055`, `MAP-056`, plus `STAB-EXTRA-03`.  
+**BINDING LOCK:** `VERIFIED-UNREFERENCED != APPROVED-FOR-REMOVAL`. **ZERO** deletion is authorized by this blueprint.
 
-### Binding Safety Lock
-- **Status:** `VERIFICATION-ONLY` — **ZERO code deletion is authorized by this blueprint.**
-- **Execution Prerequisite:** Only after Waves 0–2 (`1.4.15.1` – `1.4.15.14`) are complete and stable, the Project Lead may issue a separate explicit cleanup charter.
-
-### Classification Matrix (When / If Separate Charter Is Issued)
-1. **Candidate for Selective Removal (Misleading / No-Op Hygiene ONLY):**
-   - `MAP-050` (4 misleading methods ONLY): `core/xunity_sync.py:188 clear_jp_keys`; `misora.py:10632 _copy_single_card_dialogue`, `10681 _on_cont_mousewheel`, `10689 _resize_cont_canvas`. *(Re-verify 0 repo-wide references + 0 dynamic `getattr` calls at fresh HEAD before touching.)*
-   - `MAP-051`: `_ReplaceRowProxy` (`misora.py:1604-1630, 5224`, write-only `self.row_replace` masquerading as Tk widget API).
-   - `MAP-054`: Copy-paste duplicate `if` branch in `apply_ngui_wrapper()` (`misora.py:7633-7638`).
-   - `MAP-056`: No-op `finally` (`if ...: pass`) in `XuatCleanupDialog` (`misora.py:22447-22450`).
-2. **DEFER TO `DEF-10` (DO NOT DELETE IN WAVE 3):**
+### Reconciled Classification Matrix (Verbatim from `MASTER_AUDIT_MAP.md @ 63035967`)
+1. **Candidates Eligible ONLY Under a Separate Post-Wave-2 Cleanup Charter** *(after fresh `git grep -w` across production, `tests/`, `.bat`, and dynamic `getattr`/`after`/`bind`/`command=`)*:
+   - `MAP-050` (4 misleading production methods ONLY): `core/xunity_sync.py:188 clear_jp_keys` *(confirm zero test/public callers)*; `misora.py:10632 _copy_single_card_dialogue`, `10681 _on_cont_mousewheel`, `10689 _resize_cont_canvas`.
+   - `MAP-051`: `_ReplaceRowProxy` (`misora.py:1604-1630, 5224` — ONLY if `git grep -w row_replace` across `tests/` returns zero active callers).
+   - `STAB-EXTRA-03`: No-op `finally` (`if ...: pass`) in `XuatCleanupDialog` (`misora.py:22447-22450`).
+2. **DEFERRED TO `DEF-10` (DO NOT DELETE IN WAVE 3):**
    - `MAP-050` (remaining 8 passive production methods).
-   - `MAP-052` (passive unreferenced core helpers in `core/logger.py`, `core/undo_journal.py`, `core/xunity_sync.py:173 register_jp_keys`; keep `misora.py:10886 _push_undo`).
-   - `MAP-053` (5 retired re-exports in `assets/preview_frames.py` + `core/xuat_index.py:488 build_xuat_index_async`).
-3. **PERMANENTLY PROTECTED — NEVER DELETE:**
-   - `MAP-055`: `assets/icon.py:235 clear_icon_cache` (actively used by 4 tests).
-   - Plus verified test-only APIs: `has_jp_key`, `find_and_update`, `clone_boxes`.
+   - `MAP-053`: 5 obsolete `assets/preview_frames.py:200-392` exports.
+   - `MAP-054`: ZA +9 passive helpers (`core/logger.py`, `core/undo_journal.py`, `core/xunity_sync.py:173 register_jp_keys`). **CORRECTION: `core/xuat_index.py:488 build_xuat_index_async` is LIVE / imported at `misora.py:72, 134` — REMOVED from dead-code candidates!**
+   - `MAP-055`: `apply_ngui_wrapper` dead branch (`misora.py:7634-7639`) + unused imports/dead-stores.
+3. **RECONCILED DOC ERRATUM (ZERO CODE/IMMUTABLE EDITS):**
+   - `MAP-056`: Exact AST report split is `489 test_* / 12 production` (`501` total; `C-19`).
+4. **PERMANENTLY PROTECTED — NEVER DELETE (Add Guard Test):**
+   - `MAP-052`: `has_jp_key` (`core/xunity_sync.py:184-186`) & `clear_icon_cache` (`assets/icon.py:235`).
+   - Plus `find_and_update` (`MAP-022`), `clone_boxes`, and `build_xuat_index_async` (LIVE).

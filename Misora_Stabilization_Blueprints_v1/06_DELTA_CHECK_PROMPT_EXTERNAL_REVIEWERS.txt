@@ -1,0 +1,43 @@
+================================================================================
+PROMPT DELTA-CHECK FINAL UNTUK EXTERNAL REVIEWER (GPT-6 / GEMINI NEON / CLAUDE / QWEN)
+================================================================================
+Gunakan prompt ringkas ini bersama `Misora_Stabilization_Blueprints_v2.zip` untuk
+meminta konversi ruling `HOLD`/`CONDITIONAL` -> `CLEARED` dalam 1 putaran cepat.
+================================================================================
+
+# MISORA: STORY EDITOR — FINAL DELTA-CHECK REVIEW: MASTER STABILIZATION BLUEPRINTS v2
+
+## 1. Posisi & Mode
+Mode: **READ-ONLY DELTA-CHECK REVIEW ONLY** (nol edit kode, nol commit/push, nol klaim uji Windows lokal).
+Terima kasih atas audit v1 Anda yang sangat tajam. Seluruh blocker dan rekomendasi konsensus dari 5 panel (Claude Sonnet 5.5, Gemini Neon, Qwen, GPT-6, Gemini MCP) telah direkonsiliasi penuh ke dalam **`Misora_Stabilization_Blueprints_v2.zip`**.
+
+## 2. Pin Repositori GitHub Terkini (Post-`STAB-W0-01`)
+- **Repo A (`ImaterialC/Misora-Editor` `main`):** `6176c162b1ddda730a9209d5993e47556fc1ee1b`
+  * `STAB-W0-01` (`v1.4.15.1`) SUDAH selesai & ter-push (`4212a792` + N-4 `46b68304` + Cloud Sync `6176c162`); produksi `.py` 100% identik dengan `41282820`.
+  * Baseline test split-run saat ini: `516 = 476 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`0` non-fixture fails).
+- **Repo B (`ImaterialC/Misora-Reference` `main`):** `MASTER_AUDIT_MAP.md` provenance @ `63035967a5d1ab11c4a42c3fd1d8e4c248e98eee` (58 canonical `MAP-*` + `CQ-01`).
+
+## 3. Ringkasan Delta v1 -> v2 yang Wajib Anda Verifikasi
+1. **Rekonsiliasi 100% Canonical `MAP-*` ID (1:1 dengan `MASTER_AUDIT_MAP.md @ 63035967`):**
+   - Seluruh 58 entri kanonis (`9 + 35 + 7 + 7`) + `CQ-01` dipetakan ulang tanpa 1 pun ID tertukar atau hilang (memulihkan `MAP-005, 009, 019, 035, 038, 046, 061`).
+   - 3 temuan nyata tambahan dipisahkan ke `STAB-EXTRA-01..03` (tanpa menimpa ID kanonis).
+   - Nomor versi masa depan tidak lagi di-hardcode di blueprint (menggunakan Session ID `STAB-W0-02`..`STAB-W3-01`; versi 4-segmen ditetapkan +1 per sesi kode).
+2. **Korupsi Escape v1 Diperbaiki & Diverifikasi Programatik:**
+   - Seluruh berkas ditulis dengan raw string; fixture mixed-EOL `MAP-024/033/034/037` menggunakan byte literal `b"JP1=EN1\r\nJP2=EN2\nJP3=EN3\r\n"` dan `b"# comment\nJP=EN\r\n"`.
+3. **4 Keputusan Kontrak Dikunci Sesuai Konsensus 5/5:**
+   - Decision A (`CQ-01`) = **A1** (validasi sebelum mutasi; **`STAB-W1-03` dijalankan SEBELUM `STAB-W1-04`** untuk memperbaiki bug crash `misora.py:18959` terlebih dahulu).
+   - Decision B (`MAP-020`, bukan `MAP-022`) = **B1** (sesi tersendiri `STAB-W1-11`, pre-check sebelum repack/backup, jaga 4-tuple `load_bundle_story()`, fast-path `(size, mtime_ns)` + SHA-256, refresh fingerprint di seluruh jalur tulis/reload, `AGENTS.md §6` exit-save safe).
+   - Decision C (`MAP-060`) = **C1** (counter unik `ineligible_box_count`, guard Box-0/empty fallback `L14083`).
+   - Decision D (Wave 3) = **KEEP STRICTLY GATED / SEPARATE CHARTER** (`build_xuat_index_async` dicabut dari daftar dead code karena LIVE; `MAP-052` dilindungi permanen).
+4. **Penutupan Semua Blocker Teknis Gelombang 0–2:**
+   - **Wave 0:** `MAP-009` deduplikasi `destroy`/`_on_root_destroy` + sweep non-interaktif `winfo_children()`, `XuatCleanupDialog` `L22382` closure leak, queue-only deadlock-free join, uji statistik monolitik `N >= max(5, ceil(ln(0.05)/ln(1-p)))`, pemisahan counter `_mtl_single_pending` vs `_mtl_batch_pending` (`MAP-003`), daemon worker queue + subprocess exit timeout (`MAP-004`), `MAP-006` pending callbacks, `MAP-002` `CONFIG_PATH`/`gc.collect()`.
+   - **Wave 1:** `box.segments` -> `box.segs`; `AGENTS.md §16` -> `§3/§4/§5/§6`; dirty open-doc guard + shared remap helper (`STAB-W1-01`); skip-and-report cross-segment match (`STAB-EXTRA-01`); `cur_tx == old_text` guard & `L18959` fix (`STAB-W1-03`); sentinel `r"\e"` + DEF-01 `" "` (`STAB-W1-04`); audit 5 caller `_get_box_record_span` + non-contiguous `vo_` (`STAB-W1-05`); strictly ASCII CR/LF splitter + `newline=None` menggantikan `str.splitlines()` (`STAB-W1-06`); rekonsiliasi `escape`/`unescape` + lazy import 2-tier matching (`STAB-W1-07`); `open_file() -> bool` + `MAP-019`/`061` (`STAB-W1-08`); pemecahan permanen `STAB-W1-09`/`10`/`11`.
+   - **Wave 2:** `is_box0_active` + `_on_toggle_card_lock` + probe `MAP-041` reused card (`STAB-W2-01`); center-point monitor lookup + `state() == "normal"` + `work_area=None` + behavioral `> 2**32` `HMONITOR` test (`STAB-W2-02`); right-first pack priority `_build_status_bar()` + `946x720`/`768x720` bbox tests + keep `winfo_ismapped()` pada `_redraw_pixel_rulers` (`STAB-W2-03`).
+
+## 4. Output yang Diminta
+Mohon lakukan **delta-check ringkas** terhadap `Misora_Stabilization_Blueprints_v2.zip` dan keluarkan ruling terpisah (`CLEARED` / `CONDITIONAL` / `HOLD`) untuk:
+1. Governance & Canonical ID Integrity
+2. Wave 0 (`STAB-W0-02`..`03`)
+3. Wave 1 Part 1 (`STAB-W1-01`..`05`)
+4. Wave 1 Part 2 (`STAB-W1-06`..`11`)
+5. Wave 2 (`STAB-W2-01`..`03`) & Wave 3 Policy (`STAB-W3-01`)
