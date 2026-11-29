@@ -39,4 +39,29 @@ Penilaian di bawah disusun dari audit silang 15 berkas di notebook [Misora](http
 * **Pemburu Bug Dalam (*Deep Hunters*):** **`GeminiNeon`** (penghasil temuan unik tertinggi, terutama celah logika lintas modul) + **`ClaudeSonnet-5-5`** (sangat rapi pada *edge case* & *threading*) + **`ZAIAgent`** (kuat di AST, teardown, dan detail infrastruktur) + **`Mistral`** (minim *noise* & tajam di *state* UX/XUAT).
 * **Verifikator & Hakim (*Independent Judges*):** **`GPT-6` (`ChatGPT-Post T04`)** dan **`Qwen` (`Qwen4Max` / `Qwen4Max2`)** — keduanya terbukti paling disiplin menolak halusinasi, memeriksa *line-by-line* ke commit pin, serta menjaga batas bukti (`0` halusinasi, dan justru menyelamatkan proyek dari halusinasi P0 `GeminiNeon`).
 
-Silakan unggah berkas **`STAB_W0_01_Implementation_Plan.md`** ke chat ini sekarang agar langsung saya bedah (cek kompatibilitas 4-segmen `1.4.15.1`, 3 *non-fixture fail*, docstring `test_v15_s02:253`, diff, dan aritmetika tes) sebelum dikirim ke GPT-6 dan Qwen!
+# GPT 6 Verdict
+## 4\. Report inventory and coverage matrix
+
+I inspected the 15 individual AI exports in `audit_post_t04/Result/`, the accompanying benchmark and synthesis, the numbered audit artifacts, the latest Gemini blueprint pack, and the split-source index. The reports are not equally grounded: the number of AIs repeating a claim is not evidence that it is correct.
+
+### 4.1 Original AI audit exports
+
+The abbreviations below are used in the master map. The listed findings are the reports’ own claims, not counts of independently verified defects.
+
+| Code | Report file | Reported scope / coverage | Grounding assessment |
+|--------|--------|--------|--------|
+| CP | `ChatGPT-Post T04 Audit Findings.md` | Broad pinned `misora.py` review; 9 SCAN findings | Strongest direct-source grounding in the report set. Its use of `CONFIRMED` for some static findings still requires runtime evidence. |
+| TM | `ChatGPT5.4TerraMax.md` | T-03 card reuse, JP-key handling, dead-code candidates; 3 findings | Narrow coverage. Useful secondary observations, but not a comprehensive audit. |
+| CL | `Claude.md` | T-03, workers, geometry and source hygiene; 8 findings | Grounding caveat: its working copy was not pinned reliably; it reported seeing a stale public source snapshot and also noted possible exposure to another audit’s finding title. |
+| CS | `ClaudeSonnet-5-5.txt` | Waves 0-3; 16 SCAN findings | Useful detailed analysis. The working copy had no `.git`; the requested commit was inferred from the source hash rather than independently resolved. No Misora runtime tests were run. |
+| CX | `GPTCodex5.6TerraH.txt` | Four prominent findings plus dead-code scan | Useful targeted source review, but shallow. Some `CONFIRMED` labels exceed its own no-test/no-GUI verification boundary. |
+| GCr | `GeminiCarbon.md` | Waves 0-2; 8 SCAN findings | Partially grounded and comparatively shallow; overlaps substantially with GeminiNeon. |
+| GNe | `GeminiNeon.md` | Broad Waves 0-3; 18 SCAN findings | High coverage, but several severe labels were assigned without reproduction. Its alleged P0 AST destructive-wipe finding is false in the form reported. |
+| GK | `Grok1.md` | Teardown, T-03, data safety, geometry and dead code; 9 findings | Generally accurate source-oriented cross-check. Still static evidence, not runtime confirmation. |
+| MA | `Meta AI.md` | 16 purported findings | **Ungrounded.** Its own report contains multiple `UNABLE TO FETCH` qualifications and recycles claims without independent source verification. Do not treat it as corroboration. |
+| MM | `Mistral.txt` | Waves 0-3, including XUAT and lifecycle; 15 findings | Useful broad review. Commit provenance was not independently established because its environment lacked Git. Contains an important disagreement on pool-card visual reset. |
+| Q1 | `Qwen4Max.txt` | Core codec/XUAT and selected `misora.py` findings; 13 findings | Strong core-focused review and useful probes. It only had about the first 905 lines of `misora.py`; several later UI findings were explicitly inaccessible. |
+| Q2 | `Qwen4Max2.md` | Pinned raw source plus split-source material; 11 findings | Good split-source grounding. Some `core/*` line references were approximate. The `cae07e6e…` source hash prefix matches the split index/symbol-index anchor. |
+| ZA | `ZAIAgent.txt` | Teardown, AST and hygiene; 13 findings | Strong static inventory and a clean zero-edit claim. It contains a minor internal count inconsistency (`21` versus `15 + 2`\) that should not be carried forward. |
+| C1 | `ChatGPT1.md` | No usable scan findings | Truncated export stub. Exclude from evidence. |
+| ZW | `ZAIWeb.txt` | T-01 Rev 2 review at `648cb52…` | Wrong task and wrong baseline for this audit. Exclude from the Post-T-04 bug map. |
