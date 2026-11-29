@@ -1,0 +1,32 @@
+================================================================================
+PROMPT FINAL DELTA-CHECK v2.1 UNTUK GPT-6 & CLAUDE (1 PUTARAN SINGKAT)
+================================================================================
+Unggah `Misora_Stabilization_Blueprints_v2.1.zip` (atau push folder
+`Misora_Stabilization_Blueprints_v2_1/` ke `ImaterialC/Misora-Reference`), lalu
+kirimkan blok di bawah ke GPT-6 & Claude untuk konversi akhir HOLD/CONDITIONAL -> CLEARED.
+================================================================================
+
+# MISORA: STORY EDITOR — FINAL DELTA-CHECK: MASTER STABILIZATION BLUEPRINTS v2.1
+
+Mode: **READ-ONLY DELTA-CHECK ONLY** (nol edit kode, nol commit/push, nol klaim uji Windows lokal).
+Pin Repo A (`ImaterialC/Misora-Editor` `main`): `6176c162b1ddda730a9209d5993e47556fc1ee1b` (`v1.4.15.1`, post-`STAB-W0-01` + N-4 + Cloud Sync; 0 perubahan `.py` produksi sejak `41282820`).
+Pin `MASTER_AUDIT_MAP.md`: `63035967a5d1ab11c4a42c3fd1d8e4c248e98eee`.
+
+## Ringkasan Delta v2 -> v2.1 (Menutup Seluruh 4 Blocker GPT-6 + Temuan Claude & Gemini Reviewer)
+1. **Structural-Signature Identity Guard (Menutup GPT-6 HOLD #1 pada `STAB-W1-01` & `STAB-W1-09`):**
+   - `len(new_doc.boxes) == len(old_doc.boxes)` kini eksplisit HANYA prasyarat awal, BUKAN bukti identitas box.
+   - Remap lock (`MAP-011`) dan JP-key (`MAP-026`) mewajibkan verifikasi structural signature unik per box, abort/skip bila ambigu, dan menambahkan TDD wajib untuk 2-box swap (`[A, B] -> [B, A]`) serta ambiguitas konten duplikat.
+2. **Kontrak Eksplisit `MAP-020` (`DEC-18`) + Zero-TOCTOU Load Sibling + Multi-Doc Exit (Menutup GPT-6 HOLD #2, Claude #8, Gemini E-4):**
+   - Ditambahkan `FileFingerprint(size, mtime_ns, sha256)` `NamedTuple` dan fungsi sibling `load_bundle_story_with_fingerprint()` (wrapper 4-tuple lama tetap 100% utuh).
+   - Dipisahkan tegas antara fast-path `(size, mtime_ns)` di UI preflight (sebelum `.bak` & repack) vs verifikasi otoritatif `expected_source_sha256` di dalam `save_bundle_story()` (plus cek intra-save sebelum `os.replace()`).
+   - Refresh fingerprint dikunci pada 6 jalur tulis/reload aktual (tanpa Save As `.unity3d`) dan ditambah kontrak + acceptance test multi-document `_on_app_exit()`.
+3. **Cakupan Penuh Mixed-EOL Termasuk `find_and_update()` + Edge Case Splitter (Menutup GPT-6 C, Claude #5/#7, Gemini E-3):**
+   - `split_lines_preserve_eol()` berhenti pada trailing zero-length match (`if m.start() == len(text): break` — nol pasangan `("", "")` palsu).
+   - `find_and_update()` diwajibkan memakai `split_lines_preserve_eol()` + `newline=None` dengan fixture mixed-EOL tersendiri; `misora.py` pembuat `BatchSyncTarget.norm_key` dimasukkan ke scope `STAB-W1-07` (`MAP-063`).
+4. **Rollback Transaksional Multi-Box Paste-Script & Guard `cur_tx` (Menutup GPT-6 D, Claude #9):**
+   - `STAB-W1-03` menyimpan snapshot seluruh box target sebelum `apply_to_document()` dan me-rollback seluruh mutasi parsial bila gagal di tengah jalan (0 delta hantu) + normalisasi widget untuk `cur_tx == old_text`.
+5. **Wave 0, v2 Whitespace, `MAP-036` Undo, `DEC-17..21`, & Folder Hygiene (Menutup GPT-6 E, Claude #3/#4/#6, Gemini E-1/E-2/E-5):**
+   - Rumus gate monolitik `STAB-W0-02` mendefinisikan `p == 0` (tanpa bagi nol / tanpa klaim fix palsu) dan `p == 1.0` (`N = 5`); kontradiksi `"2 modul"` vs 4 nama diganti audit grep live Phase 2A.
+   - `STAB-W1-04` menangani argumen whitespace-only (`NBSP`, `\u2003`, `\x1f`) & `\x1c–\x1e` pada `from_v2_text()`; `STAB-W1-05` memakai kriteria restorasi semantik/struktural untuk Undo `MAP-036`; `STAB-W1-01` mengecek kontrak `BUG-24` & menambah `DEC-21` untuk `stale_disk_diverged`; `STAB-W2-02` mengecek kompatibilitas tes `-N` lama; `STAB-W2-03` memotong compaction opsional (Feature Freeze); nama folder dirapikan ke `Misora_Stabilization_Blueprints_v2_1/`; `DEC-17..21` ditegaskan wajib dicatat di `docs/project/DECISIONS.md` sebelum Wave 1 dimulai dan izin eksekusi tetap memerlukan `Proceed` eksplisit per sesi.
+
+Mohon konfirmasi delta-check singkat atas v2.1 dan berikan ruling per gelombang (`CLEARED` / `CONDITIONAL` / `HOLD`).
