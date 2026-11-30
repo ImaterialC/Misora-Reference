@@ -1,5 +1,5 @@
-# misora.py PART 04/17 | ORIG L4347-L5327/24004 | SHA:cae07e6eef41
-# SYMS: L4347:MisoraApp._apply_styles, L4709:MisoraApp._build_menu, L5129:MisoraApp._build_search_bar, L5303:MisoraApp._show_replace_row, L5314:MisoraApp._hide_replace_row
+# misora.py PART 04/18 | ORIG L4366-L5346/24804 | SHA:dcc7cb5b91ed
+# SYMS: L4366:MisoraApp._apply_styles, L4728:MisoraApp._build_menu, L5148:MisoraApp._build_search_bar, L5322:MisoraApp._show_replace_row, L5333:MisoraApp._hide_replace_row
 
     def _apply_styles(self) -> None:
         """Apply WCAG contrast-safe theme colors & UI font sizing to all ttk widgets."""

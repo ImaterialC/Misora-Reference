@@ -1,5 +1,5 @@
-# misora.py PART 01/17 | ORIG L1-L1496/24004 | SHA:cae07e6eef41
-# SYMS: L157:def _put_queue_cancellable, L179:def _get_app_version, L202:def _get_work_area, L263:class ToolTip, L266:ToolTip.__init__, L280:ToolTip.set_text, L290:ToolTip.on_enter, L299:ToolTip.on_leave, L303:ToolTip.on_destroy, L307:ToolTip.cancel_timer, L315:ToolTip.widget_exists, L321:ToolTip.show_tip, L376:ToolTip.hide_tip, L387:def create_tooltip, L638:def wcag_relative_luminance, L653:def wcag_contrast_ratio, L661:def best_contrast_fg, L674:def _ensure_wcag_fg, L688:def _wcag_muted_fg, L709:def init_process_dpi_awareness, L734:def sanitize_window_geometry, L762:class NguiColorPickerPopup, L770:NguiColorPickerPopup.__init__, L829:NguiColorPickerPopup._build_ui, L1043:NguiColorPickerPopup._select_stop, L1053:NguiColorPickerPopup._render_hue_bar, L1086:NguiColorPickerPopup._render_sv_map, L1124:NguiColorPickerPopup._render_gradient_preview, L1162:NguiColorPickerPopup._sync_ui_from_hsv, L1200:NguiColorPickerPopup._on_sv_drag, L1207:NguiColorPickerPopup._on_hue_drag, L1213:NguiColorPickerPopup._set_color_hex, L1227:NguiColorPickerPopup._on_hex_entry_commit, L1236:NguiColorPickerPopup._toggle_eyedropper, L1255:NguiColorPickerPopup._poll_eyedropper, L1317:NguiColorPickerPopup._stop_eyedropper, L1334:NguiColorPickerPopup._commit_single_color, L1340:NguiColorPickerPopup._commit_gradient_color, L1347:NguiColorPickerPopup._on_escape, L1353:NguiColorPickerPopup._on_close, L1369:def safe_grab_release, L1379:class ProjectDiffDialog, L1382:ProjectDiffDialog.__init__
+# misora.py PART 01/18 | ORIG L1-L1498/24804 | SHA:dcc7cb5b91ed
+# SYMS: L159:def _put_queue_cancellable, L181:def _get_app_version, L204:def _get_work_area, L265:class ToolTip, L268:ToolTip.__init__, L282:ToolTip.set_text, L292:ToolTip.on_enter, L301:ToolTip.on_leave, L305:ToolTip.on_destroy, L309:ToolTip.cancel_timer, L317:ToolTip.widget_exists, L323:ToolTip.show_tip, L378:ToolTip.hide_tip, L389:def create_tooltip, L640:def wcag_relative_luminance, L655:def wcag_contrast_ratio, L663:def best_contrast_fg, L676:def _ensure_wcag_fg, L690:def _wcag_muted_fg, L711:def init_process_dpi_awareness, L736:def sanitize_window_geometry, L764:class NguiColorPickerPopup, L772:NguiColorPickerPopup.__init__, L831:NguiColorPickerPopup._build_ui, L1045:NguiColorPickerPopup._select_stop, L1055:NguiColorPickerPopup._render_hue_bar, L1088:NguiColorPickerPopup._render_sv_map, L1126:NguiColorPickerPopup._render_gradient_preview, L1164:NguiColorPickerPopup._sync_ui_from_hsv, L1202:NguiColorPickerPopup._on_sv_drag, L1209:NguiColorPickerPopup._on_hue_drag, L1215:NguiColorPickerPopup._set_color_hex, L1229:NguiColorPickerPopup._on_hex_entry_commit, L1238:NguiColorPickerPopup._toggle_eyedropper, L1257:NguiColorPickerPopup._poll_eyedropper, L1319:NguiColorPickerPopup._stop_eyedropper, L1336:NguiColorPickerPopup._commit_single_color, L1342:NguiColorPickerPopup._commit_gradient_color, L1349:NguiColorPickerPopup._on_escape, L1355:NguiColorPickerPopup._on_close, L1371:def safe_grab_release, L1381:class ProjectDiffDialog, L1384:ProjectDiffDialog.__init__
 
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -16,6 +16,7 @@ import colorsys
 import concurrent.futures
 import copy
 import ctypes
+import gc
 import hashlib
 import json
 import math
@@ -29,6 +30,7 @@ import threading
 import time
 import tkinter as tk
 import webbrowser
+import weakref
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path

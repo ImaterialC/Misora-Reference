@@ -1,5 +1,5 @@
-# misora.py PART 02/17 | ORIG L1497-L2881/24004 | SHA:cae07e6eef41
-# SYMS: L1497:def write_atomic_utf8, L1508:def make_collision_resistant_backup_path, L1539:def _get_box_uid, L1551:def _hash_mtl_source, L1556:def compute_stable_lock_key, L1561:def get_document_stable_locks, L1578:def restore_stable_locks, L1604:class _ReplaceRowProxy, L1607:_ReplaceRowProxy.__init__, L1610:_ReplaceRowProxy.pack_forget, L1614:_ReplaceRowProxy.grid_remove, L1618:_ReplaceRowProxy.pack, L1622:_ReplaceRowProxy.grid, L1626:_ReplaceRowProxy.winfo_viewable, L1629:_ReplaceRowProxy.winfo_manager, L1633:class _AllScriptPoolCard, L1636:_AllScriptPoolCard.__init__, L1725:class _AllScriptBox0Card, L1728:_AllScriptBox0Card.__init__, L1788:class _XuatBoxSnapshot, L1796:class _XuatDocSnapshot, L1799:_XuatDocSnapshot.__init__, L1824:_XuatDocSnapshot.get_metadata, L1828:class _ProgressTask, L1838:class _ProgressTaskManager, L1855:_ProgressTaskManager.__init__, L1870:_ProgressTaskManager.post_start, L1879:_ProgressTaskManager.post_progress, L1893:_ProgressTaskManager.post_complete, L1896:_ProgressTaskManager.post_fail, L1899:_ProgressTaskManager.post_cancel, L1905:_ProgressTaskManager.start, L1916:_ProgressTaskManager.update, L1927:_ProgressTaskManager.complete, L1932:_ProgressTaskManager.fail, L1937:_ProgressTaskManager.cancel, L1942:_ProgressTaskManager._ensure_polling, L1953:_ProgressTaskManager._poll, L1961:_ProgressTaskManager.drain_now, L2031:_ProgressTaskManager._refresh_display, L2080:_ProgressTaskManager.shutdown, L2112:class MisoraApp, L2115:MisoraApp.__init__, L2516:MisoraApp._close_splash_safely, L2525:MisoraApp.withdraw, L2531:MisoraApp.deiconify, L2535:MisoraApp.get_icon, L2539:MisoraApp.safe_clipboard_get, L2551:MisoraApp.safe_clipboard_set, L2567:MisoraApp._install_exception_hooks, L2576:MisoraApp.report_callback_exception, L2585:MisoraApp._on_app_exit, L2630:MisoraApp._on_root_destroy, L2720:MisoraApp.destroy
+# misora.py PART 02/18 | ORIG L1499-L2900/24804 | SHA:dcc7cb5b91ed
+# SYMS: L1499:def write_atomic_utf8, L1510:def make_collision_resistant_backup_path, L1541:def _get_box_uid, L1553:def _hash_mtl_source, L1558:def compute_stable_lock_key, L1563:def get_document_stable_locks, L1580:def restore_stable_locks, L1606:class _ReplaceRowProxy, L1609:_ReplaceRowProxy.__init__, L1612:_ReplaceRowProxy.pack_forget, L1616:_ReplaceRowProxy.grid_remove, L1620:_ReplaceRowProxy.pack, L1624:_ReplaceRowProxy.grid, L1628:_ReplaceRowProxy.winfo_viewable, L1631:_ReplaceRowProxy.winfo_manager, L1635:class _AllScriptPoolCard, L1638:_AllScriptPoolCard.__init__, L1727:class _AllScriptBox0Card, L1730:_AllScriptBox0Card.__init__, L1790:class _XuatBoxSnapshot, L1798:class _XuatDocSnapshot, L1801:_XuatDocSnapshot.__init__, L1826:_XuatDocSnapshot.get_metadata, L1830:class _ProgressTask, L1840:class _ProgressTaskManager, L1857:_ProgressTaskManager.__init__, L1872:_ProgressTaskManager.post_start, L1881:_ProgressTaskManager.post_progress, L1895:_ProgressTaskManager.post_complete, L1898:_ProgressTaskManager.post_fail, L1901:_ProgressTaskManager.post_cancel, L1907:_ProgressTaskManager.start, L1918:_ProgressTaskManager.update, L1929:_ProgressTaskManager.complete, L1934:_ProgressTaskManager.fail, L1939:_ProgressTaskManager.cancel, L1944:_ProgressTaskManager._ensure_polling, L1955:_ProgressTaskManager._poll, L1963:_ProgressTaskManager.drain_now, L2033:_ProgressTaskManager._refresh_display, L2082:_ProgressTaskManager.shutdown, L2114:class MisoraApp, L2117:MisoraApp.__init__, L2519:MisoraApp._close_splash_safely, L2528:MisoraApp.withdraw, L2534:MisoraApp.deiconify, L2538:MisoraApp.get_icon, L2542:MisoraApp.safe_clipboard_get, L2554:MisoraApp.safe_clipboard_set, L2570:MisoraApp._install_exception_hooks, L2587:MisoraApp.report_callback_exception, L2596:MisoraApp._on_app_exit, L2654:MisoraApp._teardown_app_resources, L2812:MisoraApp._on_root_destroy, L2816:MisoraApp.destroy
 
 def write_atomic_utf8(
     path: Union[str, Path],
@@ -807,7 +807,8 @@ class MisoraApp(tk.Tk):
         self._filtered_glossary_items: List[Dict[str, str]] = list(NGUI_GLOSSARY_ITEMS)
         self._mtl_drawer_queue: queue.Queue = queue.Queue()
         self._mtl_drawer_poll_id: Optional[str] = None
-        self._mtl_drawer_pending: int = 0
+        self._mtl_single_pending: int = 0
+        self._mtl_batch_pending: Dict[int, int] = {}
         self._mtl_drawer_req_seq: int = 0
         self._mtl_drawer_latest_seq: Dict[str, int] = {}
         self._mtl_drawer_cache: "collections.OrderedDict[Tuple[str, str], str]" = collections.OrderedDict()
@@ -1072,13 +1073,21 @@ class MisoraApp(tk.Tk):
     # Global Exception Hooks & Exit Lifecycle
     # -------------------------------------------------------------------------
     def _install_exception_hooks(self) -> None:
+        self._prev_excepthook = sys.excepthook
+        app_ref = weakref.ref(self)
+
         def _sys_excepthook(exc_type, exc_value, exc_tb):
             if issubclass(exc_type, KeyboardInterrupt):
                 sys.__excepthook__(exc_type, exc_value, exc_tb)
                 return
-            self.logger.exception("Unhandled Python exception:", exc_value)
+            app = app_ref()
+            if app is not None and hasattr(app, "logger") and app.logger:
+                app.logger.exception("Unhandled Python exception:", exc_value)
+            else:
+                sys.__excepthook__(exc_type, exc_value, exc_tb)
 
         sys.excepthook = _sys_excepthook
+        self._installed_excepthook = _sys_excepthook
 
     def report_callback_exception(self, exc, val, tb) -> None:  # type: ignore[override]
         self.logger.exception("Unhandled Tkinter callback exception:", val)
@@ -1134,98 +1143,39 @@ class MisoraApp(tk.Tk):
         self._cleanup_drag_and_drop()
         self.destroy()
 
-    def _on_root_destroy(self, event: tk.Event) -> None:
-        if event.widget is self:
-            self._destroyed = True
-            self._close_splash_safely()
-            self.search_cancel_flag = True
-            if hasattr(self, "_search_cancel_event") and self._search_cancel_event is not None:
-                try:
-                    self._search_cancel_event.set()
-                except Exception:
-                    pass
-            if hasattr(self, "_cancel_mtl_all_batch"):
-                try:
-                    self._cancel_mtl_all_batch()
-                except Exception:
-                    pass
+    _TK_VAR_ATTRS = (
+        "var_log_to_file", "var_xuat_safety_backup", "var_log_level",
+        "var_console_autoscroll", "var_continuous_view", "var_preview_compiled",
+        "var_show_ngui_ribbon", "var_show_left_panel", "var_show_line_numbers",
+        "var_show_column_ruler", "var_case", "var_regex", "var_ignore_ws",
+        "var_inc_bundles", "var_inc_text", "folder_path_var",
+        "var_dialogue_box_sel", "var_font_family", "var_custom_font",
+        "var_dlg_font_sz", "var_raw_font_sz", "var_ui_font_sz", "var_preset",
+        "var_glossary_filter", "var_sync_xuat", "var_mtl_all_engine",
+        "var_box0_title", "var_box0_subtitle", "var_select_box_mode",
+        "search_var", "replace_var", "scope_var", "speaker_var",
+    )
+
+    def _teardown_app_resources(self) -> None:
+        """Idempotent teardown of Tk resources, workers, child dialogs, and hooks (MAP-007/008/009)."""
+        if getattr(self, "_teardown_done", False):
+            return
+        self._teardown_done = True
+        self._destroyed = True
+
+        if hasattr(self, "_close_splash_safely"):
             try:
-                for job_id in self.tk.call("after", "info"):
-                    try:
-                        self.after_cancel(job_id)
-                    except Exception:
-                        pass
+                self._close_splash_safely()
             except Exception:
                 pass
-            if hasattr(self, "_search_poll_job") and self._search_poll_job:
-                try:
-                    self.after_cancel(self._search_poll_job)
-                except Exception:
-                    pass
-                self._search_poll_job = None
-            if hasattr(self, "_mtl_poll_job") and self._mtl_poll_job:
-                try:
-                    self.after_cancel(self._mtl_poll_job)
-                except Exception:
-                    pass
-                self._mtl_poll_job = None
-            if hasattr(self, "_mtl_drawer_poll_id") and self._mtl_drawer_poll_id:
-                try:
-                    self.after_cancel(self._mtl_drawer_poll_id)
-                except Exception:
-                    pass
-                self._mtl_drawer_poll_id = None
-            if hasattr(self, "_xuat_index_cancel") and self._xuat_index_cancel is not None:
-                try:
-                    self._xuat_index_cancel.set()
-                except Exception:
-                    pass
-                self._xuat_index_cancel = None
-            if hasattr(self, "_xuat_index_thread") and self._xuat_index_thread is not None:
-                try:
-                    if self._xuat_index_thread.is_alive():
-                        self._xuat_index_thread.join(timeout=1.0)
-                except Exception:
-                    pass
-                self._xuat_index_thread = None
-            if hasattr(self, "_xuat_index_poll_id") and self._xuat_index_poll_id:
-                try:
-                    self.after_cancel(self._xuat_index_poll_id)
-                except Exception:
-                    pass
-                self._xuat_index_poll_id = None
-            if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
-                try:
-                    self._progress_mgr.shutdown()
-                except Exception:
-                    pass
-            if hasattr(self, "_toast_after_id") and self._toast_after_id:
-                try:
-                    self.after_cancel(self._toast_after_id)
-                except Exception:
-                    pass
-                self._toast_after_id = None
-            if hasattr(self, "_status_after_id") and self._status_after_id:
-                try:
-                    self.after_cancel(self._status_after_id)
-                except Exception:
-                    pass
-                self._status_after_id = None
-            if hasattr(self, "_close_speaker_autocomplete"):
-                try:
-                    self._close_speaker_autocomplete()
-                except Exception:
-                    pass
-            if hasattr(self, "_speaker_focus_out_after_id") and self._speaker_focus_out_after_id:
-                try:
-                    self.after_cancel(self._speaker_focus_out_after_id)
-                except Exception:
-                    pass
-                self._speaker_focus_out_after_id = None
-            self._cleanup_drag_and_drop()
 
-    def destroy(self) -> None:
-        self._destroyed = True
+        # Restore sys.excepthook only if still pointing to our installed hook (MAP-008)
+        prev = getattr(self, "_prev_excepthook", None)
+        installed = getattr(self, "_installed_excepthook", None)
+        if prev is not None and installed is not None and sys.excepthook is installed:
+            sys.excepthook = prev
+
+        # Signal worker cancellations
         self.search_cancel_flag = True
         if hasattr(self, "_search_cancel_event") and self._search_cancel_event is not None:
             try:
@@ -1237,6 +1187,7 @@ class MisoraApp(tk.Tk):
                 self._cancel_mtl_all_batch()
             except Exception:
                 pass
+
         # Sweep all pending Tk after jobs first (BUG-32)
         try:
             for job_id in self.tk.call("after", "info"):
@@ -1247,24 +1198,27 @@ class MisoraApp(tk.Tk):
         except Exception:
             pass
 
-        if hasattr(self, "_search_poll_job") and self._search_poll_job:
-            try:
-                self.after_cancel(self._search_poll_job)
-            except Exception:
-                pass
-            self._search_poll_job = None
-        if hasattr(self, "_mtl_poll_job") and self._mtl_poll_job:
-            try:
-                self.after_cancel(self._mtl_poll_job)
-            except Exception:
-                pass
-            self._mtl_poll_job = None
-        if hasattr(self, "_mtl_drawer_poll_id") and self._mtl_drawer_poll_id:
-            try:
-                self.after_cancel(self._mtl_drawer_poll_id)
-            except Exception:
-                pass
-            self._mtl_drawer_poll_id = None
+        for job_attr in (
+            "_search_poll_job",
+            "_mtl_poll_job",
+            "_mtl_drawer_poll_id",
+            "_xuat_index_poll_id",
+            "_toast_after_id",
+            "_status_after_id",
+            "_speaker_focus_out_after_id",
+            "_cont_resize_job",
+            "_eyedropper_after_id",
+        ):
+            if hasattr(self, job_attr):
+                job_id = getattr(self, job_attr)
+                if job_id:
+                    try:
+                        self.after_cancel(job_id)
+                    except Exception:
+                        pass
+                    setattr(self, job_attr, None)
+
+        # Cancel & bounded-join XUAT index worker (queue-only, deadlock-free)
         if hasattr(self, "_xuat_index_cancel") and self._xuat_index_cancel is not None:
             try:
                 self._xuat_index_cancel.set()
@@ -1278,50 +1232,19 @@ class MisoraApp(tk.Tk):
             except Exception:
                 pass
             self._xuat_index_thread = None
-        if hasattr(self, "_xuat_index_poll_id") and self._xuat_index_poll_id:
-            try:
-                self.after_cancel(self._xuat_index_poll_id)
-            except Exception:
-                pass
-            self._xuat_index_poll_id = None
+
         if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
             try:
                 self._progress_mgr.shutdown()
             except Exception:
                 pass
-        if hasattr(self, "_toast_after_id") and self._toast_after_id:
-            try:
-                self.after_cancel(self._toast_after_id)
-            except Exception:
-                pass
-            self._toast_after_id = None
-        if hasattr(self, "_status_after_id") and self._status_after_id:
-            try:
-                self.after_cancel(self._status_after_id)
-            except Exception:
-                pass
-            self._status_after_id = None
+
         if hasattr(self, "_close_speaker_autocomplete"):
             try:
                 self._close_speaker_autocomplete()
             except Exception:
                 pass
-        for dlg_attr in ("_xuat_cleanup_dialog", "_xuat_cleanup_settings_dialog", "_import_xuat_dialog"):
-            dlg_obj = getattr(self, dlg_attr, None)
-            if dlg_obj is not None:
-                try:
-                    safe_grab_release(dlg_obj)
-                    if dlg_obj.winfo_exists():
-                        dlg_obj.destroy()
-                except Exception:
-                    pass
-                setattr(self, dlg_attr, None)
-        if hasattr(self, "_speaker_focus_out_after_id") and self._speaker_focus_out_after_id:
-            try:
-                self.after_cancel(self._speaker_focus_out_after_id)
-            except Exception:
-                pass
-            self._speaker_focus_out_after_id = None
+
         if hasattr(self, "_toast_queue"):
             self._toast_queue.clear()
         if hasattr(self, "_toast_widget") and self._toast_widget:
@@ -1332,15 +1255,71 @@ class MisoraApp(tk.Tk):
             self._toast_widget = None
         self._toast_active = False
 
-        for job_attr in ("_cont_resize_job", "_eyedropper_after_id"):
-            if hasattr(self, job_attr):
-                job_id = getattr(self, job_attr)
-                if job_id:
+        # Non-interactive child Toplevel sweep (MAP-009)
+        import inspect
+        _tk_or_img_types: Tuple[type, ...] = (
+            (tk.Variable, tk.Image, tkfont.Font, ImageTk.PhotoImage)
+            if ImageTk is not None
+            else (tk.Variable, tk.Image, tkfont.Font)
+        )
+        try:
+            for child in list(self.winfo_children()):
+                if isinstance(child, tk.Toplevel):
                     try:
-                        self.after_cancel(job_id)
+                        if hasattr(child, "_on_close"):
+                            sig = inspect.signature(child._on_close)
+                            if "interactive" in sig.parameters:
+                                child._on_close(interactive=False)
+                            else:
+                                child._on_close()
+                        elif hasattr(child, "close"):
+                            child.close()
+                        else:
+                            safe_grab_release(child)
+                            if child.winfo_exists():
+                                child.destroy()
+                        for c_attr, c_val in list(child.__dict__.items()):
+                            if isinstance(c_val, _tk_or_img_types):
+                                setattr(child, c_attr, None)
+                    except tk.TclError:
+                        pass
                     except Exception:
                         pass
-                    setattr(self, job_attr, None)
+        except Exception:
+            pass
+
+        for dlg_attr in (
+            "_xuat_cleanup_dialog",
+            "_xuat_cleanup_settings_dialog",
+            "_import_xuat_dialog",
+            "_about_dialog",
+            "_translator_dialog",
+            "_color_picker_win",
+            "_support_me_dialog",
+        ):
+            if hasattr(self, dlg_attr):
+                setattr(self, dlg_attr, None)
+
+        # Detach Tk Variable, Tk Image, and PIL ImageTk.PhotoImage references on self before super().destroy() (MAP-007)
+        for attr in self._TK_VAR_ATTRS:
+            if hasattr(self, attr):
+                setattr(self, attr, None)
+        for container in ("var_log_categories", "_theme_hex_vars", "_mtl_drawer_engine_vars"):
+            c = getattr(self, container, None)
+            if isinstance(c, dict):
+                c.clear()
+        for attr, val in list(self.__dict__.items()):
+            if isinstance(val, _tk_or_img_types):
+                setattr(self, attr, None)
+
+        self._cleanup_drag_and_drop()
+
+    def _on_root_destroy(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._teardown_app_resources()
+
+    def destroy(self) -> None:
+        self._teardown_app_resources()
 
         # S8b-2: Dispose all open document environments and prune icon cache
         try:
@@ -1367,15 +1346,53 @@ class MisoraApp(tk.Tk):
         except Exception:
             pass
 
-        self._cleanup_drag_and_drop()
         if hasattr(self, "font_manager") and self.font_manager:
             try:
                 self.font_manager.dispose()
             except Exception:
                 pass
+
+        # Collect descendant widget refs before super().destroy() clears children dicts
+        _dead_widgets: List[Any] = []
+        _w_stack = list(getattr(self, "children", {}).values())
+        while _w_stack:
+            _w = _w_stack.pop()
+            _dead_widgets.append(_w)
+            _ch = getattr(_w, "children", None)
+            if isinstance(_ch, dict) and _ch:
+                _w_stack.extend(_ch.values())
+
+        # Collect detached Tk variables/images/fonts on the live Tcl main thread before super().destroy()
+        gc.collect()
         try:
             super().destroy()
+        except tk.TclError:
+            pass
         finally:
+            # Break remaining widget/helper cycles so self.app = None frees _tkinter.tkapp synchronously on main thread
+            self._progress_mgr = None
+            if hasattr(self, "_all_menus") and isinstance(self._all_menus, list):
+                self._all_menus.clear()
+            for _w in _dead_widgets:
+                _ch = getattr(_w, "children", None)
+                if isinstance(_ch, dict):
+                    _ch.clear()
+                if hasattr(_w, "master"):
+                    _w.master = None
+                if hasattr(_w, "_tclCommands"):
+                    _w._tclCommands = None
+                if hasattr(_w, "tk"):
+                    _w.tk = None
+            _dead_widgets.clear()
+            if hasattr(self, "children") and isinstance(self.children, dict):
+                self.children.clear()
+            for attr, val in list(self.__dict__.items()):
+                if val is not self and (
+                    isinstance(val, tk.Misc)
+                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy")
+                ):
+                    setattr(self, attr, None)
+            gc.collect()
             # Terminate background logger last inside safe try/except (BUG-32)
             if hasattr(self, "logger") and self.logger:
                 try:

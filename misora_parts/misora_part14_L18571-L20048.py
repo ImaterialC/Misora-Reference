@@ -1,5 +1,519 @@
-# misora.py PART 14/17 | ORIG L18373-L19868/24004 | SHA:cae07e6eef41
-# SYMS: L18373:MisoraApp._on_mtl_all_script_translate_all, L18506:MisoraApp._on_mtl_all_script_apply_all, L18585:MisoraApp.on_translate_current_box, L18633:MisoraApp._poll_mtl_queue, L18742:MisoraApp.on_batch_translate, L18749:MisoraApp.on_copy_ai_prompt, L18781:MisoraApp._show_paste_preview_and_apply, L19008:MisoraApp.on_paste_cross_box, L19022:MisoraApp.on_import_script, L19065:MisoraApp._get_xuat_index_roots, L19074:MisoraApp._refresh_xuat_index_async, L19133:MisoraApp._poll_xuat_index_queue, L19190:MisoraApp._get_or_build_xuat_index, L19201:MisoraApp.on_import_from_xuat, L19226:MisoraApp._get_xuat_archive_dir, L19233:MisoraApp._on_toggle_xuat_safety_backup, L19263:MisoraApp._on_xuat_cleanup_settings_dialog, L19278:MisoraApp.on_clean_archive_xuat, L19306:MisoraApp.on_export_script, L19350:MisoraApp._get_word_wrap_params, L19356:MisoraApp.apply_auto_word_wrap, L19494:MisoraApp.on_open_auto_word_wrap, L19504:MisoraApp.on_clear_dialogue_skeleton, L19566:MisoraApp.on_register_unity3d_association, L19631:MisoraApp.on_about, L19742:MisoraApp.on_support_me, L19759:class SupportMeDialog, L19762:SupportMeDialog.__init__
+# misora.py PART 14/18 | ORIG L18571-L20048/24804 | SHA:dcc7cb5b91ed
+# SYMS: L18571:MisoraApp._poll_mtl_drawer_queue, L18674:MisoraApp._on_mtl_drawer_apply_engine, L18731:MisoraApp._is_mtl_empty_or_punct, L18741:MisoraApp._mtl_all_ctx_key, L18745:MisoraApp._find_box_index_by_uid, L18754:MisoraApp._flush_mtl_all_scratchpad, L18771:MisoraApp._load_mtl_all_scratchpad, L18814:MisoraApp._cancel_mtl_all_batch, L18853:MisoraApp._on_mtl_all_engine_changed, L18858:MisoraApp._on_mtl_all_list_click, L18880:MisoraApp._refresh_mtl_all_script_view, L18965:MisoraApp._dispatch_mtl_all_box, L19015:MisoraApp._on_mtl_all_script_refresh_selected, L19033:MisoraApp._on_mtl_all_script_apply_selected, L19085:MisoraApp._on_mtl_all_script_translate_all, L19278:MisoraApp._on_mtl_all_script_apply_all, L19357:MisoraApp.on_translate_current_box, L19405:MisoraApp._poll_mtl_queue, L19514:MisoraApp.on_batch_translate, L19521:MisoraApp.on_copy_ai_prompt, L19553:MisoraApp._show_paste_preview_and_apply, L19780:MisoraApp.on_paste_cross_box, L19794:MisoraApp.on_import_script, L19837:MisoraApp._get_xuat_index_roots, L19846:MisoraApp._refresh_xuat_index_async, L19905:MisoraApp._poll_xuat_index_queue, L19961:MisoraApp._get_or_build_xuat_index, L19972:MisoraApp.on_import_from_xuat, L19997:MisoraApp._get_xuat_archive_dir, L20004:MisoraApp._on_toggle_xuat_safety_backup, L20034:MisoraApp._on_xuat_cleanup_settings_dialog
+
+    def _poll_mtl_drawer_queue(self) -> None:
+        """Poll MTL drawer worker results on the Tk main thread (BUG-27, Rule 15)."""
+        self._mtl_drawer_poll_id = None
+        if not self.winfo_exists() or getattr(self, "_destroyed", False):
+            return
+
+        try:
+            while True:
+                msg = self._mtl_drawer_queue.get_nowait()
+                _meta = msg[1] if isinstance(msg, tuple) and len(msg) >= 2 and isinstance(msg[1], tuple) else None
+                _msg_mode = _meta[6] if _meta is not None and len(_meta) >= 7 else "dialogue"
+                is_batch = (_msg_mode == "all_script" and _meta is not None and len(_meta) >= 8)
+                if is_batch:
+                    _msg_bgen = _meta[7]
+                    if _msg_bgen in self._mtl_batch_pending:
+                        self._mtl_batch_pending[_msg_bgen] -= 1
+                        if self._mtl_batch_pending[_msg_bgen] <= 0:
+                            self._mtl_batch_pending.pop(_msg_bgen, None)
+                else:
+                    self._mtl_single_pending = max(0, self._mtl_single_pending - 1)
+                if not isinstance(msg, tuple) or len(msg) < 3:
+                    continue
+                kind, req_meta, payload = msg[0], msg[1], msg[2]
+                if not isinstance(req_meta, tuple) or len(req_meta) < 6:
+                    continue
+                file_p, doc_id, b_uid, src_hash, req_seq, eng = req_meta[:6]
+                mode_tag = req_meta[6] if len(req_meta) >= 7 else "dialogue"
+
+                # Stale identity guard: discard if document, path, openness, or batch generation changed (BUG-03 / BONUS-01)
+                if not self.current_doc or id(self.current_doc) != doc_id:
+                    continue
+                if str(self.current_file_path or "") != file_p:
+                    continue
+                if file_p and getattr(self, "open_documents", None):
+                    resolved_fp = Path(file_p).resolve()
+                    if resolved_fp not in self.open_documents:
+                        continue
+
+                if mode_tag == "all_script":
+                    batch_gen = req_meta[7] if len(req_meta) >= 8 else None
+                    if batch_gen is not None and batch_gen != getattr(self, "_mtl_all_batch_gen", 0):
+                        continue
+                    target_box = None
+                    for b in self.current_doc.boxes:
+                        if _get_box_uid(b) == b_uid:
+                            target_box = b
+                            break
+                    if target_box is None:
+                        continue
+                    if _hash_mtl_source(target_box.clean_text) != src_hash:
+                        continue
+                    if req_seq < self._mtl_all_req_seqs.get((b_uid, eng), 0):
+                        continue
+
+                    ctx_key = (file_p, doc_id, b_uid, eng)
+                    if kind == "success":
+                        self._mtl_drawer_cache_put(eng, src_hash, payload)
+                        self._mtl_all_results[ctx_key] = payload
+                        self._mtl_all_statuses[ctx_key] = "ready"
+                        self._mtl_all_errors.pop(ctx_key, None)
+                        if (
+                            b_uid == getattr(self, "_mtl_all_selected_uid", None)
+                            and hasattr(self, "var_mtl_all_engine")
+                            and self.var_mtl_all_engine.get() == eng
+                        ):
+                            self._load_mtl_all_scratchpad(force_text=payload)
+                    elif kind == "error":
+                        self._mtl_all_statuses[ctx_key] = "error"
+                        self._mtl_all_errors[ctx_key] = str(payload)
+                    if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+                        self._refresh_mtl_all_script_view(preserve_scroll=True)
+                    continue
+
+                active = self._get_mtl_drawer_active_box()
+                if active is None:
+                    continue
+                _b_idx, curr_box = active
+                if _get_box_uid(curr_box) != b_uid:
+                    continue
+                if _hash_mtl_source(curr_box.clean_text) != src_hash:
+                    continue
+                if req_seq < self._mtl_drawer_latest_seq.get(eng, 0):
+                    continue
+
+                card = self._mtl_drawer_cards.get(eng)
+                if kind == "success":
+                    self._mtl_drawer_cache_put(eng, src_hash, payload)
+                    if card:
+                        if card["scratchpad"].winfo_exists():
+                            card["scratchpad"].delete("1.0", tk.END)
+                            card["scratchpad"].insert("1.0", payload)
+                            card["scratchpad"].edit_reset()
+                        if card["lbl_status"].winfo_exists():
+                            card["lbl_status"].config(text="✓ Ready")
+                elif kind == "error":
+                    if card and card["lbl_status"].winfo_exists():
+                        card["lbl_status"].config(text=f"Error: {str(payload)[:40]}")
+        except queue.Empty:
+            pass
+
+        if (self._mtl_single_pending > 0 or any(self._mtl_batch_pending.values()) or not self._mtl_drawer_queue.empty()) and self.winfo_exists() and not getattr(self, "_destroyed", False):
+            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
+
+    def _on_mtl_drawer_apply_engine(self, engine_name: str) -> bool:
+        """Apply a card's scratchpad text to the active box (enforces lock, preserves whitespace)."""
+        self._flush_quick_edit_session(sync_from_widget=False)
+        active = self._get_mtl_drawer_active_box()
+        if active is None:
+            self.show_toast("Select a dialogue box before applying translation.")
+            return False
+        b_idx, old_box = active
+
+        if self.is_box_locked(b_idx):
+            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+                self.lbl_status.config(text=f"Box {b_idx + 1} is locked against translation.")
+            return False
+
+        card = self._mtl_drawer_cards.get(engine_name)
+        if not card or not card["scratchpad"].winfo_exists():
+            return False
+
+        new_text = card["scratchpad"].get("1.0", "end-1c")
+        old_sp = old_box.speaker
+        old_tx = old_box.clean_text
+        box_uid = _get_box_uid(old_box)
+        old_segs = [s.text for s in old_box.segs]
+
+        try:
+            self.current_doc.inject_box(b_idx, old_sp, new_text)
+        except Exception as exc:
+            self.logger.exception(f"MTL drawer apply failed for box {b_idx}:", exc)
+            self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
+            return False
+
+        new_segs = [s.text for s in self.current_doc.boxes[b_idx].segs]
+        self.undo_journal.record(
+            BoxEditDelta(
+                box_index=b_idx,
+                old_speaker=old_sp,
+                new_speaker=old_sp,
+                old_text=old_tx,
+                new_text=new_text,
+                file_path=str(self.current_file_path) if self.current_file_path else "",
+                box_uid=box_uid,
+                source="mtl",
+                old_seg_texts=old_segs,
+                new_seg_texts=new_segs,
+            )
+        )
+        self._modified_boxes.add(b_idx)
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+        self._update_views()
+        self.show_toast(f"✓ Applied {engine_name} translation to Box {b_idx + 1}")
+        return True
+
+    # -------------------------------------------------------------------------
+    # Docked Right-Side MTL Drawer — All Script Mode Helpers (FEAT-13)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _is_mtl_empty_or_punct(text: str) -> bool:
+        """Return True if text is empty or contains only whitespace/punctuation."""
+        if not text or not text.strip():
+            return True
+        for ch in text:
+            if ch.isalnum():
+                return False
+        return True
+
+    def _mtl_all_ctx_key(self, box_uid: Any, engine_name: Optional[str] = None) -> Tuple[str, int, Any, str]:
+        eng = engine_name or (self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google")
+        return (str(self.current_file_path or ""), id(self.current_doc), box_uid, eng)
+
+    def _find_box_index_by_uid(self, box_uid: Any) -> Optional[Tuple[int, Box]]:
+        doc = getattr(self, "current_doc", None)
+        if not doc or not doc.boxes:
+            return None
+        for idx, b in enumerate(doc.boxes):
+            if _get_box_uid(b) == box_uid:
+                return idx, b
+        return None
+
+    def _flush_mtl_all_scratchpad(self) -> None:
+        """Persist current scratchpad text into document-scoped in-memory map before switching/applying."""
+        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
+            return
+        last_ctx = getattr(self, "_mtl_all_last_ctx", None)
+        if last_ctx is None:
+            return
+        _fp, doc_id, b_uid, eng = last_ctx
+        if not self.current_doc or id(self.current_doc) != doc_id or b_uid is None:
+            return
+        text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
+        if last_ctx in self._mtl_all_results or text != "":
+            self._mtl_all_results[last_ctx] = text
+            if self._mtl_all_statuses.get(last_ctx) not in ("locked", "translating"):
+                if text != "":
+                    self._mtl_all_statuses[last_ctx] = "ready"
+
+    def _load_mtl_all_scratchpad(self, force_text: Optional[str] = None) -> None:
+        """Load selected box's translation into the shared bottom scratchpad."""
+        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
+            return
+        doc = getattr(self, "current_doc", None)
+        b_uid = getattr(self, "_mtl_all_selected_uid", None)
+        eng = self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google"
+
+        if not doc or not doc.boxes or b_uid is None:
+            self._mtl_all_last_ctx = None
+            if hasattr(self, "lbl_mtl_all_scratch_hdr") and self.lbl_mtl_all_scratch_hdr.winfo_exists():
+                self.lbl_mtl_all_scratch_hdr.config(text="Scratchpad (No box selected)")
+            self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
+            self.txt_mtl_all_scratchpad.edit_reset()
+            return
+
+        found = self._find_box_index_by_uid(b_uid)
+        if found is None:
+            self._mtl_all_last_ctx = None
+            self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
+            self.txt_mtl_all_scratchpad.edit_reset()
+            return
+
+        b_idx, box = found
+        ctx = self._mtl_all_ctx_key(b_uid, eng)
+        self._mtl_all_last_ctx = ctx
+        if hasattr(self, "lbl_mtl_all_scratch_hdr") and self.lbl_mtl_all_scratch_hdr.winfo_exists():
+            sp = box.speaker or "(Narration)"
+            self.lbl_mtl_all_scratch_hdr.config(text=f"Scratchpad — Box #{b_idx + 1} ({sp}) [{eng}]")
+
+        if force_text is not None:
+            val = force_text
+        elif ctx in self._mtl_all_results:
+            val = self._mtl_all_results[ctx]
+        else:
+            src_hash = _hash_mtl_source(box.clean_text)
+            val = self._mtl_drawer_cache.get((eng, src_hash), "")
+
+        self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
+        if val:
+            self.txt_mtl_all_scratchpad.insert("1.0", val)
+        self.txt_mtl_all_scratchpad.edit_reset()
+
+    def _cancel_mtl_all_batch(self) -> None:
+        """Cooperatively cancel any in-flight All Script Translate All batch and shut down its executor.
+
+        Note: Blocking urllib socket reads already in flight cannot always be forcefully killed
+        mid-flight; pending queued items abort immediately, no new requests start, and any late
+        in-flight reply is discarded by batch_gen/doc_id/req_seq guards on arrival.
+        """
+        old_gen = getattr(self, "_mtl_all_batch_gen", 0)
+        self._mtl_all_batch_gen = old_gen + 1
+        if hasattr(self, "_mtl_batch_pending"):
+            self._mtl_batch_pending.pop(old_gen, None)
+        cancel_ev = getattr(self, "_mtl_all_batch_cancel", None)
+        if cancel_ev is not None:
+            try:
+                cancel_ev.set()
+            except Exception:
+                pass
+        executor = getattr(self, "_mtl_all_executor", None)
+        if executor is not None:
+            try:
+                executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+            self._mtl_all_executor = None
+        if (
+            getattr(self, "_mtl_single_pending", 0) == 0
+            and not any(getattr(self, "_mtl_batch_pending", {}).values())
+            and getattr(self, "_mtl_drawer_queue", None) is not None
+            and self._mtl_drawer_queue.empty()
+            and getattr(self, "_mtl_drawer_poll_id", None) is not None
+        ):
+            try:
+                self.after_cancel(self._mtl_drawer_poll_id)
+            except tk.TclError:
+                pass
+            except Exception:
+                pass
+            self._mtl_drawer_poll_id = None
+
+    def _on_mtl_all_engine_changed(self, _event=None) -> None:
+        self._flush_mtl_all_scratchpad()
+        self._cancel_mtl_all_batch()
+        self._refresh_mtl_all_script_view()
+
+    def _on_mtl_all_list_click(self, event: tk.Event) -> str:
+        """Select clicked box block in txt_mtl_all_list and sync bottom scratchpad."""
+        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
+            return "break"
+        try:
+            idx_str = self.txt_mtl_all_list.index(f"@{event.x},{event.y}")
+            clicked_line = int(idx_str.split(".")[0])
+        except Exception:
+            return "break"
+
+        target_uid = None
+        for start_l, end_l, b_uid in getattr(self, "_mtl_all_block_ranges", []):
+            if start_l <= clicked_line <= end_l:
+                target_uid = b_uid
+                break
+
+        if target_uid is not None and target_uid != self._mtl_all_selected_uid:
+            self._flush_mtl_all_scratchpad()
+            self._mtl_all_selected_uid = target_uid
+            self._refresh_mtl_all_script_view(preserve_scroll=True)
+        return "break"
+
+    def _refresh_mtl_all_script_view(self, preserve_scroll: bool = False) -> None:
+        """Render all boxes as non-truncated multi-line blocks in txt_mtl_all_list."""
+        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
+            return
+
+        y_frac = 0.0
+        if preserve_scroll:
+            try:
+                y_frac = self.txt_mtl_all_list.yview()[0]
+            except Exception:
+                y_frac = 0.0
+
+        doc = getattr(self, "current_doc", None)
+        eng = self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google"
+        self._mtl_all_block_ranges = []
+
+        self.txt_mtl_all_list.config(state="normal")
+        try:
+            self.txt_mtl_all_list.delete("1.0", tk.END)
+            if not doc or not doc.boxes:
+                msg = "Open a story document to translate." if not doc else "Story document has 0 dialogue boxes."
+                self.txt_mtl_all_list.insert("1.0", msg, ("mtl_status_empty",))
+                self._mtl_all_selected_uid = None
+                self._load_mtl_all_scratchpad()
+                return
+
+            valid_uids = [_get_box_uid(b) for b in doc.boxes]
+            if self._mtl_all_selected_uid not in valid_uids:
+                active_idx = max(0, min(getattr(self, "current_box_idx", 0), len(doc.boxes) - 1))
+                self._mtl_all_selected_uid = valid_uids[active_idx]
+
+            status_meta = {
+                "ready": ("✓", "mtl_status_ready"),
+                "translating": ("⏳", "mtl_status_translating"),
+                "error": ("⚠", "mtl_status_error"),
+                "locked": ("🔒", "mtl_status_locked"),
+                "empty": ("-", "mtl_status_empty"),
+            }
+
+            for idx, box in enumerate(doc.boxes):
+                b_uid = valid_uids[idx]
+                ctx = self._mtl_all_ctx_key(b_uid, eng)
+                src_text = box.clean_text
+                src_hash = _hash_mtl_source(src_text)
+
+                if self.is_box_locked(idx):
+                    st_key = "locked"
+                elif ctx in self._mtl_all_statuses:
+                    st_key = self._mtl_all_statuses[ctx]
+                elif ctx in self._mtl_all_results or (eng, src_hash) in self._mtl_drawer_cache:
+                    st_key = "ready"
+                else:
+                    st_key = "empty"
+
+                icon, st_tag = status_meta.get(st_key, ("-", "mtl_status_empty"))
+                start_line = int(self.txt_mtl_all_list.index("end-1c").split(".")[0])
+
+                speaker = box.speaker or "(Narration)"
+                self.txt_mtl_all_list.insert(tk.END, f"{icon} ", (st_tag,))
+                hdr_tags = ("mtl_block_header", "mtl_block_selected") if b_uid == self._mtl_all_selected_uid else ("mtl_block_header",)
+                self.txt_mtl_all_list.insert(tk.END, f"Box #{idx + 1} — {speaker}\n", hdr_tags)
+
+                # Full multi-line JP source (no single-line truncation)
+                self.txt_mtl_all_list.insert(tk.END, (src_text if src_text else "(Empty)") + "\n", ("mtl_block_src",))
+
+                tr_val = self._mtl_all_results.get(ctx)
+                if tr_val is None and st_key == "ready":
+                    tr_val = self._mtl_drawer_cache.get((eng, src_hash))
+                if tr_val:
+                    self.txt_mtl_all_list.insert(tk.END, f"→ {tr_val}\n", ("mtl_block_tr",))
+                elif st_key == "error":
+                    err_msg = self._mtl_all_errors.get(ctx, "Translation failed")
+                    self.txt_mtl_all_list.insert(tk.END, f"⚠ {err_msg}\n", ("mtl_status_error",))
+
+                end_line = int(self.txt_mtl_all_list.index("end-1c").split(".")[0]) - 1
+                self._mtl_all_block_ranges.append((start_line, max(start_line, end_line), b_uid))
+                self.txt_mtl_all_list.insert(tk.END, "\n")
+
+            if preserve_scroll:
+                self.txt_mtl_all_list.yview_moveto(y_frac)
+        finally:
+            self.txt_mtl_all_list.config(state="disabled")
+
+        self._load_mtl_all_scratchpad()
+
+    def _dispatch_mtl_all_box(self, box_idx: int, box: Box, eng: str, bypass_cache: bool = False) -> bool:
+        """Dispatch translate_async for a single box in All Script mode, returning True if worker started."""
+        b_uid = _get_box_uid(box)
+        ctx = self._mtl_all_ctx_key(b_uid, eng)
+        orig_text = box.clean_text
+
+        if self.is_box_locked(box_idx):
+            self._mtl_all_statuses[ctx] = "locked"
+            return False
+        if self._is_mtl_empty_or_punct(orig_text):
+            self._mtl_all_statuses[ctx] = "empty"
+            return False
+
+        src_hash = _hash_mtl_source(orig_text)
+        if not bypass_cache and (eng, src_hash) in self._mtl_drawer_cache:
+            self._mtl_drawer_cache.move_to_end((eng, src_hash))
+            self._mtl_all_results[ctx] = self._mtl_drawer_cache[(eng, src_hash)]
+            self._mtl_all_statuses[ctx] = "ready"
+            return False
+
+        self._mtl_all_statuses[ctx] = "translating"
+        self._mtl_drawer_req_seq += 1
+        req_seq = self._mtl_drawer_req_seq
+        self._mtl_all_req_seqs[(b_uid, eng)] = req_seq
+
+        cfg = MTLConfig.from_dict(self.mtl_config.to_dict())
+        cfg.active_engine = eng
+        cfg.protect_tags = True
+
+        req_meta = (
+            str(self.current_file_path or ""),
+            id(self.current_doc),
+            b_uid,
+            src_hash,
+            req_seq,
+            eng,
+            "all_script",
+        )
+        self._mtl_single_pending += 1
+        translate_async(
+            orig_text,
+            cfg,
+            out_queue=self._mtl_drawer_queue,
+            metadata=req_meta,
+            xuat_cache=getattr(self, "xuat_entries", None),
+        )
+        if self._mtl_drawer_poll_id is None and self.winfo_exists():
+            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
+        return True
+
+    def _on_mtl_all_script_refresh_selected(self) -> None:
+        """Refresh the currently selected box in All Script mode (bypasses session cache)."""
+        doc = getattr(self, "current_doc", None)
+        if not doc or not doc.boxes:
+            self.show_toast("Open a story document to translate.")
+            return
+        found = self._find_box_index_by_uid(getattr(self, "_mtl_all_selected_uid", None))
+        if found is None:
+            self.show_toast("Select a box in the list to refresh.")
+            return
+        b_idx, box = found
+        if self.is_box_locked(b_idx):
+            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            return
+        eng = self.var_mtl_all_engine.get()
+        self._dispatch_mtl_all_box(b_idx, box, eng, bypass_cache=True)
+        self._refresh_mtl_all_script_view(preserve_scroll=True)
+
+    def _on_mtl_all_script_apply_selected(self) -> bool:
+        """Apply scratchpad text to the selected box by box.uid (enforces lock, preserves whitespace)."""
+        self._flush_quick_edit_session(sync_from_widget=False)
+        self._flush_mtl_all_scratchpad()
+        doc = getattr(self, "current_doc", None)
+        if not doc or not doc.boxes:
+            self.show_toast("Open a story document first.")
+            return False
+        found = self._find_box_index_by_uid(getattr(self, "_mtl_all_selected_uid", None))
+        if found is None:
+            self.show_toast("Select a box before applying translation.")
+            return False
+        b_idx, old_box = found
+        if self.is_box_locked(b_idx):
+            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            return False
+
+        new_text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
+        old_sp = old_box.speaker
+        old_tx = old_box.clean_text
+        box_uid = _get_box_uid(old_box)
+        old_segs = [s.text for s in old_box.segs]
+
+        try:
+            doc.inject_box(b_idx, old_sp, new_text)
+        except Exception as exc:
+            self.logger.exception(f"All Script Apply Selected failed for box {b_idx}:", exc)
+            self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
+            return False
+
+        new_segs = [s.text for s in doc.boxes[b_idx].segs]
+        self.undo_journal.record(
+            BoxEditDelta(
+                box_index=b_idx,
+                old_speaker=old_sp,
+                new_speaker=old_sp,
+                old_text=old_tx,
+                new_text=new_text,
+                file_path=str(self.current_file_path) if self.current_file_path else "",
+                box_uid=box_uid,
+                source="mtl",
+                old_seg_texts=old_segs,
+                new_seg_texts=new_segs,
+            )
+        )
+        self._modified_boxes.add(b_idx)
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+        self._update_views()
+        self.show_toast(f"✓ Applied translation to Box {b_idx + 1}")
+        return True
 
     def _on_mtl_all_script_translate_all(self) -> None:
         """Batch-translate all unlocked, non-empty boxes using bounded workers + finite pending backpressure (BUG-02)."""
@@ -63,7 +577,7 @@
             tasks.append((orig_text, req_meta))
 
         if tasks:
-            self._mtl_drawer_pending += len(tasks)
+            self._mtl_batch_pending[batch_gen] = self._mtl_batch_pending.get(batch_gen, 0) + len(tasks)
             out_q = self._mtl_drawer_queue
             use_monkeypatched_async = translate_async is not _ORIG_TRANSLATE_ASYNC
             pending_sem = threading.Semaphore(8)  # Finite pending-work bound (never 100s of queued Futures)
@@ -101,8 +615,68 @@
                 finally:
                     pending_sem.release()
 
-            executor = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix="MisoraMTLAll")
-            self._mtl_all_executor = executor
+            class _DaemonMTLPool:
+                """Lightweight daemon-thread worker pool replacing ThreadPoolExecutor (MAP-004)."""
+
+                def __init__(self, max_workers: int, cancel_ev: threading.Event):
+                    self._q: queue.Queue = queue.Queue(maxsize=max_workers * 4)
+                    self._batch_cancel = cancel_ev
+                    self._shutdown_ev = threading.Event()
+                    self._cancel_ev = threading.Event()
+                    self._workers: List[threading.Thread] = []
+                    for i in range(max_workers):
+                        t = threading.Thread(
+                            target=self._worker_loop,
+                            name=f"MisoraMTLAll-{i}",
+                            daemon=True,
+                        )
+                        t.start()
+                        self._workers.append(t)
+
+                def _worker_loop(self) -> None:
+                    while not self._cancel_ev.is_set():
+                        if self._shutdown_ev.is_set() and self._q.empty():
+                            break
+                        try:
+                            fn, args = self._q.get(timeout=0.05)
+                        except queue.Empty:
+                            if self._shutdown_ev.is_set():
+                                break
+                            continue
+                        if self._cancel_ev.is_set():
+                            break
+                        try:
+                            fn(*args)
+                        except Exception:
+                            pass
+
+                def submit(self, fn: Any, *args: Any) -> None:
+                    if self._shutdown_ev.is_set() or self._cancel_ev.is_set():
+                        raise RuntimeError("Pool is shut down")
+                    while not self._shutdown_ev.is_set() and not self._cancel_ev.is_set():
+                        try:
+                            self._q.put((fn, args), timeout=0.05)
+                            return
+                        except queue.Full:
+                            continue
+                    raise RuntimeError("Pool is shut down")
+
+                def shutdown(self, wait: bool = False, cancel_futures: bool = False) -> None:
+                    self._shutdown_ev.set()
+                    if cancel_futures:
+                        self._cancel_ev.set()
+                        while not self._q.empty():
+                            try:
+                                self._q.get_nowait()
+                            except queue.Empty:
+                                break
+                    if wait:
+                        for t in self._workers:
+                            if t.is_alive():
+                                t.join(timeout=1.0)
+
+            executor = _DaemonMTLPool(max_workers=3, cancel_ev=batch_cancel)
+            self._mtl_all_executor = executor  # type: ignore[assignment]
 
             def _dispatch_loop() -> None:
                 try:
@@ -809,12 +1383,11 @@
         if latest_applied:
             pending_cbs = list(getattr(self, "_xuat_index_callbacks", ()))
             self._xuat_index_callbacks = []
-            for cb_seq, cb in pending_cbs:
-                if cb_seq == self._xuat_index_seq:
-                    try:
-                        cb(latest_idx, latest_err)
-                    except Exception:
-                        pass
+            for _cb_seq, cb in pending_cbs:
+                try:
+                    cb(latest_idx, latest_err)
+                except Exception:
+                    pass
         elif self.winfo_exists() and not getattr(self, "_destroyed", False):
             self._xuat_index_poll_id = self.after(50, self._poll_xuat_index_queue)
 
@@ -905,595 +1478,4 @@
         dlg = XuatCleanupSettingsDialog(self)
         self._xuat_cleanup_settings_dialog = dlg
         return dlg
-
-    def on_clean_archive_xuat(self, xuat_index: Optional[XuatIndex] = None) -> Optional["XuatCleanupDialog"]:
-        """Open XUAT Translation Archiving dialog asynchronously against the active story (Tools -> XUAT Translation Archiving...)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
-            return None
-
-        existing = getattr(self, "_xuat_cleanup_dialog", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing._on_close()
-            except Exception:
-                pass
-            self._xuat_cleanup_dialog = None
-
-        fps = dict(getattr(xuat_index, "file_fingerprints", {}) or {}) if xuat_index is not None else {}
-        dlg = XuatCleanupDialog(
-            self,
-            xuat_index=xuat_index,
-            doc=self.current_doc,
-            applied_records=(),
-            source_fingerprints=fps,
-            mode="manual",
-            xuat_roots=self._get_xuat_index_roots() if xuat_index is None else None,
-        )
-        self._xuat_cleanup_dialog = dlg
-        return dlg
-
-    def on_export_script(self, file_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
-        """Export active story in CSIF format to a file (Ctrl+Shift+E)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
-            return None
-
-        if not file_path:
-            init_name = f"{self.current_file_path.stem}.csif.txt" if self.current_file_path else "story_export.csif.txt"
-            file_types = [
-                ("CSIF Text File (*.txt)", "*.txt"),
-                ("CSIF Script (*.csif)", "*.csif"),
-                ("All Files (*.*)", "*.*"),
-            ]
-            selected = filedialog.asksaveasfilename(
-                title="Export Script (CSIF)",
-                defaultextension=".txt",
-                initialfile=init_name,
-                filetypes=file_types,
-                parent=self,
-            )
-            if not selected:
-                return None
-            target_path = Path(selected)
-        else:
-            target_path = Path(file_path)
-
-        self._commit_widget_edit()
-        try:
-            csif_text = serialize(self.current_doc, scope="all", include_metadata="auto")
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic_encoded(target_path, csif_text, encoding="utf-8", newline="\n")
-        except Exception as exc:
-            self.logger.exception("Failed to export script:", exc)
-            messagebox.showerror("Export Failed", f"Could not write export file:\n{exc}", parent=self)
-            return None
-
-        box_count = len(self.current_doc.boxes)
-        self.show_toast(f"✓ Exported {box_count} boxes to {target_path.name}")
-        self.lbl_status.config(text=f"Exported script to {target_path}")
-        return target_path
-
-    # Universal alias for cross-box script pasting
-    on_apply_translation_clipboard = on_paste_cross_box
-
-    def _get_word_wrap_params(self) -> Tuple[Callable[[str], int], int]:
-        """Return (measure_fn, constant_54d_safe_width) calibrated to Nunito Bold 54d."""
-        f = self._get_dialogue_measure_font()
-        safe_w = self._get_54d_reference_safe_w()
-        return f.measure, safe_w
-
-    def apply_auto_word_wrap(
-        self,
-        scope: str = "all",
-        reflow_existing_breaks: bool = False,
-    ) -> Dict[str, int]:
-        """Apply lossless pixel-calibrated Auto Word Wrap across selected dialogue scope in ONE Undo batch."""
-        stats = {"wrapped": 0, "skipped_locked": 0, "still_over_3": 0, "total_targets": 0}
-        doc = self.current_doc
-        if not doc or not doc.boxes:
-            self.show_toast("No story document loaded")
-            return stats
-
-        self._commit_widget_edit()
-        self._flush_quick_edit_session()
-        total = len(doc.boxes)
-        if scope == "current":
-            if getattr(self, "is_box0_active", False):
-                self.show_toast("Box 0 metadata cannot be word-wrapped.")
-                return stats
-            targets = [self.current_box_idx] if 0 <= self.current_box_idx < total else []
-        elif scope == "selected":
-            targets = sorted(i for i in getattr(self, "_selected_boxes", set()) if 0 <= i < total)
-        else:
-            targets = list(range(total))
-
-        stats["total_targets"] = len(targets)
-        if not targets:
-            self.show_toast("No dialogue boxes selected for Auto Word Wrap.")
-            return stats
-
-        measure_fn, safe_w = self._get_word_wrap_params()
-        wrapped_count = 0
-        skipped_locked = 0
-        still_over_3 = 0
-
-        self.undo_journal.begin_batch("Auto Word Wrap")
-        try:
-            for b_idx in targets:
-                if not (0 <= b_idx < len(doc.boxes)):
-                    continue
-                if self.is_box_locked(b_idx):
-                    skipped_locked += 1
-                    continue
-
-                box = doc.boxes[b_idx]
-                b_uid = _get_box_uid(box)
-                old_sp = box.speaker
-                old_tx = box.clean_text
-
-                if len(box.segs) > 1:
-                    old_segs = [game_to_xuat(s.text) for s in box.segs]
-                    new_segs = [
-                        wrap_text(
-                            seg_tx,
-                            measure_fn,
-                            safe_w,
-                            reflow_existing_breaks=reflow_existing_breaks,
-                        ).wrapped_text
-                        if seg_tx
-                        else ""
-                        for seg_tx in old_segs
-                    ]
-                    if new_segs != old_segs:
-                        joined_tx = "".join(new_segs)
-                        doc.inject_box(b_idx, old_sp, joined_tx, seg_texts=new_segs)
-                        refreshed_box = doc.boxes[b_idx]
-                        committed_tx = refreshed_box.clean_text
-                        committed_new_segs = [game_to_xuat(s.text) for s in refreshed_box.segs]
-                        self.undo_journal.record(
-                            BoxEditDelta(
-                                box_index=b_idx,
-                                old_speaker=old_sp,
-                                new_speaker=old_sp,
-                                old_text=old_tx,
-                                new_text=committed_tx,
-                                file_path=str(self.current_file_path or ""),
-                                box_uid=b_uid,
-                                source="word_wrap",
-                                old_seg_texts=old_segs,
-                                new_seg_texts=committed_new_segs,
-                            )
-                        )
-                        self._modified_boxes.add(b_idx)
-                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
-                            self._modified_box_uids.add(b_uid)
-                        wrapped_count += 1
-                else:
-                    res = wrap_text(
-                        old_tx,
-                        measure_fn,
-                        safe_w,
-                        reflow_existing_breaks=reflow_existing_breaks,
-                    )
-                    if res.changed:
-                        doc.inject_box(b_idx, old_sp, res.wrapped_text)
-                        refreshed_box = doc.boxes[b_idx]
-                        committed_tx = refreshed_box.clean_text
-                        self.undo_journal.record(
-                            BoxEditDelta(
-                                box_index=b_idx,
-                                old_speaker=old_sp,
-                                new_speaker=old_sp,
-                                old_text=old_tx,
-                                new_text=committed_tx,
-                                file_path=str(self.current_file_path or ""),
-                                box_uid=b_uid,
-                                source="word_wrap",
-                                old_seg_texts=None,
-                                new_seg_texts=None,
-                            )
-                        )
-                        self._modified_boxes.add(b_idx)
-                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
-                            self._modified_box_uids.add(b_uid)
-                        wrapped_count += 1
-
-                if self._measure_dialogue_metrics(doc.boxes[b_idx].clean_text)["has_line_overflow"]:
-                    still_over_3 += 1
-        finally:
-            self.undo_journal.end_batch()
-
-        if wrapped_count > 0:
-            self._mark_document_dirty(self.current_file_path)
-            self._dirty_state_changed()
-            self._update_views()
-            self._update_char_overflow_indicator()
-
-        summary = f"Wrapped {wrapped_count} | Skipped {skipped_locked} locked | {still_over_3} still >3 lines"
-        self.show_toast(summary)
-        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
-            self.lbl_status.config(text=summary)
-        return {
-            "wrapped": wrapped_count,
-            "skipped_locked": skipped_locked,
-            "still_over_3": still_over_3,
-            "total_targets": len(targets),
-        }
-
-    def on_open_auto_word_wrap(self) -> Optional["AutoWordWrapDialog"]:
-        """Open the Auto Word Wrap dialog (Tools -> Auto Word Wrap...)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
-            return None
-        self._commit_widget_edit()
-        dlg = AutoWordWrapDialog(self)
-        self._auto_word_wrap_dialog = dlg
-        return dlg
-
-    def on_clear_dialogue_skeleton(self) -> None:
-        """Clear all dialogue text across all boxes, keeping speaker names and skeleton intact."""
-        if not self.current_doc or not self.current_doc.boxes:
-            self.show_toast("No story document loaded")
-            return
-        total = len(self.current_doc.boxes)
-        ans = messagebox.askyesno(
-            "Clear Dialogue Skeleton",
-            f"Clear all dialogue text across all {total} boxes?\n\n"
-            "This preserves speaker names, tags, and box timing while resetting dialogue to blank for a fresh translation pass.\n\n"
-            "This operation can be undone via Ctrl+Z."
-        )
-        if not ans:
-            return
-
-        cleared_count = 0
-        preserved_count = 0
-        self._flush_quick_edit_session()
-        self.undo_journal.begin_batch("Clear Dialogue Skeleton")
-        try:
-            for i, box in enumerate(self.current_doc.boxes):
-                if self.is_box_locked(i):
-                    preserved_count += 1
-                    continue
-                if box.clean_text:
-                    old_sp = box.speaker
-                    old_tx = box.clean_text
-                    box_uid = box.uid
-                    try:
-                        self.current_doc.inject_box(i, old_sp, "")
-                    except Exception as e:
-                        self.logger.exception(f"Failed to clear box {i}:", e)
-                        continue
-
-                    self.undo_journal.record(
-                        BoxEditDelta(
-                            box_index=i,
-                            old_speaker=old_sp,
-                            new_speaker=old_sp,
-                            old_text=old_tx,
-                            new_text="",
-                            file_path=str(self.current_file_path) if self.current_file_path else "",
-                            box_uid=box_uid,
-                            source="clear",
-                        )
-                    )
-                    self._modified_boxes.add(i)
-                    cleared_count += 1
-        finally:
-            self.undo_journal.end_batch()
-
-        if cleared_count > 0:
-            self._mark_document_dirty(self.current_file_path)
-            self._dirty_state_changed()
-            self._update_views()
-
-        msg = f"Cleared dialogue skeleton for {cleared_count} boxes"
-        if preserved_count > 0:
-            msg += f" (preserved {preserved_count} locked)"
-        self.show_toast(f"✓ {msg}")
-        self.lbl_status.config(text=f"{msg}.")
-
-    def on_register_unity3d_association(self) -> None:
-        """Register or verify .unity3d file association for current Windows user (#8)."""
-        bat_path = SCRIPT_DIR / "misora.bat"
-        if not bat_path.exists():
-            messagebox.showerror("Association Error", f"Cannot find {bat_path}")
-            return
-
-        cmd_str = f'"{bat_path}" "%1"'
-        try:
-            already_registered = False
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as key:
-                    val, _ = winreg.QueryValueEx(key, "")
-                    if val == "Misora.Unity3dBundle":
-                        already_registered = True
-            except OSError:
-                pass
-
-            if already_registered:
-                ans = messagebox.askyesno(
-                    ".unity3d File Association",
-                    ".unity3d files are currently associated with Misora.\n\nDo you want to unregister (remove) this association?"
-                )
-                if ans:
-                    try:
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d")
-                        self.show_toast("✓ Removed .unity3d file association")
-                        messagebox.showinfo("Success", ".unity3d association removed successfully.")
-                    except Exception as exc:
-                        self.logger.exception("Failed to remove .unity3d association:", exc)
-                        messagebox.showerror("Error", f"Failed to remove association:\n{exc}")
-                return
-
-            ans = messagebox.askyesno(
-                "Register .unity3d File Association",
-                f"Associate .unity3d story files with Misora for the current user?\n\nTarget launcher:\n{bat_path}\n\nThis does not require Administrator privileges."
-            )
-            if not ans:
-                return
-
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as k1:
-                winreg.SetValueEx(k1, "", 0, winreg.REG_SZ, "Misora.Unity3dBundle")
-
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle") as k2:
-                winreg.SetValueEx(k2, "", 0, winreg.REG_SZ, "Unity3D Story Bundle (Misora)")
-
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command") as k3:
-                winreg.SetValueEx(k3, "", 0, winreg.REG_SZ, cmd_str)
-
-            try:
-                ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, 0, 0)
-            except Exception:
-                pass
-
-            self.logger.info("Config", "Registered .unity3d file association for HKCU")
-            self.show_toast("✓ Registered .unity3d file association")
-            messagebox.showinfo("Success", ".unity3d story bundles are now associated with Misora!")
-        except Exception as exc:
-            self.logger.exception("Failed to register .unity3d association:", exc)
-            messagebox.showerror("Registration Failed", f"Could not write registry keys:\n{exc}")
-
-    def on_about(self) -> None:
-        """Show modal About dialog with Support Me launcher (U05, Rule 3)."""
-        existing = getattr(self, "_about_dialog", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing.lift()
-                    existing.focus_set()
-                    return
-            except Exception:
-                pass
-
-        t = self.theme
-        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        fg_muted = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], fg_panel)
-
-        dlg = tk.Toplevel(self)
-        self._about_dialog = dlg
-        dlg.title("About Misora: Story Editor")
-        dlg.resizable(False, False)
-        dlg.transient(self)
-        dlg.configure(bg=t["bg_panel"])
-        apply_window_icon(dlg)
-
-        body = tk.Frame(dlg, bg=t["bg_panel"], padx=22, pady=18)
-        body.pack(fill="both", expand=True)
-
-        tk.Label(
-            body,
-            text="PriconneRe:TL",
-            font=("Segoe UI", 16, "bold"),
-            bg=t["bg_panel"],
-            fg=t["misora_pink"],
-        ).pack(anchor="center")
-
-        tk.Label(
-            body,
-            text="Misora: Story Editor",
-            font=("Segoe UI", 13, "bold"),
-            bg=t["bg_panel"],
-            fg=fg_panel,
-        ).pack(anchor="center", pady=(2, 0))
-
-        tk.Label(
-            body,
-            text=f"v{__version__}",
-            font=("Segoe UI", 10, "bold"),
-            bg=t["bg_panel"],
-            fg=fg_panel,
-        ).pack(anchor="center", pady=(2, 10))
-
-        tk.Label(
-            body,
-            text=(
-                "A specialized GUI text editor for Princess Connect! Re:Dive\n"
-                "Unity3D story bundles (.unity3d) and XUAT translation files.\n\n"
-                "Created by Cornelia · PriconneRe:TL\n"
-                "MIT License — Built for the Princess Connect! Re:Dive Modding Community."
-            ),
-            font=("Segoe UI", 9),
-            bg=t["bg_panel"],
-            fg=fg_muted,
-            justify="center",
-        ).pack(anchor="center", pady=(0, 14))
-
-        def _close_about(_e: Optional[tk.Event] = None) -> None:
-            if self._about_dialog is dlg:
-                self._about_dialog = None
-            safe_grab_release(dlg)
-            try:
-                if dlg.winfo_exists():
-                    dlg.destroy()
-            except Exception:
-                pass
-
-        def _launch_support() -> None:
-            _close_about()
-            self.on_support_me()
-
-        btn_row = tk.Frame(body, bg=t["bg_panel"])
-        btn_row.pack(fill="x")
-
-        ttk.Button(
-            btn_row,
-            text="Support the Creator",
-            style="Pink.TButton",
-            command=_launch_support,
-        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
-
-        ttk.Button(
-            btn_row,
-            text="Close",
-            style="TButton",
-            command=_close_about,
-        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
-
-        dlg.protocol("WM_DELETE_WINDOW", _close_about)
-        dlg.bind("<Escape>", _close_about)
-
-        dlg.update_idletasks()
-        try:
-            px = self.winfo_rootx() + (self.winfo_width() - dlg.winfo_width()) // 2
-            py = self.winfo_rooty() + (self.winfo_height() - dlg.winfo_height()) // 2
-            dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
-        except Exception:
-            pass
-        try:
-            dlg.grab_set()
-        except Exception:
-            pass
-
-    def on_support_me(self) -> None:
-        """Open the SupportMeDialog with sequential-frame GIF streaming (U05)."""
-        existing = getattr(self, "_support_me_dialog", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing.lift()
-                    existing.focus_set()
-                    return
-            except Exception:
-                pass
-        self._support_me_dialog = SupportMeDialog(self)
-
-
-# =============================================================================
-# Support Me Dialog (U05 — Sequential-Frame GIF Streaming)
-# =============================================================================
-class SupportMeDialog(tk.Toplevel):
-    """Modal Support Me dialog with memory-bounded sequential GIF playback (U05)."""
-
-    def __init__(self, parent: "MisoraApp", gif_path: Optional[Path] = None) -> None:
-        super().__init__(parent)
-        self.app = parent
-        self._gif_path: Path = (
-            Path(gif_path)
-            if gif_path is not None
-            else (SCRIPT_DIR / "assets" / "Service.gif")
-        )
-        self._gif_image: Optional[Any] = None
-        self._gif_frame_count: int = 0
-        self._gif_frame_idx: int = 0
-        self._gif_after_id: Optional[str] = None
-        self._current_frame_photo: Optional[Any] = None
-        self._fallback_photo: Optional[Any] = None
-        self._closed: bool = False
-        self.support_buttons: Dict[str, tk.Widget] = {}
-
-        self.title("Support the Creator — Misora: Story Editor")
-        self.resizable(False, False)
-        self.transient(parent)
-        apply_window_icon(self)
-
-        t = self.app.theme
-        self.configure(bg=t["bg_panel"])
-        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        fg_muted = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], fg_panel)
-
-        container = tk.Frame(self, bg=t["bg_panel"], padx=20, pady=16)
-        container.pack(fill="both", expand=True)
-
-        self.lbl_gif = tk.Label(
-            container,
-            bg=t["bg_panel"],
-            fg=t["misora_pink"],
-            bd=0,
-            highlightthickness=0,
-        )
-        self.lbl_gif.pack(pady=(0, 12))
-
-        tk.Label(
-            container,
-            text=SUPPORT_CAPTION_EN,
-            font=("Segoe UI", 9),
-            bg=t["bg_panel"],
-            fg=fg_panel,
-            wraplength=580,
-            justify="center",
-        ).pack(pady=(0, 14))
-
-        btn_row = tk.Frame(container, bg=t["bg_panel"])
-        btn_row.pack(fill="x", pady=(0, 8))
-
-        providers: List[Tuple[str, str, str]] = [
-            ("Ko-fi", "kofi", SUPPORT_URL_KOFI),
-            ("Patreon", "patreon", SUPPORT_URL_PATREON),
-        ]
-        if SHOW_PAYPAL_BUTTON:
-            providers.append(("PayPal", "paypal", SUPPORT_URL_PAYPAL))
-
-        for label, icon_name, url in providers:
-            ico = get_icon(icon_name, (18, 18), master=self)
-            btn = ttk.Button(
-                btn_row,
-                text=f" {label}" if ico is not None else label,
-                image=ico if ico is not None else "",
-                compound="left" if ico is not None else "none",
-                style="TButton",
-                command=lambda u=url: self._open_external_url(u),
-            )
-            if ico is not None:
-                setattr(btn, "_support_icon_ref", ico)
-            btn.pack(side="left", expand=True, fill="x", padx=4)
-            self.support_buttons[label] = btn
-
-        tk.Label(
-            container,
-            text="Links open in your browser. Misora does not process payments.",
-            font=("Segoe UI", 8),
-            bg=t["bg_panel"],
-            fg=fg_muted,
-            justify="center",
-        ).pack(pady=(2, 10))
-
-        ttk.Button(
-            container,
-            text="Close",
-            style="Pink.TButton",
-            command=self.close,
-        ).pack(anchor="center")
-
-        self.protocol("WM_DELETE_WINDOW", self.close)
-        self.bind("<Escape>", lambda _e: self.close())
-
-        self._init_gif_player()
-
-        self.update_idletasks()
-        try:
-            px = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
-            py = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
-            self.geometry(f"+{max(0, px)}+{max(0, py)}")
-        except Exception:
-            pass
-        try:
-            self.grab_set()
-        except Exception:
-            pass
 

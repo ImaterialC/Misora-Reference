@@ -1,6 +1,335 @@
-# misora.py PART 11/17 | ORIG L14268-L15676/24004 | SHA:cae07e6eef41
-# SYMS: L14268:MisoraApp.on_start_search, L14414:MisoraApp._reset_search_results_state, L14426:MisoraApp.on_cancel_search, L14438:MisoraApp._run_background_search, L14530:MisoraApp._process_search_queue, L14642:MisoraApp._render_search_results, L14705:MisoraApp._on_results_click, L14724:MisoraApp._on_results_step, L14737:MisoraApp._select_result_index, L14825:MisoraApp.on_clear_search, L14838:MisoraApp._sync_recent_files_menu, L14859:MisoraApp._clear_recent_files, L14864:MisoraApp.on_open_file, L14902:MisoraApp.on_open_folder, L14911:MisoraApp._get_project_display_path, L14927:MisoraApp._on_folder_path_var_trace, L14944:MisoraApp._sync_scope_widgets, L14978:MisoraApp.on_browse_scope_path, L14986:MisoraApp.on_browse_project_folder, L15001:MisoraApp.on_show_find, L15012:MisoraApp.on_show_find_in_files, L15016:MisoraApp.on_show_replace, L15026:MisoraApp._hide_search_bar, L15033:MisoraApp._apply_compiled_replacement, L15080:MisoraApp._confirm_closed_files_for_op, L15120:MisoraApp.on_replace_next, L15237:MisoraApp.on_replace_all, L15588:MisoraApp.on_undo, L15617:MisoraApp.on_redo, L15646:MisoraApp._restore_bundle_atomic
+# misora.py PART 11/18 | ORIG L14279-L15646/24804 | SHA:dcc7cb5b91ed
+# SYMS: L14279:MisoraApp.on_save, L14448:MisoraApp._save_active_document_state, L14487:MisoraApp._find_open_doc_key, L14504:MisoraApp._save_document_entry, L14601:MisoraApp.on_reload, L14608:MisoraApp.on_start_search, L14754:MisoraApp._reset_search_results_state, L14766:MisoraApp.on_cancel_search, L14778:MisoraApp._run_background_search, L14870:MisoraApp._process_search_queue, L14982:MisoraApp._render_search_results, L15045:MisoraApp._on_results_click, L15064:MisoraApp._on_results_step, L15077:MisoraApp._select_result_index, L15165:MisoraApp.on_clear_search, L15178:MisoraApp._sync_recent_files_menu, L15199:MisoraApp._clear_recent_files, L15204:MisoraApp.on_open_file, L15242:MisoraApp.on_open_folder, L15251:MisoraApp._get_project_display_path, L15267:MisoraApp._on_folder_path_var_trace, L15284:MisoraApp._sync_scope_widgets, L15318:MisoraApp.on_browse_scope_path, L15326:MisoraApp.on_browse_project_folder, L15341:MisoraApp.on_show_find, L15352:MisoraApp.on_show_find_in_files, L15356:MisoraApp.on_show_replace, L15366:MisoraApp._hide_search_bar, L15373:MisoraApp._apply_compiled_replacement, L15420:MisoraApp._replace_box_preserving_segments, L15490:MisoraApp._confirm_closed_files_for_op, L15530:MisoraApp.on_replace_next
 
+    def on_save(self) -> bool:
+        """Repack and save the active file in-place, with optional XUAT dictionary sync.
+
+        Returns True on successful primary save, False on failure or no active file (S2).
+        Secondary XUAT failure logs a warning, retains _modified_boxes, and returns True.
+        """
+        if not self.current_file_path:
+            messagebox.showinfo("Nothing to Save", "No active file is open.")
+            return False
+
+        self._flush_quick_edit_session()
+        cur_p = Path(self.current_file_path).resolve()
+        matched_k = self._find_open_doc_key(cur_p)
+        active_entry = self.open_documents.get(matched_k) if matched_k else None
+        proceed_save, restore_stale_on_fail = self._handle_stale_disk_diverged_before_save(
+            cur_p, active_entry, is_active=True
+        )
+        if not proceed_save:
+            return False
+
+        try:
+            backup_dir = self._get_backup_dir()
+
+            if not self.is_bundle_file and not self.current_doc:
+                if self.current_file_path.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
+                    shutil.copy2(self.current_file_path, bak_path)
+                if not getattr(self, "var_preview_compiled", None) or not self.var_preview_compiled.get():
+                    content = self.txt_continuous.get("1.0", "end-1c") if self.var_continuous_view.get() else self.txt_dialogue.get("1.0", "end-1c")
+                    self._plain_text_content = content
+                else:
+                    content = self._plain_text_content
+                doc_entry = self.open_documents.get(cur_p, {})
+                enc = doc_entry.get("encoding", "utf-8")
+                has_bom = bool(doc_entry.get("has_bom", False))
+                nl = doc_entry.get("newline", None)
+                write_atomic_encoded(self.current_file_path, content, encoding=enc, has_bom=has_bom, newline=nl)
+                if cur_p in self.open_documents:
+                    self.open_documents[cur_p]["dirty"] = False
+                    self.open_documents[cur_p]["plain_text"] = content
+                self.is_dirty = False
+                self._record_saved_checkpoint(self.current_file_path, None, content)
+                self.undo_journal.mark_saved(str(self.current_file_path))
+                self._dirty_state_changed()
+                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
+                self.logger.info("File I/O", f"Saved plain text file '{self.current_file_path}' (backup in {backup_dir.name if backup_dir else 'none'})")
+                return True
+
+            if getattr(self, "is_box0_active", False):
+                self._on_box0_metadata_edited()
+            elif not self.current_doc.boxes:
+                # 0-box metadata-only story (BUG-19)
+                pass
+            elif self.var_preview_compiled.get():
+                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                    box = self.current_doc.boxes[self.current_box_idx]
+                    new_sp = self.speaker_var.get()
+                    if new_sp != box.speaker:
+                        self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
+            elif self.var_continuous_view.get():
+                self._sync_continuous_box_from_widget()
+                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                    box = self.current_doc.boxes[self.current_box_idx]
+                    new_sp = self.speaker_var.get()
+                    if new_sp != box.speaker:
+                        self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
+            else:
+                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                    box = self.current_doc.boxes[self.current_box_idx]
+                    new_sp = self.speaker_var.get()
+                    new_tx = self.txt_dialogue.get("1.0", "end-1c")
+                    if new_tx != box.clean_text or new_sp != box.speaker:
+                        self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
+                        self._modified_boxes.add(self.current_box_idx)
+                        box = self.current_doc.boxes[self.current_box_idx]
+                        b_uid = _get_box_uid(box)
+                        if b_uid is not None:
+                            if not hasattr(self, "_modified_box_uids"):
+                                self._modified_box_uids = set()
+                            self._modified_box_uids.add(b_uid)
+
+            if self.is_bundle_file:
+                if self.current_file_path.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
+                    shutil.copy2(self.current_file_path, bak_path)
+                written_size = save_bundle_story(
+                    self.current_unity_env,
+                    self.current_text_obj,
+                    self.current_doc,
+                    self.current_file_path,
+                    backup_dir=None
+                )
+                if cur_p in self.open_documents:
+                    self.open_documents[cur_p]["dirty"] = False
+                self.is_dirty = False
+                self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
+                self.undo_journal.mark_saved(str(self.current_file_path))
+                self._dirty_state_changed()
+                self.lbl_status.config(text=f"[SAVED & PATCHED] {self.current_file_path.name} ({written_size / 1024:.1f} KB) in-place successfully!")
+                self.logger.info("File I/O", f"Patched bundle '{self.current_file_path}' ({written_size} bytes)")
+            else:
+                if self.current_file_path.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
+                    shutil.copy2(self.current_file_path, bak_path)
+                v2_text = self.current_doc.to_v2_text()
+                doc_entry = self.open_documents.get(cur_p, {})
+                enc = doc_entry.get("encoding", "utf-8")
+                has_bom = bool(doc_entry.get("has_bom", False))
+                nl = doc_entry.get("newline", None)
+                write_atomic_utf8(self.current_file_path, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
+                if cur_p in self.open_documents:
+                    self.open_documents[cur_p]["dirty"] = False
+                self.is_dirty = False
+                self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
+                self.undo_journal.mark_saved(str(self.current_file_path))
+                self._dirty_state_changed()
+                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
+                self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
+
+            if self.var_sync_xuat.get() and self.xuat_search_roots:
+                try:
+                    if self.current_doc and getattr(self.current_doc, "boxes", None) and not getattr(self, "_original_jp_by_uid", None):
+                        self._original_jp_by_uid = {
+                            _get_box_uid(b): b.clean_text for b in self.current_doc.boxes if _get_box_uid(b) is not None
+                        }
+                        for b_uid, jp in self._original_jp_by_uid.items():
+                            self.sync_manager.register_jp_key(b_uid, jp)
+
+                    boxes_to_sync = sorted(self._modified_boxes) if self._modified_boxes else [self.current_box_idx]
+                    result, meta = self._sync_modified_boxes_to_xuat(
+                        doc=self.current_doc,
+                        boxes_or_indices=boxes_to_sync,
+                        orig_jp_map=getattr(self, "_original_jp_by_uid", {}),
+                        backup_dir=backup_dir,
+                    )
+                    if result.synced_files:
+                        files_str = ", ".join(sorted(result.synced_files))
+                        self.lbl_status.config(text=self.lbl_status.cget("text") + f" | Synced XUAT file(s): {files_str}")
+                        self.logger.info("XUAT Sync", f"Synced XUAT file(s): {files_str}")
+
+                    clearable_uids, clearable_indices, failed_tokens = self._clearable_xuat_sets(result, meta)
+                    if failed_tokens:
+                        self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT retained {len(failed_tokens)} box(es))")
+
+                    self._modified_boxes -= clearable_indices
+                    if hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids -= clearable_uids
+                    if cur_p in self.open_documents:
+                        cached_uids = self.open_documents[cur_p].get("modified_box_uids", set())
+                        self.open_documents[cur_p]["modified_box_uids"] = cached_uids - clearable_uids
+                except Exception as xuat_err:
+                    self.logger.warning("XUAT Sync", f"Secondary XUAT sync failed (primary save succeeded): {xuat_err}")
+                    self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT sync failed: {xuat_err})")
+            else:
+                self._modified_boxes.clear()
+                if hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids.clear()
+                if cur_p in self.open_documents:
+                    self.open_documents[cur_p]["modified_box_uids"] = set()
+
+            return True
+
+        except Exception as e:
+            if restore_stale_on_fail and isinstance(active_entry, dict):
+                active_entry["stale_disk_diverged"] = True
+            self.logger.exception(f"Save/Patch failed for '{self.current_file_path}':", e)
+            messagebox.showerror("Save Failed", f"Failed to repack or save:\n{e}")
+            return False
+
+    def _save_active_document_state(self) -> None:
+        """Save mutable UI/view state for active document into open_documents cache (S06 / BUG-12)."""
+        if not self.current_file_path:
+            return
+        cur_p = Path(self.current_file_path).resolve()
+        if cur_p not in self.open_documents:
+            return
+
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if not hasattr(self, "_locked_box_uids"):
+            self._locked_box_uids = set()
+
+        if self.current_doc and self.current_doc.boxes:
+            for idx in getattr(self, "_modified_boxes", set()):
+                if 0 <= idx < len(self.current_doc.boxes):
+                    b_uid = _get_box_uid(self.current_doc.boxes[idx])
+                    if b_uid is not None:
+                        self._modified_box_uids.add(b_uid)
+            for idx in getattr(self, "_locked_boxes", set()):
+                if 0 <= idx < len(self.current_doc.boxes):
+                    b_uid = _get_box_uid(self.current_doc.boxes[idx])
+                    if b_uid is not None:
+                        self._locked_box_uids.add(b_uid)
+
+        entry = self.open_documents[cur_p]
+        entry["current_box_idx"] = getattr(self, "current_box_idx", 0)
+        entry["is_box0_active"] = getattr(self, "is_box0_active", False)
+        entry["locked_box_uids"] = set(getattr(self, "_locked_box_uids", set()))
+        entry["modified_box_uids"] = set(getattr(self, "_modified_box_uids", set()))
+        if hasattr(self, "_original_jp_by_uid"):
+            entry["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+        meta_key = self._norm_meta_path_key(cur_p)
+        if meta_key and "original_metadata" not in entry and meta_key in getattr(self, "_original_metadata_by_path", {}):
+            entry["original_metadata"] = dict(self._original_metadata_by_path[meta_key])
+        if not self.current_doc:
+            entry["plain_text"] = getattr(self, "_plain_text_content", "")
+        entry["dirty"] = getattr(self, "is_dirty", False)
+
+    def _find_open_doc_key(self, path: Union[str, Path]) -> Optional[Path]:
+        """Find matching canonical Path key in open_documents normalized for Windows path casing (BUG-24)."""
+        if not path or not hasattr(self, "open_documents") or not self.open_documents:
+            return None
+        try:
+            target_norm = os.path.normcase(str(Path(path).resolve()))
+        except Exception:
+            target_norm = os.path.normcase(str(path))
+        for k in self.open_documents.keys():
+            try:
+                k_norm = os.path.normcase(str(Path(k).resolve()))
+            except Exception:
+                k_norm = os.path.normcase(str(k))
+            if k_norm == target_norm:
+                return k if isinstance(k, Path) else Path(k)
+        return None
+
+    def _save_document_entry(self, path: Union[str, Path]) -> bool:
+        """Save an open document entry to disk without switching active UI context (S06 / BUG-12)."""
+        cur_p = Path(path).resolve()
+        if cur_p == (Path(self.current_file_path).resolve() if self.current_file_path else None):
+            return self.on_save()
+
+        matched_k = self._find_open_doc_key(cur_p)
+        if matched_k is None or matched_k not in self.open_documents:
+            self.logger.warning("File I/O", f"Cannot save non-open document: {cur_p}")
+            return False
+
+        entry = self.open_documents[matched_k]
+        proceed_save, restore_stale_on_fail = self._handle_stale_disk_diverged_before_save(
+            cur_p, entry, is_active=False
+        )
+        if not proceed_save:
+            return False
+
+        backup_dir = self._get_backup_dir()
+        modified_uids = set(entry.get("modified_box_uids", set()))
+
+        try:
+            if entry.get("is_bundle", False):
+                env = entry.get("env")
+                obj = entry.get("obj")
+                doc = entry.get("doc")
+                if not doc:
+                    if restore_stale_on_fail and isinstance(entry, dict):
+                        entry["stale_disk_diverged"] = True
+                    return False
+                if cur_p.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
+                    shutil.copy2(cur_p, bak_path)
+                written_size = save_bundle_story(
+                    env, obj, doc, cur_p, backup_dir=None
+                )
+                entry["dirty"] = False
+                self._record_saved_checkpoint(cur_p, doc, "")
+                self.undo_journal.mark_saved(str(cur_p))
+                self.logger.info("File I/O", f"Saved inactive bundle '{cur_p}' ({written_size} bytes)")
+            elif entry.get("doc") is not None:
+                doc = entry.get("doc")
+                if cur_p.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
+                    shutil.copy2(cur_p, bak_path)
+                v2_text = doc.to_v2_text()
+                enc = entry.get("encoding", "utf-8")
+                has_bom = bool(entry.get("has_bom", False))
+                nl = entry.get("newline", None)
+                write_atomic_encoded(cur_p, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
+                entry["dirty"] = False
+                self._record_saved_checkpoint(cur_p, doc, "")
+                self.undo_journal.mark_saved(str(cur_p))
+                self.logger.info("File I/O", f"Saved inactive v2 script '{cur_p}'")
+            else:
+                if cur_p.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
+                    shutil.copy2(cur_p, bak_path)
+                content = entry.get("plain_text", "")
+                enc = entry.get("encoding", "utf-8")
+                has_bom = bool(entry.get("has_bom", False))
+                nl = entry.get("newline", None)
+                write_atomic_encoded(cur_p, content, encoding=enc, has_bom=has_bom, newline=nl)
+                entry["dirty"] = False
+                self._record_saved_checkpoint(cur_p, None, content)
+                self.undo_journal.mark_saved(str(cur_p))
+                self.logger.info("File I/O", f"Saved inactive plain text file '{cur_p}'")
+
+            if self.var_sync_xuat.get() and self.xuat_search_roots and entry.get("doc") and modified_uids:
+                doc = entry.get("doc")
+                orig_by_uid = entry.get("original_jp_by_uid", {})
+                try:
+                    boxes_to_sync = [b for b in doc.boxes if _get_box_uid(b) in modified_uids]
+                    found_uids = {_get_box_uid(b) for b in boxes_to_sync if _get_box_uid(b) is not None}
+                    orphan_uids = modified_uids - found_uids
+                    result, meta = self._sync_modified_boxes_to_xuat(
+                        doc=doc,
+                        boxes_or_indices=boxes_to_sync,
+                        orig_jp_map=orig_by_uid,
+                        backup_dir=backup_dir,
+                    )
+                    clearable_uids, _clear_idx, _failed = self._clearable_xuat_sets(result, meta, extra_uids=orphan_uids)
+                    entry["modified_box_uids"] = modified_uids - clearable_uids
+                except Exception as e:
+                    entry["modified_box_uids"] = modified_uids
+                    self.logger.warning("XUAT Sync", f"Secondary XUAT sync failed for inactive doc: {e}")
+            else:
+                entry["modified_box_uids"] = set()
+
+            self._refresh_opened_files_list()
+            return True
+        except Exception as exc:
+            if restore_stale_on_fail and isinstance(entry, dict):
+                entry["stale_disk_diverged"] = True
+            self.logger.exception(f"Failed saving document entry '{cur_p}':", exc)
+            return False
+
+    def on_reload(self) -> None:
+        if self.current_file_path:
+            self.open_file(self.current_file_path, reload_from_disk=True)
+
+    # -------------------------------------------------------------------------
+    # Search Engine, Background Worker & Substring Result Highlighting
+    # -------------------------------------------------------------------------
     def on_start_search(self) -> None:
         if getattr(self, "_is_searching", False) and getattr(self, "_search_thread", None) and self._search_thread.is_alive():
             return
@@ -813,6 +1142,76 @@
             res = res[:start] + replacement + res[end:]
         return res, len(matches)
 
+    def _replace_box_preserving_segments(
+        self,
+        doc: Any,
+        box_index: int,
+        matcher: Callable[[str], List[Any]],
+        replace_text: str,
+        is_regex: bool = False,
+        ignore_ws: bool = False,
+        regex_pattern: Optional[re.Pattern] = None,
+    ) -> Tuple[bool, int, bool]:
+        """Replace matches in a box while preserving multi-segment pause boundaries (MAP-011 / STAB-W1-02).
+
+        When len(box.segs) > 1, applies replacement independently per segment and passes
+        uniform clean/XUAT seg_texts to doc.inject_box(). If matcher hits box.clean_text
+        across a segment boundary with 0 per-segment hits, skips that boundary-spanning
+        match so pause boundaries are never flattened.
+        Returns (modified, replacements_applied, skipped_cross_segment).
+        """
+        box = doc.boxes[box_index]
+        flat_matches = matcher(box.clean_text)
+        if not flat_matches:
+            return False, 0, False
+
+        segs = getattr(box, "segs", None) or []
+        if len(segs) <= 1:
+            new_tx, hits = self._apply_compiled_replacement(
+                box.clean_text,
+                matcher,
+                replace_text,
+                is_regex=is_regex,
+                ignore_ws=ignore_ws,
+                count=0,
+                regex_pattern=regex_pattern,
+            )
+            if hits <= 0 or new_tx == box.clean_text:
+                return False, 0, False
+            doc.inject_box(box_index, None, new_tx)
+            return True, hits, False
+
+        new_seg_texts: List[str] = []
+        orig_seg_cleans: List[str] = []
+        total_seg_hits = 0
+        for seg in segs:
+            seg_clean = game_to_xuat(seg.text)
+            orig_seg_cleans.append(seg_clean)
+            new_seg_tx, seg_hits = self._apply_compiled_replacement(
+                seg_clean,
+                matcher,
+                replace_text,
+                is_regex=is_regex,
+                ignore_ws=ignore_ws,
+                count=0,
+                regex_pattern=regex_pattern,
+            )
+            if seg_hits > 0:
+                new_seg_texts.append(new_seg_tx)
+                total_seg_hits += seg_hits
+            else:
+                new_seg_texts.append(seg_clean)
+
+        if total_seg_hits <= 0:
+            return False, 0, True
+
+        if new_seg_texts == orig_seg_cleans:
+            return False, 0, False
+
+        new_flat_text = "".join(new_seg_texts)
+        doc.inject_box(box_index, None, new_flat_text, seg_texts=new_seg_texts)
+        return True, total_seg_hits, False
+
     def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
         """Prompt before modifying closed files on disk during Undo/Redo (BUG-24 / AGENTS.md §16)."""
         if not op or not hasattr(op, "deltas"):
@@ -969,444 +1368,4 @@
                 self.lbl_status.config(text=f"Replaced 1 occurrence in {self.current_file_path.name}")
             else:
                 messagebox.showinfo("Replace", f"'{find_text}' not found in current file.")
-
-    def on_replace_all(self) -> None:
-        """Replace all occurrences in current file or across project/folder (BUG-24)."""
-        find_text = self.search_var.get()
-        replace_text = self.replace_var.get()
-        if not find_text:
-            return
-
-        match_case = bool(getattr(self, "var_case", None) and self.var_case.get())
-        use_regex = bool(getattr(self, "var_regex", None) and self.var_regex.get())
-        ignore_ws = bool(getattr(self, "var_ignore_ws", None) and self.var_ignore_ws.get()) if getattr(self, "var_ignore_ws", None) is not None else False
-
-        try:
-            opts = SearchOptions(
-                query=find_text,
-                match_case=match_case,
-                use_regex=use_regex,
-                ignore_whitespace=ignore_ws,
-            )
-            search_engine = getattr(self, "search_engine", None)
-            compile_fn = search_engine._compile_matcher if search_engine else ProjectSearchEngine._compile_matcher
-            matcher = compile_fn(opts)
-        except Exception as e:
-            self.set_status(f"Invalid search pattern: {e}", is_error=True)
-            messagebox.showerror("Search Error", f"Invalid search pattern:\n{e}")
-            return
-
-        self._flush_quick_edit_session()
-        scope = self.scope_var.get()
-        if scope == "current":
-            if not self.current_file_path:
-                messagebox.showinfo("Replace All", "No active file open.")
-                return
-            if self.current_doc and self.current_doc.boxes:
-                count = 0
-                skipped_locked = 0
-                self.undo_journal.begin_batch(f"Replace All '{find_text}' in {self.current_file_path.name}")
-                for idx, box in enumerate(self.current_doc.boxes):
-                    matches = matcher(box.clean_text)
-                    if matches:
-                        if self.is_box_locked(idx):
-                            skipped_locked += 1
-                            continue
-                        old_sp = box.speaker
-                        old_tx = box.clean_text
-                        new_tx, _ = self._apply_compiled_replacement(
-                            box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
-                        )
-                        self.undo_journal.record(
-                            BoxEditDelta(
-                                box_index=idx,
-                                old_speaker=old_sp,
-                                new_speaker=old_sp,
-                                old_text=old_tx,
-                                new_text=new_tx,
-                                file_path=str(self.current_file_path),
-                                box_uid=box.uid,
-                                source="replace",
-                            )
-                        )
-                        self.current_doc.inject_box(idx, None, new_tx)
-                        self._modified_boxes.add(idx)
-                        count += 1
-                self.undo_journal.end_batch()
-                if count > 0:
-                    self._mark_document_dirty(self.current_file_path)
-                    self._dirty_state_changed()
-                    self._update_views()
-                    msg = f"Replaced in {count} box(es) in {self.current_file_path.name}"
-                    if skipped_locked > 0:
-                        msg += f" ({skipped_locked} locked boxes preserved)"
-                    self.lbl_status.config(text=msg)
-                    self.show_toast(f"✓ {msg}")
-                    self.logger.info("Search", f"Replaced all '{find_text}' -> '{replace_text}' in {count} boxes of {self.current_file_path.name}")
-                elif skipped_locked > 0:
-                    self.lbl_status.config(text=f"All matching boxes ({skipped_locked}) are locked.")
-                    messagebox.showinfo("Replace All", f"Matches were found in {skipped_locked} box(es), but they are all protected by Translation Lock.")
-                else:
-                    messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
-            elif not self.current_doc and self.current_file_path:
-                cur_tx = self._plain_text_content
-                matches = matcher(cur_tx)
-                if matches:
-                    occurrences = len(matches)
-                    new_tx, _ = self._apply_compiled_replacement(
-                        cur_tx, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
-                    )
-                    self.undo_journal.record(
-                        PlainTextDelta(
-                            file_path=str(self.current_file_path),
-                            old_content=cur_tx,
-                            new_content=new_tx,
-                        ),
-                        label=f"Replace All in {self.current_file_path.name}"
-                    )
-                    self._plain_text_content = new_tx
-                    matched_k = self._find_open_doc_key(self.current_file_path)
-                    if matched_k and matched_k in self.open_documents:
-                        self.open_documents[matched_k]["plain_text"] = new_tx
-                    self._mark_document_dirty(self.current_file_path)
-                    self._dirty_state_changed()
-                    self._update_views()
-                    self.lbl_status.config(text=f"Replaced {occurrences} occurrence(s) in {self.current_file_path.name}")
-                else:
-                    messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
-        else:
-            # Multi-file Replace All
-            target_roots: List[Path] = []
-            if scope == "folder":
-                fp = self.folder_path_var.get().strip() or (str(self.selected_search_folder) if self.selected_search_folder else "")
-                if fp and Path(fp).exists():
-                    target_roots = [Path(fp)]
-                else:
-                    messagebox.showerror("Replace All", "Please select a valid folder for Folder scope.")
-                    return
-            else:
-                target_roots = list(self.xuat_search_roots)
-                active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-                if active_proj and active_proj.exists():
-                    text_dir = active_proj / "Text"
-                    root = text_dir if text_dir.exists() else active_proj
-                    if root not in target_roots:
-                        target_roots.insert(0, root)
-
-            inc_bdl = bool(getattr(self, "var_inc_bundles", None) and self.var_inc_bundles.get())
-            inc_txt = bool(getattr(self, "var_inc_text", None) and self.var_inc_text.get()) if getattr(self, "var_inc_text", None) is not None else True
-
-            seen_paths: Set[Path] = set()
-            candidate_files: List[Path] = []
-            for root in target_roots:
-                root_p = Path(root).resolve()
-                if root_p.is_file():
-                    if root_p not in seen_paths:
-                        seen_paths.add(root_p)
-                        candidate_files.append(root_p)
-                elif root_p.is_dir():
-                    if inc_bdl:
-                        for pat in ("*.unity3d", "*.asset"):
-                            for f in root_p.rglob(pat):
-                                fp = f.resolve()
-                                if fp not in seen_paths and fp.is_file():
-                                    seen_paths.add(fp)
-                                    candidate_files.append(fp)
-                    if inc_txt:
-                        for f in root_p.rglob("*.txt"):
-                            fp = f.resolve()
-                            if fp not in seen_paths and fp.is_file():
-                                seen_paths.add(fp)
-                                candidate_files.append(fp)
-
-            matching_files: Dict[Path, int] = {}
-            total_matches = 0
-
-            for cf in candidate_files:
-                try:
-                    if cf.suffix.lower() in (".unity3d", ".asset"):
-                        bundle_env = None
-                        try:
-                            b_doc, bundle_env, _, _ = load_bundle_story(cf)
-                            open_k = self._find_open_doc_key(cf)
-                            locked_uids: Set[int] = set()
-                            if open_k and open_k in self.open_documents:
-                                locked_uids = set(self.open_documents[open_k].get("locked_box_uids", set()))
-                            elif open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                                locked_uids = set(getattr(self, "_locked_box_uids", set()))
-
-                            c = 0
-                            for box in b_doc.boxes:
-                                b_uid = _get_box_uid(box)
-                                if b_uid is not None and b_uid in locked_uids:
-                                    continue
-                                c += len(matcher(box.clean_text))
-                            if c > 0:
-                                matching_files[cf] = c
-                                total_matches += c
-                        finally:
-                            if bundle_env is not None:
-                                dispose_unity_env(bundle_env)
-                    else:
-                        decoded = read_text_file_strictly(cf)
-                        c = len(matcher(decoded.text))
-                        if c > 0:
-                            matching_files[cf] = c
-                            total_matches += c
-                except Exception:
-                    pass
-
-            if not matching_files:
-                messagebox.showinfo("Replace All", f"No matches for '{find_text}' found across {len(candidate_files)} files.")
-                return
-
-            # Refuse/prompt before overwriting dirty open documents (BUG-24)
-            dirty_open: List[Path] = []
-            for fp in matching_files:
-                open_k = self._find_open_doc_key(fp)
-                if open_k and open_k in self.open_documents:
-                    is_active_dirty = (open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None) and getattr(self, "is_dirty", False))
-                    if self.open_documents[open_k].get("dirty", False) or is_active_dirty:
-                        dirty_open.append(open_k)
-
-            if dirty_open:
-                dirty_list = "\n".join(f"  • {p.name} ({p})" for p in dirty_open)
-                ans = messagebox.askyesno(
-                    "Unsaved Changes in Open Files",
-                    f"The following {len(dirty_open)} open document(s) have unsaved changes that would be overwritten by Replace All:\n\n"
-                    f"{dirty_list}\n\n"
-                    f"Proceed and overwrite these unsaved changes?",
-                    default=messagebox.NO,
-                    icon=messagebox.WARNING,
-                )
-                if not ans:
-                    self.lbl_status.config(text="Replace All cancelled: open documents have unsaved changes.")
-                    return
-
-            confirm_msg = (
-                f"Replace All across multiple files:\n\n"
-                f"Search query: '{find_text}'\n"
-                f"Replacement:  '{replace_text}'\n\n"
-                f"Found ~{total_matches} match(es) across {len(matching_files)} file(s).\n\n"
-                f"Proceed with replacement?"
-            )
-            ans = messagebox.askyesno(
-                "Confirm Multi-File Replace All",
-                confirm_msg,
-                default=messagebox.NO,
-                icon=messagebox.WARNING
-            )
-            if not ans:
-                return
-
-            replaced_files_count = 0
-            per_file_deltas: List[Any] = []
-
-            for fpath in matching_files:
-                try:
-                    if fpath.suffix.lower() in (".unity3d", ".asset"):
-                        bundle_env = None
-                        try:
-                            doc, bundle_env, obj, _ = load_bundle_story(fpath)
-                            open_k = self._find_open_doc_key(fpath)
-                            locked_uids = set()
-                            if open_k and open_k in self.open_documents:
-                                locked_uids = set(self.open_documents[open_k].get("locked_box_uids", set()))
-                            elif open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                                locked_uids = set(getattr(self, "_locked_box_uids", set()))
-
-                            modified = False
-                            for idx, box in enumerate(doc.boxes):
-                                b_uid = _get_box_uid(box)
-                                if b_uid is not None and b_uid in locked_uids:
-                                    continue
-                                if matcher(box.clean_text):
-                                    new_box_tx, _ = self._apply_compiled_replacement(
-                                        box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
-                                    )
-                                    doc.inject_box(idx, None, new_box_tx)
-                                    modified = True
-                            if modified:
-                                bak_dir = self._get_backup_dir()
-                                orig_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
-                                shutil.copy2(fpath, orig_bak_path)
-
-                                save_bundle_story(bundle_env, obj, doc, fpath, backup_dir=None)
-
-                                mod_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
-                                shutil.copy2(fpath, mod_bak_path)
-
-                                per_file_deltas.append((str(fpath), str(orig_bak_path), str(mod_bak_path), True))
-                                replaced_files_count += 1
-                        finally:
-                            if bundle_env is not None:
-                                dispose_unity_env(bundle_env)
-                    else:
-                        decoded = read_text_file_strictly(fpath)
-                        old_txt = decoded.text
-                        if matcher(old_txt):
-                            new_txt, _ = self._apply_compiled_replacement(
-                                old_txt, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
-                            )
-                            bak_dir = self._get_backup_dir()
-                            bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="bak")
-                            shutil.copy2(fpath, bak_path)
-                            if decoded.has_bom or (decoded.newline and decoded.newline != "\n"):
-                                write_atomic_utf8(
-                                    fpath,
-                                    new_txt,
-                                    encoding=decoded.encoding,
-                                    has_bom=decoded.has_bom,
-                                    newline=decoded.newline,
-                                )
-                            else:
-                                write_atomic_utf8(fpath, new_txt, encoding=decoded.encoding)
-                            per_file_deltas.append((str(fpath), old_txt, new_txt))
-                            replaced_files_count += 1
-                except Exception as ex:
-                    self.logger.error("Search", f"Failed replacing in {fpath}: {ex}")
-
-            # Refresh ALL affected open document caches (including inactive tabs) & do NOT mark disk-saved files dirty
-            for item in per_file_deltas:
-                fpath_str = item[0]
-                fp = Path(fpath_str).resolve()
-                open_k = self._find_open_doc_key(fp)
-                if open_k and open_k in self.open_documents:
-                    entry = self.open_documents[open_k]
-                    is_bdl = len(item) >= 4 and bool(item[3])
-                    if is_bdl:
-                        try:
-                            b_doc, b_env, b_obj, _ = load_bundle_story(fp)
-                            old_env = entry.get("env")
-                            if old_env is not None and old_env is not b_env:
-                                dispose_unity_env(old_env)
-                            entry["doc"] = b_doc
-                            entry["env"] = b_env
-                            entry["obj"] = b_obj
-                            entry["dirty"] = False
-                            self._record_saved_checkpoint(open_k, b_doc)
-                            if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                                self.current_doc = b_doc
-                                self.current_unity_env = b_env
-                                self.current_text_obj = b_obj
-                                self.is_dirty = False
-                        except Exception as ex_refresh:
-                            self.logger.error("Search", f"Failed refreshing bundle cache for {fp}: {ex_refresh}")
-                    else:
-                        new_txt = item[2]
-                        entry["plain_text"] = new_txt
-                        entry["dirty"] = False
-                        self._record_saved_checkpoint(open_k, None, plain_text=new_txt)
-                        if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                            self._plain_text_content = new_txt
-                            self.is_dirty = False
-
-            if per_file_deltas:
-                self.undo_journal.record(
-                    BulkFileDelta(
-                        description=f"Replace '{find_text}' -> '{replace_text}' in {len(per_file_deltas)} files",
-                        per_file=per_file_deltas,
-                    )
-                )
-
-            active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
-            if active_k and any(Path(it[0]).resolve() == active_k for it in per_file_deltas):
-                self._update_views()
-                self._dirty_state_changed()
-
-            self.lbl_status.config(text=f"Bulk Replace Complete: Updated {replaced_files_count} file(s).")
-            self.logger.info("Search", f"Bulk replaced '{find_text}' -> '{replace_text}' in {replaced_files_count} file(s)")
-            messagebox.showinfo("Replace All Complete", f"Successfully replaced '{find_text}' across {replaced_files_count} file(s).")
-
-    # -------------------------------------------------------------------------
-    # Undo / Redo Actions (#3A)
-    # -------------------------------------------------------------------------
-    def on_undo(self) -> None:
-        """Undo the most recent operation from MasterUndoJournal (Rule 13, Part B.6)."""
-        self._flush_quick_edit_session()
-        self._commit_widget_edit()
-        cur_fp = str(self.current_file_path) if self.current_file_path else None
-
-        # Inspect next undo op before popping to avoid corrupting undo/redo stack on cancellation (BUG-24)
-        with self.undo_journal._lock:
-            state = self.undo_journal._get_state(cur_fp)
-            next_op = state.undo_stack[-1] if state.undo_stack else None
-
-        if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=True):
-            self.lbl_status.config(text="Undo cancelled.")
-            return
-
-        op = self.undo_journal.pop_undo(cur_fp)
-        if not op:
-            self.lbl_status.config(text="Nothing to undo.")
-            return
-        for delta in reversed(op.deltas):
-            self._apply_delta(delta, reverse=True, refresh_ui=False)
-        self._update_views()
-        self._sync_clean_view_to_current_box()
-        self._evaluate_checkpoints_for_op(op)
-        self._dirty_state_changed()
-        self._sync_edit_menu_states()
-        self.lbl_status.config(text=f"Undid: {op.label}")
-        self.logger.info("Edit", f"Undid operation: {op.label}")
-
-    def on_redo(self) -> None:
-        """Redo the most recent undone operation from MasterUndoJournal (Rule 13, Part B.6)."""
-        self._flush_quick_edit_session()
-        self._commit_widget_edit()
-        cur_fp = str(self.current_file_path) if self.current_file_path else None
-
-        # Inspect next redo op before popping to avoid corrupting undo/redo stack on cancellation (BUG-24)
-        with self.undo_journal._lock:
-            state = self.undo_journal._get_state(cur_fp)
-            next_op = state.redo_stack[-1] if state.redo_stack else None
-
-        if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=False):
-            self.lbl_status.config(text="Redo cancelled.")
-            return
-
-        op = self.undo_journal.pop_redo(cur_fp)
-        if not op:
-            self.lbl_status.config(text="Nothing to redo.")
-            return
-        for delta in op.deltas:
-            self._apply_delta(delta, reverse=False, refresh_ui=False)
-        self._update_views()
-        self._sync_clean_view_to_current_box()
-        self._evaluate_checkpoints_for_op(op)
-        self._dirty_state_changed()
-        self._sync_edit_menu_states()
-        self.lbl_status.config(text=f"Redid: {op.label}")
-        self.logger.info("Edit", f"Redid operation: {op.label}")
-
-    @staticmethod
-    def _restore_bundle_atomic(src_bak_path: Union[str, Path], dst_path: Path) -> None:
-        """Atomically restore a binary bundle file from a backup snapshot (S9b)."""
-        src_p = Path(src_bak_path)
-        if not src_p.is_file():
-            raise FileNotFoundError(f"Bundle backup file not found: {src_p}")
-        dst_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = dst_path.with_name(f"{dst_path.name}.{os.getpid()}_{time.time_ns()}.tmp")
-        shutil.copy2(src_p, tmp_path)
-        retries = 5
-        for attempt in range(retries):
-            try:
-                os.replace(tmp_path, dst_path)
-                break
-            except PermissionError:
-                if attempt == retries - 1:
-                    if tmp_path.exists():
-                        try:
-                            tmp_path.unlink()
-                        except Exception:
-                            pass
-                    raise
-                time.sleep(0.05 * (attempt + 1))
-            except Exception:
-                if tmp_path.exists():
-                    try:
-                        tmp_path.unlink()
-                    except Exception:
-                        pass
-                raise
 
