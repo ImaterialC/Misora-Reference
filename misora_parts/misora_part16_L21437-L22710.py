@@ -1,358 +1,5 @@
-# misora.py PART 15/18 | ORIG L20049-L21538/24804 | SHA:dcc7cb5b91ed
-# SYMS: L20049:MisoraApp.on_clean_archive_xuat, L20077:MisoraApp.on_export_script, L20121:MisoraApp._get_word_wrap_params, L20127:MisoraApp.apply_auto_word_wrap, L20265:MisoraApp.on_open_auto_word_wrap, L20275:MisoraApp.on_clear_dialogue_skeleton, L20337:MisoraApp.on_register_unity3d_association, L20402:MisoraApp.on_about, L20513:MisoraApp.on_support_me, L20530:class SupportMeDialog, L20533:SupportMeDialog.__init__, L20640:SupportMeDialog._hex_to_rgb, L20650:SupportMeDialog._open_external_url, L20654:SupportMeDialog._init_gif_player, L20669:SupportMeDialog._render_static_fallback, L20689:SupportMeDialog._render_gif_frame, L20730:SupportMeDialog._advance_gif_frame, L20742:SupportMeDialog._close_gif_handle, L20756:SupportMeDialog._cleanup_resources, L20770:SupportMeDialog.close, L20778:SupportMeDialog.destroy, L20786:class ScriptPastePreviewDialog, L20789:ScriptPastePreviewDialog.__init__, L20848:ScriptPastePreviewDialog._build_ui, L20992:ScriptPastePreviewDialog._populate_tree, L21046:ScriptPastePreviewDialog.on_apply, L21054:ScriptPastePreviewDialog.on_cancel, L21063:class AutoWordWrapDialog, L21066:AutoWordWrapDialog.__init__, L21103:AutoWordWrapDialog._build_ui, L21198:AutoWordWrapDialog._on_apply, L21207:AutoWordWrapDialog._on_close, L21218:class ImportFromXUATDialog, L21226:ImportFromXUATDialog.__init__, L21275:ImportFromXUATDialog._build_ui, L21416:ImportFromXUATDialog._refresh_archive_optout_warning, L21426:ImportFromXUATDialog._on_rows_configure, L21430:ImportFromXUATDialog._on_canvas_configure, L21434:ImportFromXUATDialog._on_outer_mousewheel, L21439:ImportFromXUATDialog._on_reload_index, L21467:ImportFromXUATDialog._get_immutable_jp_key, L21479:ImportFromXUATDialog._norm_file_str, L21488:ImportFromXUATDialog._get_current_doc_revision, L21495:ImportFromXUATDialog._capture_doc_identity, L21508:ImportFromXUATDialog._validate_document_identity, L21527:ImportFromXUATDialog._bind_mousewheel_recursive
-
-    def on_clean_archive_xuat(self, xuat_index: Optional[XuatIndex] = None) -> Optional["XuatCleanupDialog"]:
-        """Open XUAT Translation Archiving dialog asynchronously against the active story (Tools -> XUAT Translation Archiving...)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
-            return None
-
-        existing = getattr(self, "_xuat_cleanup_dialog", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing._on_close()
-            except Exception:
-                pass
-            self._xuat_cleanup_dialog = None
-
-        fps = dict(getattr(xuat_index, "file_fingerprints", {}) or {}) if xuat_index is not None else {}
-        dlg = XuatCleanupDialog(
-            self,
-            xuat_index=xuat_index,
-            doc=self.current_doc,
-            applied_records=(),
-            source_fingerprints=fps,
-            mode="manual",
-            xuat_roots=self._get_xuat_index_roots() if xuat_index is None else None,
-        )
-        self._xuat_cleanup_dialog = dlg
-        return dlg
-
-    def on_export_script(self, file_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
-        """Export active story in CSIF format to a file (Ctrl+Shift+E)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
-            return None
-
-        if not file_path:
-            init_name = f"{self.current_file_path.stem}.csif.txt" if self.current_file_path else "story_export.csif.txt"
-            file_types = [
-                ("CSIF Text File (*.txt)", "*.txt"),
-                ("CSIF Script (*.csif)", "*.csif"),
-                ("All Files (*.*)", "*.*"),
-            ]
-            selected = filedialog.asksaveasfilename(
-                title="Export Script (CSIF)",
-                defaultextension=".txt",
-                initialfile=init_name,
-                filetypes=file_types,
-                parent=self,
-            )
-            if not selected:
-                return None
-            target_path = Path(selected)
-        else:
-            target_path = Path(file_path)
-
-        self._commit_widget_edit()
-        try:
-            csif_text = serialize(self.current_doc, scope="all", include_metadata="auto")
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic_encoded(target_path, csif_text, encoding="utf-8", newline="\n")
-        except Exception as exc:
-            self.logger.exception("Failed to export script:", exc)
-            messagebox.showerror("Export Failed", f"Could not write export file:\n{exc}", parent=self)
-            return None
-
-        box_count = len(self.current_doc.boxes)
-        self.show_toast(f"✓ Exported {box_count} boxes to {target_path.name}")
-        self.lbl_status.config(text=f"Exported script to {target_path}")
-        return target_path
-
-    # Universal alias for cross-box script pasting
-    on_apply_translation_clipboard = on_paste_cross_box
-
-    def _get_word_wrap_params(self) -> Tuple[Callable[[str], int], int]:
-        """Return (measure_fn, constant_54d_safe_width) calibrated to Nunito Bold 54d."""
-        f = self._get_dialogue_measure_font()
-        safe_w = self._get_54d_reference_safe_w()
-        return f.measure, safe_w
-
-    def apply_auto_word_wrap(
-        self,
-        scope: str = "all",
-        reflow_existing_breaks: bool = False,
-    ) -> Dict[str, int]:
-        """Apply lossless pixel-calibrated Auto Word Wrap across selected dialogue scope in ONE Undo batch."""
-        stats = {"wrapped": 0, "skipped_locked": 0, "still_over_3": 0, "total_targets": 0}
-        doc = self.current_doc
-        if not doc or not doc.boxes:
-            self.show_toast("No story document loaded")
-            return stats
-
-        self._commit_widget_edit()
-        self._flush_quick_edit_session()
-        total = len(doc.boxes)
-        if scope == "current":
-            if getattr(self, "is_box0_active", False):
-                self.show_toast("Box 0 metadata cannot be word-wrapped.")
-                return stats
-            targets = [self.current_box_idx] if 0 <= self.current_box_idx < total else []
-        elif scope == "selected":
-            targets = sorted(i for i in getattr(self, "_selected_boxes", set()) if 0 <= i < total)
-        else:
-            targets = list(range(total))
-
-        stats["total_targets"] = len(targets)
-        if not targets:
-            self.show_toast("No dialogue boxes selected for Auto Word Wrap.")
-            return stats
-
-        measure_fn, safe_w = self._get_word_wrap_params()
-        wrapped_count = 0
-        skipped_locked = 0
-        still_over_3 = 0
-
-        self.undo_journal.begin_batch("Auto Word Wrap")
-        try:
-            for b_idx in targets:
-                if not (0 <= b_idx < len(doc.boxes)):
-                    continue
-                if self.is_box_locked(b_idx):
-                    skipped_locked += 1
-                    continue
-
-                box = doc.boxes[b_idx]
-                b_uid = _get_box_uid(box)
-                old_sp = box.speaker
-                old_tx = box.clean_text
-
-                if len(box.segs) > 1:
-                    old_segs = [game_to_xuat(s.text) for s in box.segs]
-                    new_segs = [
-                        wrap_text(
-                            seg_tx,
-                            measure_fn,
-                            safe_w,
-                            reflow_existing_breaks=reflow_existing_breaks,
-                        ).wrapped_text
-                        if seg_tx
-                        else ""
-                        for seg_tx in old_segs
-                    ]
-                    if new_segs != old_segs:
-                        joined_tx = "".join(new_segs)
-                        doc.inject_box(b_idx, old_sp, joined_tx, seg_texts=new_segs)
-                        refreshed_box = doc.boxes[b_idx]
-                        committed_tx = refreshed_box.clean_text
-                        committed_new_segs = [game_to_xuat(s.text) for s in refreshed_box.segs]
-                        self.undo_journal.record(
-                            BoxEditDelta(
-                                box_index=b_idx,
-                                old_speaker=old_sp,
-                                new_speaker=old_sp,
-                                old_text=old_tx,
-                                new_text=committed_tx,
-                                file_path=str(self.current_file_path or ""),
-                                box_uid=b_uid,
-                                source="word_wrap",
-                                old_seg_texts=old_segs,
-                                new_seg_texts=committed_new_segs,
-                            )
-                        )
-                        self._modified_boxes.add(b_idx)
-                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
-                            self._modified_box_uids.add(b_uid)
-                        wrapped_count += 1
-                else:
-                    res = wrap_text(
-                        old_tx,
-                        measure_fn,
-                        safe_w,
-                        reflow_existing_breaks=reflow_existing_breaks,
-                    )
-                    if res.changed:
-                        doc.inject_box(b_idx, old_sp, res.wrapped_text)
-                        refreshed_box = doc.boxes[b_idx]
-                        committed_tx = refreshed_box.clean_text
-                        self.undo_journal.record(
-                            BoxEditDelta(
-                                box_index=b_idx,
-                                old_speaker=old_sp,
-                                new_speaker=old_sp,
-                                old_text=old_tx,
-                                new_text=committed_tx,
-                                file_path=str(self.current_file_path or ""),
-                                box_uid=b_uid,
-                                source="word_wrap",
-                                old_seg_texts=None,
-                                new_seg_texts=None,
-                            )
-                        )
-                        self._modified_boxes.add(b_idx)
-                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
-                            self._modified_box_uids.add(b_uid)
-                        wrapped_count += 1
-
-                if self._measure_dialogue_metrics(doc.boxes[b_idx].clean_text)["has_line_overflow"]:
-                    still_over_3 += 1
-        finally:
-            self.undo_journal.end_batch()
-
-        if wrapped_count > 0:
-            self._mark_document_dirty(self.current_file_path)
-            self._dirty_state_changed()
-            self._update_views()
-            self._update_char_overflow_indicator()
-
-        summary = f"Wrapped {wrapped_count} | Skipped {skipped_locked} locked | {still_over_3} still >3 lines"
-        self.show_toast(summary)
-        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
-            self.lbl_status.config(text=summary)
-        return {
-            "wrapped": wrapped_count,
-            "skipped_locked": skipped_locked,
-            "still_over_3": still_over_3,
-            "total_targets": len(targets),
-        }
-
-    def on_open_auto_word_wrap(self) -> Optional["AutoWordWrapDialog"]:
-        """Open the Auto Word Wrap dialog (Tools -> Auto Word Wrap...)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
-            return None
-        self._commit_widget_edit()
-        dlg = AutoWordWrapDialog(self)
-        self._auto_word_wrap_dialog = dlg
-        return dlg
-
-    def on_clear_dialogue_skeleton(self) -> None:
-        """Clear all dialogue text across all boxes, keeping speaker names and skeleton intact."""
-        if not self.current_doc or not self.current_doc.boxes:
-            self.show_toast("No story document loaded")
-            return
-        total = len(self.current_doc.boxes)
-        ans = messagebox.askyesno(
-            "Clear Dialogue Skeleton",
-            f"Clear all dialogue text across all {total} boxes?\n\n"
-            "This preserves speaker names, tags, and box timing while resetting dialogue to blank for a fresh translation pass.\n\n"
-            "This operation can be undone via Ctrl+Z."
-        )
-        if not ans:
-            return
-
-        cleared_count = 0
-        preserved_count = 0
-        self._flush_quick_edit_session()
-        self.undo_journal.begin_batch("Clear Dialogue Skeleton")
-        try:
-            for i, box in enumerate(self.current_doc.boxes):
-                if self.is_box_locked(i):
-                    preserved_count += 1
-                    continue
-                if box.clean_text:
-                    old_sp = box.speaker
-                    old_tx = box.clean_text
-                    box_uid = box.uid
-                    try:
-                        self.current_doc.inject_box(i, old_sp, "")
-                    except Exception as e:
-                        self.logger.exception(f"Failed to clear box {i}:", e)
-                        continue
-
-                    self.undo_journal.record(
-                        BoxEditDelta(
-                            box_index=i,
-                            old_speaker=old_sp,
-                            new_speaker=old_sp,
-                            old_text=old_tx,
-                            new_text="",
-                            file_path=str(self.current_file_path) if self.current_file_path else "",
-                            box_uid=box_uid,
-                            source="clear",
-                        )
-                    )
-                    self._modified_boxes.add(i)
-                    cleared_count += 1
-        finally:
-            self.undo_journal.end_batch()
-
-        if cleared_count > 0:
-            self._mark_document_dirty(self.current_file_path)
-            self._dirty_state_changed()
-            self._update_views()
-
-        msg = f"Cleared dialogue skeleton for {cleared_count} boxes"
-        if preserved_count > 0:
-            msg += f" (preserved {preserved_count} locked)"
-        self.show_toast(f"✓ {msg}")
-        self.lbl_status.config(text=f"{msg}.")
-
-    def on_register_unity3d_association(self) -> None:
-        """Register or verify .unity3d file association for current Windows user (#8)."""
-        bat_path = SCRIPT_DIR / "misora.bat"
-        if not bat_path.exists():
-            messagebox.showerror("Association Error", f"Cannot find {bat_path}")
-            return
-
-        cmd_str = f'"{bat_path}" "%1"'
-        try:
-            already_registered = False
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as key:
-                    val, _ = winreg.QueryValueEx(key, "")
-                    if val == "Misora.Unity3dBundle":
-                        already_registered = True
-            except OSError:
-                pass
-
-            if already_registered:
-                ans = messagebox.askyesno(
-                    ".unity3d File Association",
-                    ".unity3d files are currently associated with Misora.\n\nDo you want to unregister (remove) this association?"
-                )
-                if ans:
-                    try:
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d")
-                        self.show_toast("✓ Removed .unity3d file association")
-                        messagebox.showinfo("Success", ".unity3d association removed successfully.")
-                    except Exception as exc:
-                        self.logger.exception("Failed to remove .unity3d association:", exc)
-                        messagebox.showerror("Error", f"Failed to remove association:\n{exc}")
-                return
-
-            ans = messagebox.askyesno(
-                "Register .unity3d File Association",
-                f"Associate .unity3d story files with Misora for the current user?\n\nTarget launcher:\n{bat_path}\n\nThis does not require Administrator privileges."
-            )
-            if not ans:
-                return
-
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as k1:
-                winreg.SetValueEx(k1, "", 0, winreg.REG_SZ, "Misora.Unity3dBundle")
-
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle") as k2:
-                winreg.SetValueEx(k2, "", 0, winreg.REG_SZ, "Unity3D Story Bundle (Misora)")
-
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command") as k3:
-                winreg.SetValueEx(k3, "", 0, winreg.REG_SZ, cmd_str)
-
-            try:
-                ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, 0, 0)
-            except Exception:
-                pass
-
-            self.logger.info("Config", "Registered .unity3d file association for HKCU")
-            self.show_toast("✓ Registered .unity3d file association")
-            messagebox.showinfo("Success", ".unity3d story bundles are now associated with Misora!")
-        except Exception as exc:
-            self.logger.exception("Failed to register .unity3d association:", exc)
-            messagebox.showerror("Registration Failed", f"Could not write registry keys:\n{exc}")
+# misora.py PART 16/19 | ORIG L21437-L22710/25845 | SHA:fa13ca30b83a
+# SYMS: L21437:MisoraApp.on_about, L21548:MisoraApp.on_support_me, L21565:class SupportMeDialog, L21568:SupportMeDialog.__init__, L21675:SupportMeDialog._hex_to_rgb, L21685:SupportMeDialog._open_external_url, L21689:SupportMeDialog._init_gif_player, L21704:SupportMeDialog._render_static_fallback, L21724:SupportMeDialog._render_gif_frame, L21765:SupportMeDialog._advance_gif_frame, L21777:SupportMeDialog._close_gif_handle, L21791:SupportMeDialog._cleanup_resources, L21805:SupportMeDialog.close, L21813:SupportMeDialog.destroy, L21821:class ScriptPastePreviewDialog, L21824:ScriptPastePreviewDialog.__init__, L21891:ScriptPastePreviewDialog._build_ui, L22035:ScriptPastePreviewDialog._populate_tree, L22089:ScriptPastePreviewDialog.on_apply, L22097:ScriptPastePreviewDialog.on_cancel, L22106:class AutoWordWrapDialog, L22109:AutoWordWrapDialog.__init__, L22146:AutoWordWrapDialog._build_ui, L22241:AutoWordWrapDialog._on_apply, L22250:AutoWordWrapDialog._on_close, L22261:class ImportFromXUATDialog, L22269:ImportFromXUATDialog.__init__, L22318:ImportFromXUATDialog._build_ui, L22459:ImportFromXUATDialog._refresh_archive_optout_warning, L22469:ImportFromXUATDialog._on_rows_configure, L22473:ImportFromXUATDialog._on_canvas_configure, L22477:ImportFromXUATDialog._on_outer_mousewheel, L22482:ImportFromXUATDialog._on_reload_index, L22510:ImportFromXUATDialog._get_immutable_jp_key, L22522:ImportFromXUATDialog._norm_file_str, L22531:ImportFromXUATDialog._get_current_doc_revision, L22538:ImportFromXUATDialog._capture_doc_identity, L22551:ImportFromXUATDialog._validate_document_identity, L22570:ImportFromXUATDialog._bind_mousewheel_recursive, L22582:ImportFromXUATDialog._build_section_header, L22596:ImportFromXUATDialog._get_group_rows, L22605:ImportFromXUATDialog._make_tristate_group_header, L22639:ImportFromXUATDialog._on_group_select_all, L22658:ImportFromXUATDialog._update_group_header_state
 
     def on_about(self) -> None:
         """Show modal About dialog with Support Me launcher (U05, Rule 3)."""
@@ -772,10 +419,18 @@ class ScriptPastePreviewDialog(tk.Toplevel):
         blocks = self.result.blocks
         if self.result.is_sparse:
             self.count = len(blocks)
-            has_speakers = any(bool(b.speaker.strip()) for b in blocks)
+            has_speakers = any(
+                bool(b.speaker.strip())
+                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                for b in blocks
+            )
         else:
             self.count = min(len(blocks), max(0, total_doc_boxes - start_idx))
-            has_speakers = any(bool(b.speaker.strip()) for b in blocks[:self.count])
+            has_speakers = any(
+                bool(b.speaker.strip())
+                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                for b in blocks[:self.count]
+            )
         has_meta = not self.result.metadata.is_empty()
 
         self.var_apply_speakers = tk.BooleanVar(master=self, value=has_speakers)
@@ -1490,4 +1145,133 @@ class ImportFromXUATDialog(tk.Toplevel):
         widget.bind("<MouseWheel>", self._on_outer_mousewheel)
         for child in widget.winfo_children():
             self._bind_mousewheel_recursive(child)
+
+    def _build_section_header(self, title: str, t: dict) -> tk.Frame:
+        hdr = tk.Frame(self.rows_frame, bg=t["bg_dark"], padx=8, pady=4)
+        hdr.pack(fill="x", padx=4, pady=(6, 2))
+        tk.Label(
+            hdr,
+            text=title,
+            font=("Segoe UI", 9, "bold"),
+            bg=t["bg_dark"],
+            fg=t["misora_pink"],
+            anchor="w",
+        ).pack(side="left")
+        self._bind_mousewheel_recursive(hdr)
+        return hdr
+
+    def _get_group_rows(self, group_key: str) -> List[Dict[str, Any]]:
+        if group_key == "metadata":
+            return self._metadata_rows
+        if group_key == "actors":
+            return self._actor_rows
+        if group_key == "dialogue":
+            return self._rows
+        return []
+
+    def _make_tristate_group_header(self, title: str, group_key: str, t: dict) -> tk.Frame:
+        """Build a section header with a single-visual tri-state Select All ttk.Button (Q-07)."""
+        hdr = tk.Frame(self.rows_frame, bg=t["bg_dark"], padx=8, pady=4)
+        hdr.pack(fill="x", padx=4, pady=(6, 2))
+        tk.Label(
+            hdr,
+            text=title,
+            font=("Segoe UI", 9, "bold"),
+            bg=t["bg_dark"],
+            fg=t["misora_pink"],
+            anchor="w",
+        ).pack(side="left")
+
+        none_ico = self._group_select_icons.get("none")
+        btn_group_sel = ttk.Button(
+            hdr,
+            text="Select All",
+            image=none_ico if none_ico else "",
+            compound="none" if none_ico else "left",
+            style="Small.TButton",
+            width=3 if none_ico else 14,
+            command=lambda gk=group_key: self._on_group_select_all(gk),
+        )
+        setattr(btn_group_sel, "_state_icons", dict(self._group_select_icons))
+        btn_group_sel.pack(side="right", padx=(4, 2))
+        create_tooltip(
+            btn_group_sel,
+            "No items selected — click to select all eligible rows in group (all filters)",
+        )
+        self._group_select_buttons[group_key] = btn_group_sel
+        self._group_select_states[group_key] = "none"
+        self._bind_mousewheel_recursive(hdr)
+        return hdr
+
+    def _on_group_select_all(self, group_key: str) -> None:
+        """Toggle all eligible unlocked/matched rows in a group in O(1) header update (Q-07)."""
+        current_state = self._group_select_states.get(group_key, "none")
+        rows = self._get_group_rows(group_key)
+        # "partial" or "all" -> deselect all (var_skip=True); "none" -> select all (var_skip=False)
+        target_skip = current_state != "none"
+
+        self._bulk_updating_group = True
+        try:
+            for row_dict in rows:
+                if row_dict.get("is_locked", False):
+                    continue
+                if not row_dict.get("candidates"):
+                    continue
+                row_dict["var_skip"].set(target_skip)
+        finally:
+            self._bulk_updating_group = False
+        self._update_group_header_state(group_key)
+
+    def _update_group_header_state(self, group_key: str) -> None:
+        """Recompute tri-state indicator ('none' / 'partial' / 'all') for a group header (Q-07 / Q-15)."""
+        rows = self._get_group_rows(group_key)
+        eligible = [r for r in rows if not r.get("is_locked", False) and r.get("candidates")]
+        btn = self._group_select_buttons.get(group_key)
+        if not eligible:
+            self._group_select_states[group_key] = "none"
+            if btn is not None and btn.winfo_exists():
+                ico = self._group_select_icons.get("none")
+                btn.configure(
+                    text="Select All",
+                    image=ico if ico else "",
+                    compound="none" if ico else "left",
+                    width=3 if ico else 14,
+                    state="disabled",
+                )
+                tip = getattr(btn, "_tooltip", None)
+                if tip is not None and hasattr(tip, "set_text"):
+                    tip.set_text("No eligible items in group (all filters)")
+            return
+        selected = sum(1 for r in eligible if not r["var_skip"].get())
+        if selected == 0:
+            state_str, label, tip_text = (
+                "none",
+                "Select All",
+                "No items selected — click to select all eligible rows in group (all filters)",
+            )
+        elif selected == len(eligible):
+            state_str, label, tip_text = (
+                "all",
+                "Deselect All",
+                "All eligible items selected — click to deselect all eligible rows in group (all filters)",
+            )
+        else:
+            state_str, label, tip_text = (
+                "partial",
+                "Some selected",
+                "Some selected (partially selected) — click to deselect all eligible rows in group (all filters)",
+            )
+        self._group_select_states[group_key] = state_str
+        if btn is not None and btn.winfo_exists():
+            ico = self._group_select_icons.get(state_str)
+            btn.configure(
+                text=label,
+                image=ico if ico else "",
+                compound="none" if ico else "left",
+                width=3 if ico else 14,
+                state="normal",
+            )
+            tip = getattr(btn, "_tooltip", None)
+            if tip is not None and hasattr(tip, "set_text"):
+                tip.set_text(tip_text)
 

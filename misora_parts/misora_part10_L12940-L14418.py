@@ -1,5 +1,266 @@
-# misora.py PART 10/18 | ORIG L12804-L14278/24804 | SHA:dcc7cb5b91ed
-# SYMS: L12804:MisoraApp._on_quick_edit_changed, L12900:MisoraApp._flush_quick_edit_session, L12968:MisoraApp._commit_speaker_edit, L13065:MisoraApp._on_speaker_edited, L13069:MisoraApp._refresh_continuous_box_header, L13084:MisoraApp._on_dialogue_key_up, L13094:MisoraApp._on_dialogue_key_down, L13104:MisoraApp._commit_widget_edit, L13212:MisoraApp._on_dialogue_edited, L13301:MisoraApp._update_box0_char_counter, L13311:MisoraApp._on_box0_metadata_edited, L13350:MisoraApp._navigate_pinned_speaker, L13388:MisoraApp.on_prev_box, L13413:MisoraApp.on_next_box, L13435:MisoraApp.is_box_locked, L13443:MisoraApp._on_toggle_card_lock, L13453:MisoraApp.on_toggle_lock_current_box, L13494:MisoraApp._resync_box_indices_from_uids, L13508:MisoraApp._get_dialogue_measure_font, L13530:MisoraApp._get_ruler_measure_font, L13557:MisoraApp._get_54d_reference_safe_w, L13563:MisoraApp._measure_dialogue_metrics, L13632:MisoraApp._update_char_overflow_indicator, L13659:MisoraApp._apply_overflow_highlights, L13692:MisoraApp._apply_gutter_overflow_tag, L13717:MisoraApp._draw_single_pixel_ruler, L13770:MisoraApp._redraw_pixel_rulers, L13799:MisoraApp.on_revert_box, L13803:MisoraApp.on_insert_playername, L13806:MisoraApp._build_xuat_batch_targets, L13873:MisoraApp._clearable_xuat_sets, L13895:MisoraApp._sync_modified_boxes_to_xuat, L13978:MisoraApp._box_structural_signature, L13996:MisoraApp._build_doc_structural_signatures, L14011:MisoraApp._snapshot_and_remap_doc_metadata, L14121:MisoraApp._reload_diverged_entry_from_disk, L14239:MisoraApp._handle_stale_disk_diverged_before_save
+# misora.py PART 10/19 | ORIG L12940-L14418/25845 | SHA:fa13ca30b83a
+# SYMS: L12940:MisoraApp._on_continuous_copy, L12943:MisoraApp._on_continuous_paste_guard, L12946:MisoraApp._on_continuous_cut_guard, L12949:MisoraApp._on_continuous_key_release, L12952:MisoraApp._sync_continuous_box_from_widget, L12955:MisoraApp._highlight_dialogue_matches, L12989:MisoraApp._highlight_continuous_matches, L13000:MisoraApp._update_bottom_tab_styles, L13029:MisoraApp._switch_bottom_tab, L13051:MisoraApp._rebuild_quick_edit_widgets, L13122:MisoraApp._refresh_quick_edit_pane, L13184:MisoraApp._on_quick_edit_focus_out, L13201:MisoraApp._on_quick_edit_changed, L13297:MisoraApp._flush_quick_edit_session, L13365:MisoraApp._commit_speaker_edit, L13603:MisoraApp._on_speaker_edited, L13607:MisoraApp._refresh_continuous_box_header, L13622:MisoraApp._on_dialogue_key_up, L13632:MisoraApp._on_dialogue_key_down, L13642:MisoraApp._commit_widget_edit, L13750:MisoraApp._on_dialogue_edited, L13839:MisoraApp._update_box0_char_counter, L13849:MisoraApp._on_box0_metadata_edited, L13888:MisoraApp._navigate_pinned_speaker, L13926:MisoraApp.on_prev_box, L13951:MisoraApp.on_next_box, L13973:MisoraApp.is_box_locked, L13981:MisoraApp._on_toggle_card_lock, L13991:MisoraApp.on_toggle_lock_current_box, L14032:MisoraApp._resync_box_indices_from_uids, L14046:MisoraApp._get_dialogue_measure_font, L14068:MisoraApp._get_ruler_measure_font, L14095:MisoraApp._get_54d_reference_safe_w, L14101:MisoraApp._measure_dialogue_metrics, L14170:MisoraApp._update_char_overflow_indicator, L14197:MisoraApp._apply_overflow_highlights, L14230:MisoraApp._apply_gutter_overflow_tag, L14255:MisoraApp._draw_single_pixel_ruler, L14308:MisoraApp._redraw_pixel_rulers, L14337:MisoraApp.on_revert_box, L14341:MisoraApp.on_insert_playername, L14344:MisoraApp._build_xuat_batch_targets
+
+    def _on_continuous_copy(self, _event: Optional[tk.Event] = None) -> Optional[str]:
+        return None
+
+    def _on_continuous_paste_guard(self, _event: tk.Event) -> Optional[str]:
+        return None
+
+    def _on_continuous_cut_guard(self, _event: tk.Event) -> Optional[str]:
+        return None
+
+    def _on_continuous_key_release(self, _event: tk.Event) -> None:
+        self._flush_continuous_card_edits()
+
+    def _sync_continuous_box_from_widget(self) -> None:
+        self._flush_continuous_card_edits()
+
+    def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] = None) -> None:
+        """Highlight active search keyword spans inside the single-box dialogue editor."""
+        if self.var_preview_compiled.get():
+            return
+
+        self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
+
+        if explicit_span is not None:
+            s, e = explicit_span
+            if e > s:
+                start_idx = f"1.0 + {s}c"
+                end_idx = f"1.0 + {e}c"
+                self.txt_dialogue.tag_add("search_hit", start_idx, end_idx)
+                self.txt_dialogue.see(start_idx)
+                return
+
+        if not self.active_search_options or not self.active_search_options.query.strip():
+            return
+
+        text = self.txt_dialogue.get("1.0", "end-1c")
+        if not text:
+            return
+
+        try:
+            matcher = self.search_engine._compile_matcher(self.active_search_options)
+            matches = matcher(text)
+            for s, e, _ in matches:
+                if e > s:
+                    self.txt_dialogue.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
+            if matches:
+                self.txt_dialogue.see(f"1.0 + {matches[0][0]}c")
+        except Exception:
+            pass
+
+    def _highlight_continuous_matches(self) -> None:
+        """Refresh search highlights on visible pooled All Script cards."""
+        if not self.current_doc:
+            return
+        for b_idx, card in list(self._as_visible_cards.items()):
+            if card.winfo_exists() and card.bound_box_idx == b_idx:
+                self._populate_as_card_body(card, b_idx)
+
+    # -------------------------------------------------------------------------
+    # Bottom Pane Tab Switcher & Segment-Aware Quick Edit (S10 U-03)
+    # -------------------------------------------------------------------------
+    def _update_bottom_tab_styles(self) -> None:
+        if not hasattr(self, "btn_tab_quick_edit") or not hasattr(self, "btn_tab_raw_commands"):
+            return
+        t = self.theme
+        active_fg = best_contrast_fg(t["misora_pink"])
+        normal_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        if getattr(self, "_bottom_tab", "raw") == "quick_edit":
+            self.btn_tab_quick_edit.configure(bg=t["misora_pink"], fg=active_fg)
+            self.btn_tab_raw_commands.configure(bg=t["bg_panel"], fg=normal_fg)
+        else:
+            self.btn_tab_raw_commands.configure(bg=t["misora_pink"], fg=active_fg)
+            self.btn_tab_quick_edit.configure(bg=t["bg_panel"], fg=normal_fg)
+        if hasattr(self, "qe_body_wrap") and self.qe_body_wrap.winfo_exists():
+            self.qe_body_wrap.configure(bg=t["bg_panel"])
+        if hasattr(self, "lbl_qe_placeholder") and self.lbl_qe_placeholder.winfo_exists():
+            self.lbl_qe_placeholder.configure(bg=t["bg_panel"], fg=t["fg_muted"])
+        if hasattr(self, "lbl_qe_segs_badge") and self.lbl_qe_segs_badge.winfo_exists():
+            self.lbl_qe_segs_badge.configure(bg=t["bg_panel"], fg=t["fg_muted"])
+        if hasattr(self, "txt_quick_edit") and self.txt_quick_edit.winfo_exists():
+            qe_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+            qe_hl_fg = best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+            self.txt_quick_edit.configure(
+                bg=t["bg_editor"],
+                fg=qe_fg,
+                insertbackground=t["misora_pink"],
+                selectbackground=t["highlight_bg"],
+                selectforeground=qe_hl_fg,
+            )
+
+    def _switch_bottom_tab(self, tab_name: str, flush: bool = True) -> None:
+        """Switch bottom pane between Quick Edit and Raw Commands (preserving Raw Commands label)."""
+        prev_tab = getattr(self, "_bottom_tab", "raw")
+        if flush and prev_tab == "quick_edit" and tab_name != "quick_edit":
+            self._flush_quick_edit_session()
+        if prev_tab == "raw" and tab_name != "raw" and getattr(self, "_raw_edit_mode", False):
+            self._exit_raw_edit_mode(refresh=True)
+
+        self._bottom_tab = "quick_edit" if tab_name == "quick_edit" else "raw"
+        if self._bottom_tab == "quick_edit":
+            if hasattr(self, "tab_raw_frame") and self._is_widget_packed(self.tab_raw_frame):
+                self.tab_raw_frame.pack_forget()
+            if hasattr(self, "tab_quick_edit_frame") and not self._is_widget_packed(self.tab_quick_edit_frame):
+                self.tab_quick_edit_frame.pack(fill="both", expand=True)
+            self._refresh_quick_edit_pane(force=True)
+        else:
+            if hasattr(self, "tab_quick_edit_frame") and self._is_widget_packed(self.tab_quick_edit_frame):
+                self.tab_quick_edit_frame.pack_forget()
+            if hasattr(self, "tab_raw_frame") and not self._is_widget_packed(self.tab_raw_frame):
+                self.tab_raw_frame.pack(fill="both", expand=True)
+        self._update_bottom_tab_styles()
+
+    def _rebuild_quick_edit_widgets(self, box: Optional[Box], box_idx: Optional[int]) -> None:
+        """Show/hide unified single-box Quick Edit surface with idempotent pack geometry (Q-22)."""
+        if not hasattr(self, "txt_quick_edit") or not self.txt_quick_edit.winfo_exists():
+            return
+
+        if not self.current_doc:
+            for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
+                if self._is_widget_packed(w):
+                    w.pack_forget()
+            self.lbl_qe_title.config(text="Quick Edit — No Story Document")
+            self.lbl_qe_segs_badge.config(text="")
+            self.lbl_qe_placeholder.config(text="Open a story bundle or v2 script to use Quick Edit.")
+            if not self._is_widget_packed(self.lbl_qe_placeholder):
+                self.lbl_qe_placeholder.pack(fill="both", expand=True)
+            self._qe_seg_widgets = []
+            self._qe_session = None
+            self._qe_stale = False
+            return
+
+        if getattr(self, "is_box0_active", False) or box is None or box_idx is None:
+            for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
+                if self._is_widget_packed(w):
+                    w.pack_forget()
+            if getattr(self, "is_box0_active", False):
+                self.lbl_qe_title.config(text="Quick Edit — Box 0 (Story Metadata)")
+                placeholder_msg = "Box 0 metadata is edited in Dialogue Box 0 Metadata mode."
+            else:
+                self.lbl_qe_title.config(text="Quick Edit — 0 Dialogue Boxes")
+                placeholder_msg = "Select a dialogue box to edit."
+            self.lbl_qe_segs_badge.config(text="")
+            self.lbl_qe_placeholder.config(text=placeholder_msg)
+            if not self._is_widget_packed(self.lbl_qe_placeholder):
+                self.lbl_qe_placeholder.pack(fill="both", expand=True)
+            self._qe_seg_widgets = []
+            self._qe_session = None
+            self._qe_stale = False
+            return
+
+        if self._is_widget_packed(self.lbl_qe_placeholder):
+            self.lbl_qe_placeholder.pack_forget()
+        if not self._is_widget_packed(self.txt_quick_edit):
+            for w in (self.qe_scroll_y, self.qe_scroll_x, self.txt_quick_edit):
+                if self._is_widget_packed(w):
+                    w.pack_forget()
+            self.qe_scroll_y.pack(side="right", fill="y")
+            self.qe_scroll_x.pack(side="bottom", fill="x")
+            self.txt_quick_edit.pack(side="left", fill="both", expand=True)
+        self._qe_seg_widgets = [self.txt_quick_edit]
+
+        sp_disp = box.speaker if box.speaker else "(Narration)"
+        n_segs = len(box.segs)
+        self.lbl_qe_title.config(text=f"Quick Edit — Box #{box_idx + 1}: {sp_disp}")
+        self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+
+        self._suppress_qe_events = True
+        try:
+            self.txt_quick_edit.config(state="normal")
+            self.txt_quick_edit.delete("1.0", tk.END)
+            self.txt_quick_edit.insert("1.0", box.clean_text)
+            self._qe_session = {
+                "file_path": str(self.current_file_path or ""),
+                "doc": self.current_doc,
+                "box_uid": _get_box_uid(box),
+                "box_index": box_idx,
+                "old_snapshot": BoxSnapshot.from_box(box),
+                "dirty": False,
+            }
+            self._qe_stale = False
+        finally:
+            self._suppress_qe_events = False
+
+    def _refresh_quick_edit_pane(self, force: bool = False) -> None:
+        """Populate Quick Edit when Quick Edit tab is active; skip redundant builds when Raw Commands is active."""
+        if getattr(self, "_bottom_tab", "raw") != "quick_edit":
+            self._qe_stale = True
+            return
+        if not self.current_doc or not self.current_doc.boxes or getattr(self, "is_box0_active", False):
+            self._rebuild_quick_edit_widgets(None, None)
+            return
+        idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
+        box = self.current_doc.boxes[idx]
+        b_uid = _get_box_uid(box)
+        sess = getattr(self, "_qe_session", None)
+        if (
+            not force
+            and not getattr(self, "_qe_stale", False)
+            and sess is not None
+            and sess.get("doc") is self.current_doc
+            and sess.get("box_uid") == b_uid
+            and hasattr(self, "txt_quick_edit")
+            and self.txt_quick_edit.winfo_exists()
+            and self._qe_seg_widgets == [self.txt_quick_edit]
+        ):
+            widget_text = self.txt_quick_edit.get("1.0", "end-1c")
+            model_text = box.clean_text
+            if widget_text != model_text:
+                # External mutation (Dialogue Editor, MTL Apply, Replace, Undo/Redo, etc.):
+                # Flush dirty session with sync_from_widget=False so stale widget text
+                # never overwrites the external model mutation.
+                if sess.get("dirty"):
+                    self._flush_quick_edit_session(sync_from_widget=False)
+                self._suppress_qe_events = True
+                try:
+                    self.txt_quick_edit.delete("1.0", tk.END)
+                    self.txt_quick_edit.insert("1.0", model_text)
+                    live_sess = getattr(self, "_qe_session", None)
+                    snap = BoxSnapshot.from_box(box)
+                    if (
+                        live_sess is None
+                        or live_sess.get("doc") is not self.current_doc
+                        or live_sess.get("box_uid") != b_uid
+                    ):
+                        self._qe_session = {
+                            "file_path": str(self.current_file_path or ""),
+                            "doc": self.current_doc,
+                            "box_uid": b_uid,
+                            "box_index": idx,
+                            "old_snapshot": snap,
+                            "dirty": False,
+                        }
+                    else:
+                        live_sess["old_snapshot"] = snap
+                        live_sess["box_index"] = idx
+                        live_sess["dirty"] = False
+                finally:
+                    self._suppress_qe_events = False
+            sp_disp = box.speaker if box.speaker else "(Narration)"
+            n_segs = len(box.segs)
+            self.lbl_qe_title.config(text=f"Quick Edit — Box #{idx + 1}: {sp_disp}")
+            self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+            return
+        self._rebuild_quick_edit_widgets(box, idx)
+
+    def _on_quick_edit_focus_out(self, _event: tk.Event) -> None:
+        """Flush Quick Edit session when focus leaves Quick Edit for a non-QE widget."""
+        def _deferred() -> None:
+            if getattr(self, "_destroyed", False):
+                return
+            try:
+                focused = self.focus_get()
+            except Exception:
+                focused = None
+            if focused is not None and focused in getattr(self, "_qe_seg_widgets", ()):
+                return
+            self._flush_quick_edit_session()
+        try:
+            self.after_idle(_deferred)
+        except Exception:
+            pass
 
     def _on_quick_edit_changed(self) -> bool:
         """Live-update StoryDocument records & active view surface from unified Quick Edit without rebuilding All Script."""
@@ -198,60 +459,201 @@
             else:
                 cur_tx = box.clean_text
 
-        if old_sp == new_sp:
+        old_text = box.clean_text
+        norm_new_sp = PLAYER_PLACEHOLDER_RE.sub("{0}", new_sp)
+        norm_cur_tx = game_to_xuat(cur_tx)
+
+        # No-op check FIRST (speaker-only normalized check; prevents FocusOut lock toasts & test_08 regressions)
+        if norm_new_sp == old_sp:
+            if new_sp != old_sp:
+                self.speaker_var.set(old_sp)
             return False
 
+        # Lock check SECOND (U-02 Lock-Before-Unpin: preserve Speaker Pin when blocked)
         if self.is_box_locked(idx):
             self.speaker_var.set(old_sp)
             self.show_toast(f"Box #{idx + 1} is locked; speaker rename blocked.")
             return False
 
-        # Lock-Before-Unpin (U-02): only release Speaker Pin after lock check passes
+        box_uid = _get_box_uid(box)
+        pre_box_count = len(self.current_doc.boxes)
+        orig_seg_count = len(box.segs)
+        old_seg_texts = [game_to_xuat(s.text) for s in box.segs] if orig_seg_count > 1 else None
+        saved_records = copy.deepcopy(self.current_doc.records)
+        saved_removed = set(self.current_doc.removed_records)
+        saved_locked_uids = set(getattr(self, "_locked_box_uids", set()))
+        saved_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
+        seg_texts_arg = old_seg_texts if norm_cur_tx == old_text else None
+
+        try:
+            self.current_doc.inject_box(idx, new_sp, cur_tx, seg_texts=seg_texts_arg)
+        except Exception as ex:
+            self.current_doc.records = saved_records
+            self.current_doc.removed_records = saved_removed
+            self.current_doc._rebuild_boxes()
+            self.speaker_var.set(old_sp)
+            self.logger.error("AST", f"Failed to inject speaker rename: {ex}")
+            return False
+
+        updated_idx = None
+        updated_box = None
+        if box_uid is not None:
+            for b_i, b_obj in enumerate(self.current_doc.boxes):
+                if _get_box_uid(b_obj) == box_uid:
+                    updated_idx = b_i
+                    updated_box = b_obj
+                    break
+        if updated_box is None and len(self.current_doc.boxes) == pre_box_count and 0 <= idx < len(self.current_doc.boxes):
+            updated_idx = idx
+            updated_box = self.current_doc.boxes[idx]
+
+        merged = (
+            len(self.current_doc.boxes) != pre_box_count
+            or updated_box is None
+            or len(updated_box.segs) != orig_seg_count
+        )
+
+        resolved_idx = updated_idx
+        resolved_box = updated_box
+        if resolved_box is None and box_uid is not None:
+            for b_i, b_obj in enumerate(self.current_doc.boxes):
+                if any(getattr(s.record, "uid", None) == box_uid for s in b_obj.segs):
+                    resolved_idx = b_i
+                    resolved_box = b_obj
+                    break
+        if resolved_box is None and self.current_doc.boxes:
+            resolved_idx = max(0, min(idx, len(self.current_doc.boxes) - 1))
+            resolved_box = self.current_doc.boxes[resolved_idx]
+
+        target_idx = resolved_idx if resolved_idx is not None else 0
+        if merged:
+            delta_obj: Any = DocumentRecordsDelta(
+                file_path=str(self.current_file_path or ""),
+                old_records=saved_records,
+                new_records=copy.deepcopy(self.current_doc.records),
+                old_removed_records=saved_removed,
+                new_removed_records=set(self.current_doc.removed_records),
+                old_box_idx=idx,
+                new_box_idx=target_idx,
+                old_is_box0=False,
+                new_is_box0=False,
+                old_locked_uids=saved_locked_uids,
+                new_locked_uids=set(getattr(self, "_locked_box_uids", saved_locked_uids)),
+                old_jp_by_uid=saved_jp_by_uid,
+                new_jp_by_uid=dict(getattr(self, "_original_jp_by_uid", saved_jp_by_uid)),
+            )
+        else:
+            new_speaker = resolved_box.speaker if resolved_box is not None else norm_new_sp
+            new_text = resolved_box.clean_text if resolved_box is not None else norm_cur_tx
+            new_seg_texts = (
+                [game_to_xuat(s.text) for s in resolved_box.segs]
+                if resolved_box is not None and len(resolved_box.segs) > 1
+                else None
+            )
+            delta_obj = BoxEditDelta(
+                box_index=target_idx,
+                old_speaker=old_sp,
+                new_speaker=new_speaker,
+                old_text=old_text,
+                new_text=new_text,
+                file_path=str(self.current_file_path or ""),
+                box_uid=box_uid,
+                source=source,
+                old_seg_texts=old_seg_texts,
+                new_seg_texts=new_seg_texts,
+            )
+
+        try:
+            self.undo_journal.record(delta_obj, label=f"Rename speaker #{idx + 1}")
+        except Exception as ex:
+            self.current_doc.records = saved_records
+            self.current_doc.removed_records = saved_removed
+            self.current_doc._rebuild_boxes()
+            self.speaker_var.set(old_sp)
+            self.logger.error("AST", f"Failed to record speaker rename undo delta: {ex}")
+            return False
+
+        # Release Speaker Pin ONLY after both inject_box() and undo_journal.record() succeed
         pin_released = False
         if getattr(self, "_is_speaker_pinned", False):
             self._reset_speaker_pin(notify=False)
             pin_released = True
 
-        self.undo_journal.record(
-            BoxEditDelta(
-                box_index=idx,
-                old_speaker=old_sp,
-                new_speaker=new_sp,
-                old_text=box.clean_text,
-                new_text=cur_tx,
-                file_path=str(self.current_file_path or ""),
-                box_uid=box.uid,
-                source=source,
-            ),
-            label=f"Rename speaker #{idx + 1}"
-        )
+        self.current_box_idx = target_idx
+        self._modified_boxes.add(target_idx)
+        target_uid = _get_box_uid(resolved_box) if resolved_box is not None else box_uid
+        if target_uid is not None:
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            self._modified_box_uids.add(target_uid)
+        self._mark_document_dirty(self.current_file_path)
 
-        try:
-            self.current_doc.inject_box(idx, new_sp, cur_tx)
-        except Exception as ex:
-            self.logger.error("AST", f"Failed to inject speaker rename: {ex}")
-            return False
-
-        updated_sp = self.current_doc.boxes[idx].speaker
+        updated_sp = resolved_box.speaker if resolved_box is not None else ""
         if self.speaker_var.get() != updated_sp:
             self.speaker_var.set(updated_sp)
 
-        self._modified_boxes.add(idx)
-        self._mark_document_dirty(self.current_file_path)
-
-        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
-            self._patch_as_visible_card_header(idx)
-            self._set_as_active_card(None, idx)
+        if merged:
+            if hasattr(self, "_resync_box_indices_from_uids"):
+                self._resync_box_indices_from_uids()
+            prev_sup = getattr(self, "_suppress_continuous_events", False)
+            self._suppress_continuous_events = True
+            try:
+                self._update_views()
+            finally:
+                self._suppress_continuous_events = prev_sup
+        elif getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if (
+                resolved_box is not None
+                and hasattr(self, "_card_widgets")
+                and target_idx in self._card_widgets
+                and cur_tx != resolved_box.clean_text
+            ):
+                card_txt = self._card_widgets[target_idx].get("txt")
+                if card_txt and card_txt.winfo_exists():
+                    prev_sup = getattr(self, "_suppress_continuous_events", False)
+                    self._suppress_continuous_events = True
+                    try:
+                        card_txt.config(state="normal")
+                        card_txt.delete("1.0", tk.END)
+                        card_txt.insert("1.0", resolved_box.clean_text)
+                        card_txt.edit_modified(False)
+                    finally:
+                        self._suppress_continuous_events = prev_sup
+            self._patch_as_visible_card_header(target_idx)
+            self._set_as_active_card(None, target_idx)
             self._refresh_quick_edit_pane()
         elif getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
-            self._render_dialogue_preview_frame(updated_sp, self.current_doc.boxes[idx].clean_text)
+            if resolved_box is not None:
+                self._render_dialogue_preview_frame(updated_sp, resolved_box.clean_text)
+        else:
+            if (
+                resolved_box is not None
+                and hasattr(self, "txt_dialogue")
+                and self.txt_dialogue.winfo_exists()
+                and cur_tx != resolved_box.clean_text
+            ):
+                prev_sup = getattr(self, "_suppress_continuous_events", False)
+                self._suppress_continuous_events = True
+                try:
+                    self.txt_dialogue.config(state="normal")
+                    self.txt_dialogue.delete("1.0", tk.END)
+                    self.txt_dialogue.insert("1.0", resolved_box.clean_text)
+                    self.txt_dialogue.edit_modified(False)
+                    self._highlight_ngui_tags()
+                    self._highlight_dialogue_matches()
+                    self._auto_resize_dialogue_box()
+                    self._update_gutter_clean()
+                    self._update_char_overflow_indicator(resolved_box.clean_text)
+                finally:
+                    self._suppress_continuous_events = prev_sup
 
-        if hasattr(self, "_refresh_continuous_box_header"):
-            self._refresh_continuous_box_header(idx)
-        elif hasattr(self, "_card_widgets") and idx in self._card_widgets:
-            lbl_sp = self._card_widgets[idx].get("lbl_sp")
-            if lbl_sp and lbl_sp.winfo_exists():
-                lbl_sp.config(text=updated_sp if updated_sp else "(Narration)")
+        if not merged:
+            if hasattr(self, "_refresh_continuous_box_header"):
+                self._refresh_continuous_box_header(target_idx)
+            elif hasattr(self, "_card_widgets") and target_idx in self._card_widgets:
+                lbl_sp = self._card_widgets[target_idx].get("lbl_sp")
+                if lbl_sp and lbl_sp.winfo_exists():
+                    lbl_sp.config(text=updated_sp if updated_sp else "(Narration)")
 
         self._update_raw_view()
         self._dirty_state_changed()
@@ -1018,13 +1420,16 @@
             "token_to_uid": {},
             "ineligible_indices": set(),
             "ineligible_uids": set(),
+            "ineligible_box_count": 0,
         }
+        ineligible_tokens: Set[str] = set()
         boxes = getattr(doc, "boxes", None) if doc else None
         for seq, item in enumerate(boxes_or_indices):
             if isinstance(item, int):
                 b_idx = item
                 if not boxes or not (0 <= b_idx < len(boxes)):
                     meta["ineligible_indices"].add(b_idx)
+                    ineligible_tokens.add(f"idx:{b_idx}")
                     continue
                 box_obj = boxes[b_idx]
             else:
@@ -1051,6 +1456,7 @@
                     meta["ineligible_indices"].add(b_idx)
                 if b_uid is not None:
                     meta["ineligible_uids"].add(b_uid)
+                ineligible_tokens.add(f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}"))
                 continue
 
             token = f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}")
@@ -1058,421 +1464,19 @@
             if b_idx >= 0:
                 meta["token_to_indices"].setdefault(token, set()).add(b_idx)
 
+            norm_exact = normalize_xuat_key(orig_key, strip_ngui=False)
+            norm_stripped = normalize_xuat_key(orig_key, strip_ngui=True)
             targets.append(
                 BatchSyncTarget(
                     target_token=token,
                     box_uid=b_uid,
                     jp_key=orig_key,
-                    norm_key=norm_search(orig_key),
+                    norm_key=norm_exact,
                     new_english=box_obj.clean_text,
                     box_index=b_idx,
+                    norm_key_stripped=norm_stripped,
                 )
             )
+        meta["ineligible_box_count"] = len(ineligible_tokens)
         return targets, meta
-
-    @staticmethod
-    def _clearable_xuat_sets(result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]] = None) -> Tuple[Set[int], Set[int], Set[str]]:
-        """Map BatchSyncResult token outcomes back to clearable UIDs, indices, and retained failed tokens."""
-        clearable_tokens = result.succeeded_tokens | result.unmatched_tokens
-        failed_tokens = (
-            result.conflict_skipped_tokens
-            | result.freshness_failed_tokens
-            | result.io_failed_tokens
-        )
-        clearable_uids: Set[int] = {
-            uid for tok, uid in meta["token_to_uid"].items()
-            if uid is not None and tok in clearable_tokens
-        } | set(meta["ineligible_uids"]) | (set(extra_uids) if extra_uids else set())
-
-        clearable_indices: Set[int] = set(meta["ineligible_indices"])
-        for tok in clearable_tokens:
-            clearable_indices.update(meta["token_to_indices"].get(tok, ()))
-        for uid, idxs in meta["uid_to_indices"].items():
-            if uid in clearable_uids:
-                clearable_indices.update(idxs)
-        return clearable_uids, clearable_indices, failed_tokens
-
-    def _sync_modified_boxes_to_xuat(
-        self,
-        doc: Any,
-        boxes_or_indices: Iterable[Any],
-        orig_jp_map: Dict[int, str],
-        backup_dir: Optional[Path] = None,
-    ) -> Tuple[BatchSyncResult, Dict[str, Any]]:
-        """
-        Synchronize modified boxes to XUAT dictionaries in a single bounded pass (S11b2 / Q-02b)
-        with immutable JP keys, strict Translation\\en\\Text alignment, single batched conflict gate,
-        pre-write freshness check, and granular outcome reporting.
-        """
-        targets, meta = self._build_xuat_batch_targets(doc, boxes_or_indices, orig_jp_map)
-        if not self.var_sync_xuat.get() or not self.xuat_search_roots or not doc or not getattr(doc, "boxes", None) or not targets:
-            return BatchSyncResult(), meta
-
-        def _prompt_c1_batch(conflicts: List[BatchConflictItem]) -> bool:
-            if len(conflicts) == 1:
-                c = conflicts[0]
-                files_str = ", ".join(c.matched_files)
-                prompt_msg = (
-                    f"Conflicting translations found in XUAT dictionaries for:\n"
-                    f"'{c.jp_key}'\n\n"
-                    f"Conflicting file(s): {files_str}\n\n"
-                    f"Do you want to overwrite all occurrences with:\n"
-                    f"'{c.new_english}'?"
-                )
-            else:
-                preview_lines = [
-                    f"- '{c.jp_key}' ({', '.join(c.matched_files)})"
-                    for c in conflicts[:8]
-                ]
-                if len(conflicts) > 8:
-                    preview_lines.append(f"...and {len(conflicts) - 8} more key(s)")
-                prompt_msg = (
-                    f"Conflicting translations found in XUAT dictionaries for {len(conflicts)} keys:\n"
-                    + "\n".join(preview_lines)
-                    + "\n\nDo you want to overwrite all conflicting occurrences with the new translations?"
-                )
-            return bool(messagebox.askyesno("XUAT Translation Conflict", prompt_msg))
-
-        result = self.sync_manager.batch_sync(
-            targets=targets,
-            search_roots=self.xuat_search_roots,
-            backup=True,
-            backup_dir=backup_dir,
-            conflict_callback=_prompt_c1_batch,
-            is_excluded_fn=_is_excluded_xuat_file,
-            resolve_roots_fn=resolve_xuat_text_roots,
-            backup_path_fn=make_collision_resistant_backup_path,
-        )
-
-        if result.c3_conflict_keys:
-            self.logger.warning(
-                "XUAT Sync",
-                f"Skipped C3 (Same-JP/Different-EN) conflict key(s) and retained boxes for retry: {', '.join(result.c3_conflict_keys)}",
-            )
-        if result.c1_declined_keys:
-            self.logger.warning(
-                "XUAT Sync",
-                f"Skipped declined C1 conflict key(s) and retained boxes for retry: {', '.join(result.c1_declined_keys)}",
-            )
-        if result.freshness_aborted_files:
-            self.logger.warning(
-                "XUAT Sync",
-                f"Aborted Stage 4 freshness-modified XUAT file(s) and retained boxes for retry: {', '.join(result.freshness_aborted_files)}",
-            )
-        if result.io_failed_files:
-            self.logger.warning(
-                "XUAT Sync",
-                f"Failed atomic write on XUAT file(s) and retained boxes for retry: {', '.join(result.io_failed_files)}",
-            )
-
-        self.logger.info(
-            "XUAT Sync",
-            f"Synced {len(result.succeeded_tokens)}/{len(targets)} box(es) across {len(result.synced_files)} XUAT file(s) "
-            f"in {result.elapsed_seconds:.3f}s (scanned {result.files_scanned} files, {result.total_lines_scanned} lines)",
-        )
-        return result, meta
-
-    # -------------------------------------------------------------------------
-    # Save & Patch Actions (Byte-Exact In-Place Repack)
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _box_structural_signature(
-        box: Any,
-        text_override: Optional[str] = None,
-    ) -> Tuple[str, str, int, str, Tuple[int, ...]]:
-        """Build per-box structural identity signature (MAP-011 / DEC-21)."""
-        kind = str(getattr(box, "kind", "") or "")
-        speaker = str(getattr(box, "speaker", "") or "")
-        segs = getattr(box, "segs", None) or []
-        seg_count = len(segs)
-        text_val = getattr(box, "clean_text", "") if text_override is None else text_override
-        cmd_ids = tuple(
-            int(seg.record.cmd_id)
-            for seg in segs
-            if getattr(seg, "record", None) is not None
-        )
-        return (kind, speaker, seg_count, text_val, cmd_ids)
-
-    @classmethod
-    def _build_doc_structural_signatures(
-        cls,
-        doc: Any,
-        text_overrides: Optional[Dict[int, str]] = None,
-    ) -> List[Tuple[str, str, int, str, Tuple[int, ...]]]:
-        """Return ordered per-box structural signatures for a StoryDocument (MAP-011)."""
-        if not doc or not getattr(doc, "boxes", None):
-            return []
-        overrides = text_overrides or {}
-        return [
-            cls._box_structural_signature(box, text_override=overrides.get(i))
-            for i, box in enumerate(doc.boxes)
-        ]
-
-    def _snapshot_and_remap_doc_metadata(
-        self,
-        old_doc: Any,
-        old_entry: Optional[Dict[str, Any]],
-        new_doc: Any,
-        expected_doc: Optional[Any] = None,
-        allow_unlocked_mismatch: bool = False,
-    ) -> Tuple[bool, Set[int], Dict[int, str], Set[int], str]:
-        """Verify structural box identity and remap locks, JP keys, and modified UIDs (MAP-011).
-
-        len(new_doc.boxes) == len(old_doc.boxes) is ONLY a necessary pre-check, never
-        sufficient proof of identity. Requires full ordered structural signature parity
-        (allowing ordinal tie-breaking only when the full box sequence is unchanged)
-        alongside get_document_stable_locks() / restore_stable_locks().
-        Returns (ok, new_locked_uids, new_jp_by_uid, new_modified_uids, error_reason).
-        """
-        entry = old_entry if isinstance(old_entry, dict) else {}
-        old_locked_uids = set(entry.get("locked_box_uids", set()) or ())
-        old_jp_by_uid = dict(entry.get("original_jp_by_uid", {}) or {})
-        old_modified_uids = set(entry.get("modified_box_uids", set()) or ())
-
-        new_boxes = getattr(new_doc, "boxes", None) or []
-        if old_doc is None:
-            new_jp = {
-                _get_box_uid(b): b.clean_text
-                for b in new_boxes
-                if _get_box_uid(b) is not None
-            }
-            return True, set(), new_jp, set(), ""
-
-        old_boxes = getattr(old_doc, "boxes", None) or []
-        ref_doc = expected_doc if expected_doc is not None else old_doc
-        ref_boxes = getattr(ref_doc, "boxes", None) or []
-
-        stable_locks = get_document_stable_locks(old_doc, old_locked_uids, old_jp_by_uid)
-
-        if len(new_boxes) != len(ref_boxes):
-            return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(ref_boxes)})"
-
-        if len(new_boxes) != len(old_boxes):
-            if old_locked_uids or not allow_unlocked_mismatch:
-                return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(old_boxes)})"
-
-        ref_sigs = self._build_doc_structural_signatures(ref_doc)
-        new_sigs = self._build_doc_structural_signatures(new_doc)
-
-        if new_sigs != ref_sigs:
-            if old_locked_uids or expected_doc is not None or not allow_unlocked_mismatch:
-                if sorted(new_sigs) == sorted(ref_sigs):
-                    reason = "boxes reordered or swapped on disk"
-                else:
-                    old_sigs = self._build_doc_structural_signatures(old_doc)
-                    locked_ambiguous = any(
-                        old_sigs.count(old_sigs[i]) > 1 or new_sigs.count(old_sigs[i]) > 1
-                        for i, b in enumerate(old_boxes)
-                        if _get_box_uid(b) in old_locked_uids
-                    )
-                    reason = (
-                        "ambiguous duplicate locked box under changed layout"
-                        if locked_ambiguous
-                        else "structural box signature mismatch"
-                    )
-                return False, set(), {}, set(), reason
-            new_jp = {
-                _get_box_uid(b): b.clean_text
-                for b in new_boxes
-                if _get_box_uid(b) is not None
-            }
-            return True, set(), new_jp, set(), ""
-
-        if not old_locked_uids and allow_unlocked_mismatch:
-            new_jp = {
-                _get_box_uid(b): b.clean_text
-                for b in new_boxes
-                if _get_box_uid(b) is not None
-            }
-            return True, set(), new_jp, set(), ""
-
-        for i, old_box in enumerate(old_boxes):
-            old_uid = _get_box_uid(old_box)
-            if old_uid is not None and old_uid in old_locked_uids:
-                if self._box_structural_signature(new_boxes[i]) != self._box_structural_signature(old_box):
-                    return False, set(), {}, set(), f"locked box {i} changed content or structure"
-
-        new_locked_uids: Set[int] = set()
-        new_jp_by_uid: Dict[int, str] = {}
-        new_modified_uids: Set[int] = set()
-
-        for i, new_box in enumerate(new_boxes):
-            new_uid = _get_box_uid(new_box)
-            if new_uid is None:
-                continue
-            old_box = old_boxes[i]
-            old_uid = _get_box_uid(old_box)
-            if old_uid is not None and old_uid in old_locked_uids:
-                new_locked_uids.add(new_uid)
-            if old_uid is not None and old_uid in old_modified_uids:
-                new_modified_uids.add(new_uid)
-            if old_uid is not None and old_uid in old_jp_by_uid:
-                new_jp_by_uid[new_uid] = old_jp_by_uid[old_uid]
-            else:
-                new_jp_by_uid[new_uid] = new_box.clean_text
-
-        if stable_locks:
-            verified_uids, unresolved = restore_stable_locks(new_doc, stable_locks, new_jp_by_uid)
-            if unresolved or verified_uids != new_locked_uids:
-                return False, set(), {}, set(), "stable lock verification failed"
-
-        return True, new_locked_uids, new_jp_by_uid, new_modified_uids, ""
-
-    def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
-        """Reload an inactive diverged open_documents entry from disk without switching tabs (DEC-21)."""
-        new_env = None
-        try:
-            old_doc = entry.get("doc")
-            old_env = entry.get("env")
-            old_jp = entry.get("original_jp_by_uid", {})
-            old_uids = list(old_jp.keys()) if isinstance(old_jp, dict) else []
-            sync_mgr = getattr(self, "sync_manager", None)
-
-            if entry.get("is_bundle", False):
-                b_doc, new_env, b_obj, _ = load_bundle_story(file_path)
-                new_jp = {
-                    _get_box_uid(b): b.clean_text
-                    for b in (getattr(b_doc, "boxes", None) or [])
-                    if _get_box_uid(b) is not None
-                }
-                if sync_mgr is not None:
-                    if hasattr(sync_mgr, "register_jp_keys"):
-                        sync_mgr.register_jp_keys(new_jp)
-                    elif hasattr(sync_mgr, "register_jp_key"):
-                        for b_uid, jp_txt in new_jp.items():
-                            sync_mgr.register_jp_key(b_uid, jp_txt)
-                if old_doc is not b_doc and hasattr(self, "_prune_document_caches"):
-                    self._prune_document_caches(
-                        file_path,
-                        old_doc,
-                        extra_uids=[u for u in old_uids if u not in new_jp],
-                    )
-                if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
-                    meta_key = self._norm_meta_path_key(file_path)
-                    if meta_key:
-                        self._original_metadata_by_path.pop(meta_key, None)
-                if old_env is not None and old_env is not new_env:
-                    dispose_unity_env(old_env)
-                entry["doc"] = b_doc
-                entry["env"] = new_env
-                entry["obj"] = b_obj
-                entry["plain_text"] = ""
-                entry["dirty"] = False
-                entry["stale_disk_diverged"] = False
-                entry["boxes_count"] = len(b_doc.boxes)
-                entry["locked_box_uids"] = set()
-                entry["modified_box_uids"] = set()
-                entry["original_jp_by_uid"] = dict(new_jp)
-                entry["current_box_idx"] = 0
-                entry["is_box0_active"] = False
-                self._record_saved_checkpoint(file_path, b_doc, "")
-                self._refresh_opened_files_list()
-                return True
-
-            decoded = read_text_file_strictly(file_path)
-            v2_doc = StoryDocument.from_v2_text(decoded.text) if decoded.text.startswith("#!priconne-story") else None
-            if v2_doc is not None:
-                new_jp = {
-                    _get_box_uid(b): b.clean_text
-                    for b in (getattr(v2_doc, "boxes", None) or [])
-                    if _get_box_uid(b) is not None
-                }
-                if sync_mgr is not None:
-                    if hasattr(sync_mgr, "register_jp_keys"):
-                        sync_mgr.register_jp_keys(new_jp)
-                    elif hasattr(sync_mgr, "register_jp_key"):
-                        for b_uid, jp_txt in new_jp.items():
-                            sync_mgr.register_jp_key(b_uid, jp_txt)
-            else:
-                new_jp = {}
-
-            if old_doc is not v2_doc and hasattr(self, "_prune_document_caches"):
-                self._prune_document_caches(
-                    file_path,
-                    old_doc,
-                    extra_uids=[u for u in old_uids if u not in new_jp],
-                )
-            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
-                meta_key = self._norm_meta_path_key(file_path)
-                if meta_key:
-                    self._original_metadata_by_path.pop(meta_key, None)
-            if old_env is not None:
-                dispose_unity_env(old_env)
-
-            entry["encoding"] = decoded.encoding
-            entry["has_bom"] = decoded.has_bom
-            entry["newline"] = decoded.newline
-            if v2_doc is not None:
-                entry["doc"] = v2_doc
-                entry["env"] = None
-                entry["obj"] = None
-                entry["plain_text"] = ""
-                entry["boxes_count"] = len(v2_doc.boxes)
-                entry["original_jp_by_uid"] = dict(new_jp)
-                self._record_saved_checkpoint(file_path, v2_doc, "")
-            else:
-                entry["doc"] = None
-                entry["env"] = None
-                entry["obj"] = None
-                entry["plain_text"] = decoded.text
-                entry["boxes_count"] = 0
-                entry["original_jp_by_uid"] = {}
-                self._record_saved_checkpoint(file_path, None, decoded.text)
-            entry["dirty"] = False
-            entry["stale_disk_diverged"] = False
-            entry["locked_box_uids"] = set()
-            entry["modified_box_uids"] = set()
-            entry["current_box_idx"] = 0
-            entry["is_box0_active"] = False
-            self._refresh_opened_files_list()
-            return True
-        except Exception as ex_reload:
-            if new_env is not None and new_env is not entry.get("env"):
-                try:
-                    dispose_unity_env(new_env)
-                except Exception:
-                    pass
-            self.logger.exception(f"Failed reloading diverged file '{file_path.name}':", ex_reload)
-            messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
-        return False
-
-    def _handle_stale_disk_diverged_before_save(
-        self,
-        file_path: Path,
-        entry: Optional[Dict[str, Any]],
-        is_active: bool,
-    ) -> Tuple[bool, bool]:
-        """Enforce DEC-21 save guard before DEC-18 or disk write when stale_disk_diverged is set.
-
-        Returns (proceed_with_save, restore_flag_if_save_fails).
-        """
-        if not isinstance(entry, dict) or not entry.get("stale_disk_diverged", False):
-            return True, False
-
-        ans = messagebox.askyesnocancel(
-            "Disk Copy Diverged",
-            f"'{file_path.name}' was updated on disk, but reloading its in-memory cache failed.\n\n"
-            "Yes: Reload from Disk (discard stale in-memory state)\n"
-            "No: Overwrite Disk with Stale Memory\n"
-            "Cancel: Abort Save",
-            default=messagebox.CANCEL,
-            icon=messagebox.WARNING,
-        )
-        if ans is None:
-            return False, False
-        if ans:
-            if is_active:
-                old_doc = entry.get("doc")
-                self.open_file(file_path, reload_from_disk=True)
-                matched_k = self._find_open_doc_key(file_path)
-                if matched_k and matched_k in self.open_documents:
-                    reloaded_entry = self.open_documents[matched_k]
-                    if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
-                        reloaded_entry["stale_disk_diverged"] = False
-            else:
-                self._reload_diverged_entry_from_disk(file_path, entry)
-            return False, False
-
-        entry["stale_disk_diverged"] = False
-        return True, True
 

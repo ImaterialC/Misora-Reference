@@ -1,134 +1,5 @@
-# misora.py PART 16/18 | ORIG L21539-L22858/24804 | SHA:dcc7cb5b91ed
-# SYMS: L21539:ImportFromXUATDialog._build_section_header, L21553:ImportFromXUATDialog._get_group_rows, L21562:ImportFromXUATDialog._make_tristate_group_header, L21596:ImportFromXUATDialog._on_group_select_all, L21615:ImportFromXUATDialog._update_group_header_state, L21668:ImportFromXUATDialog._create_paired_box_row, L21934:ImportFromXUATDialog._populate_rows, L22127:ImportFromXUATDialog._bind_paired_box_events, L22173:ImportFromXUATDialog._step_candidate, L22177:ImportFromXUATDialog._step_section_candidate, L22195:ImportFromXUATDialog._select_candidate, L22198:ImportFromXUATDialog._select_section_candidate, L22228:ImportFromXUATDialog._apply_conflict_scope, L22250:ImportFromXUATDialog._set_filter, L22280:ImportFromXUATDialog._format_box_list, L22286:ImportFromXUATDialog._on_apply_import, L22586:ImportFromXUATDialog._on_close, L22619:class XuatCleanupSettingsDialog, L22622:XuatCleanupSettingsDialog.__init__, L22654:XuatCleanupSettingsDialog._build_ui, L22724:XuatCleanupSettingsDialog._browse_dir, L22733:XuatCleanupSettingsDialog._reset_default_dir, L22737:XuatCleanupSettingsDialog._refresh_warning, L22750:XuatCleanupSettingsDialog._on_save, L22765:XuatCleanupSettingsDialog._on_close, L22776:class XuatCleanupDialog, L22781:XuatCleanupDialog.__init__
-
-    def _build_section_header(self, title: str, t: dict) -> tk.Frame:
-        hdr = tk.Frame(self.rows_frame, bg=t["bg_dark"], padx=8, pady=4)
-        hdr.pack(fill="x", padx=4, pady=(6, 2))
-        tk.Label(
-            hdr,
-            text=title,
-            font=("Segoe UI", 9, "bold"),
-            bg=t["bg_dark"],
-            fg=t["misora_pink"],
-            anchor="w",
-        ).pack(side="left")
-        self._bind_mousewheel_recursive(hdr)
-        return hdr
-
-    def _get_group_rows(self, group_key: str) -> List[Dict[str, Any]]:
-        if group_key == "metadata":
-            return self._metadata_rows
-        if group_key == "actors":
-            return self._actor_rows
-        if group_key == "dialogue":
-            return self._rows
-        return []
-
-    def _make_tristate_group_header(self, title: str, group_key: str, t: dict) -> tk.Frame:
-        """Build a section header with a single-visual tri-state Select All ttk.Button (Q-07)."""
-        hdr = tk.Frame(self.rows_frame, bg=t["bg_dark"], padx=8, pady=4)
-        hdr.pack(fill="x", padx=4, pady=(6, 2))
-        tk.Label(
-            hdr,
-            text=title,
-            font=("Segoe UI", 9, "bold"),
-            bg=t["bg_dark"],
-            fg=t["misora_pink"],
-            anchor="w",
-        ).pack(side="left")
-
-        none_ico = self._group_select_icons.get("none")
-        btn_group_sel = ttk.Button(
-            hdr,
-            text="Select All",
-            image=none_ico if none_ico else "",
-            compound="none" if none_ico else "left",
-            style="Small.TButton",
-            width=3 if none_ico else 14,
-            command=lambda gk=group_key: self._on_group_select_all(gk),
-        )
-        setattr(btn_group_sel, "_state_icons", dict(self._group_select_icons))
-        btn_group_sel.pack(side="right", padx=(4, 2))
-        create_tooltip(
-            btn_group_sel,
-            "No items selected — click to select all eligible rows in group (all filters)",
-        )
-        self._group_select_buttons[group_key] = btn_group_sel
-        self._group_select_states[group_key] = "none"
-        self._bind_mousewheel_recursive(hdr)
-        return hdr
-
-    def _on_group_select_all(self, group_key: str) -> None:
-        """Toggle all eligible unlocked/matched rows in a group in O(1) header update (Q-07)."""
-        current_state = self._group_select_states.get(group_key, "none")
-        rows = self._get_group_rows(group_key)
-        # "partial" or "all" -> deselect all (var_skip=True); "none" -> select all (var_skip=False)
-        target_skip = current_state != "none"
-
-        self._bulk_updating_group = True
-        try:
-            for row_dict in rows:
-                if row_dict.get("is_locked", False):
-                    continue
-                if not row_dict.get("candidates"):
-                    continue
-                row_dict["var_skip"].set(target_skip)
-        finally:
-            self._bulk_updating_group = False
-        self._update_group_header_state(group_key)
-
-    def _update_group_header_state(self, group_key: str) -> None:
-        """Recompute tri-state indicator ('none' / 'partial' / 'all') for a group header (Q-07 / Q-15)."""
-        rows = self._get_group_rows(group_key)
-        eligible = [r for r in rows if not r.get("is_locked", False) and r.get("candidates")]
-        btn = self._group_select_buttons.get(group_key)
-        if not eligible:
-            self._group_select_states[group_key] = "none"
-            if btn is not None and btn.winfo_exists():
-                ico = self._group_select_icons.get("none")
-                btn.configure(
-                    text="Select All",
-                    image=ico if ico else "",
-                    compound="none" if ico else "left",
-                    width=3 if ico else 14,
-                    state="disabled",
-                )
-                tip = getattr(btn, "_tooltip", None)
-                if tip is not None and hasattr(tip, "set_text"):
-                    tip.set_text("No eligible items in group (all filters)")
-            return
-        selected = sum(1 for r in eligible if not r["var_skip"].get())
-        if selected == 0:
-            state_str, label, tip_text = (
-                "none",
-                "Select All",
-                "No items selected — click to select all eligible rows in group (all filters)",
-            )
-        elif selected == len(eligible):
-            state_str, label, tip_text = (
-                "all",
-                "Deselect All",
-                "All eligible items selected — click to deselect all eligible rows in group (all filters)",
-            )
-        else:
-            state_str, label, tip_text = (
-                "partial",
-                "Some selected",
-                "Some selected (partially selected) — click to deselect all eligible rows in group (all filters)",
-            )
-        self._group_select_states[group_key] = state_str
-        if btn is not None and btn.winfo_exists():
-            ico = self._group_select_icons.get(state_str)
-            btn.configure(
-                text=label,
-                image=ico if ico else "",
-                compound="none" if ico else "left",
-                width=3 if ico else 14,
-                state="normal",
-            )
-            tip = getattr(btn, "_tooltip", None)
-            if tip is not None and hasattr(tip, "set_text"):
-                tip.set_text(tip_text)
+# misora.py PART 17/19 | ORIG L22711-L24155/25845 | SHA:fa13ca30b83a
+# SYMS: L22711:ImportFromXUATDialog._create_paired_box_row, L22977:ImportFromXUATDialog._populate_rows, L23170:ImportFromXUATDialog._bind_paired_box_events, L23216:ImportFromXUATDialog._step_candidate, L23220:ImportFromXUATDialog._step_section_candidate, L23238:ImportFromXUATDialog._select_candidate, L23241:ImportFromXUATDialog._select_section_candidate, L23271:ImportFromXUATDialog._apply_conflict_scope, L23293:ImportFromXUATDialog._set_filter, L23323:ImportFromXUATDialog._format_box_list, L23329:ImportFromXUATDialog._on_apply_import, L23624:ImportFromXUATDialog._on_close, L23657:class XuatCleanupSettingsDialog, L23660:XuatCleanupSettingsDialog.__init__, L23692:XuatCleanupSettingsDialog._build_ui, L23762:XuatCleanupSettingsDialog._browse_dir, L23771:XuatCleanupSettingsDialog._reset_default_dir, L23775:XuatCleanupSettingsDialog._refresh_warning, L23788:XuatCleanupSettingsDialog._on_save, L23803:XuatCleanupSettingsDialog._on_close, L23814:class XuatCleanupDialog, L23819:XuatCleanupDialog.__init__, L23897:XuatCleanupDialog._build_ui, L24145:XuatCleanupDialog._set_controls_busy
 
     def _create_paired_box_row(
         self,
@@ -1028,14 +899,9 @@
 
         self._on_close()
         if archive_checked and applied_count > 0 and applied_records and xuat_idx_snapshot is not None:
-            existing_cleanup = getattr(self.app, "_xuat_cleanup_dialog", None)
-            if existing_cleanup is not None:
-                try:
-                    if existing_cleanup.winfo_exists():
-                        existing_cleanup._on_close()
-                except Exception:
-                    pass
-                self.app._xuat_cleanup_dialog = None
+            if not self.app._close_existing_xuat_cleanup_dialog():
+                self.app.show_toast("Could not close existing XUAT Cleanup dialog.", is_error=True)
+                return applied_count > 0
             cleanup_dlg = XuatCleanupDialog(
                 self.app,
                 xuat_index=xuat_idx_snapshot,
@@ -1320,4 +1186,263 @@ class XuatCleanupDialog(tk.Toplevel):
         self.bind("<Escape>", lambda _e=None: self._on_close())
 
         self._start_async_scan()
+
+    def _build_ui(self, t: dict) -> None:
+        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_editor = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        top = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=10)
+        top.pack(fill="x")
+
+        tk.Label(
+            top,
+            text="XUAT Translation Archiving",
+            font=("Segoe UI", 12, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="w")
+
+        self.lbl_safety_warning = tk.Label(
+            top,
+            text="",
+            font=("Segoe UI", 9, "bold"),
+            bg="#4a1f28",
+            fg="#ffd6de",
+            padx=8,
+            pady=4,
+            anchor="w",
+            justify="left",
+        )
+
+        self.lbl_counts = tk.Label(
+            top,
+            text="Scanning XUAT translations in background...",
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            anchor="w",
+        )
+        self.lbl_counts.pack(fill="x", pady=(4, 4))
+
+        self.cb_include_applied = tk.Checkbutton(
+            top,
+            text="Remove lines successfully applied during this import",
+            variable=self.var_include_applied,
+            command=self._on_toggle_applied,
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+            activebackground=t["bg_panel"],
+            activeforeground=fg_panel,
+        )
+        if self.applied_records:
+            self.cb_include_applied.pack(anchor="w", pady=(0, 4))
+        create_tooltip(self.cb_include_applied, "Include Applied Lines — Include XUAT entries applied in this import batch")
+
+        opts_grid = tk.Frame(top, bg=t["bg_panel"])
+        opts_grid.pack(fill="x", pady=(2, 4))
+
+        # Conditional Duplicate Scope (hidden when 0 duplicates exist)
+        self._dup_scope_frame = tk.LabelFrame(
+            opts_grid,
+            text="Duplicate Key Scope",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        ttk.Radiobutton(
+            self._dup_scope_frame,
+            text="Selected occurrence only",
+            variable=self.var_duplicate_scope,
+            value="selected_only",
+            style="Panel.TRadiobutton",
+            command=self._on_duplicate_scope_changed,
+        ).pack(anchor="w")
+        ttk.Radiobutton(
+            self._dup_scope_frame,
+            text="All duplicate occurrences (exact normalized key)",
+            variable=self.var_duplicate_scope,
+            value="all_duplicates",
+            style="Panel.TRadiobutton",
+            command=self._on_duplicate_scope_changed,
+        ).pack(anchor="w")
+
+        lb_frame = tk.LabelFrame(
+            opts_grid,
+            text="Linebreak Policy",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        lb_frame.pack(side="left", fill="y")
+        ttk.Radiobutton(
+            lb_frame,
+            text="Remove line break too",
+            variable=self.var_linebreak_policy,
+            value="remove_line_break",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w")
+        ttk.Radiobutton(
+            lb_frame,
+            text="Keep blank line (preserve line numbers)",
+            variable=self.var_linebreak_policy,
+            value="keep_blank_line",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w")
+
+        # Mandatory Archive Box
+        arch_box = tk.LabelFrame(
+            top,
+            text="Mandatory Archive Settings",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+        )
+        arch_box.pack(fill="x", pady=(4, 0))
+
+        strat_row = tk.Frame(arch_box, bg=t["bg_panel"])
+        strat_row.pack(fill="x", pady=(0, 4))
+        ttk.Radiobutton(
+            strat_row,
+            text="Combined (UTF-8/LF + encoding metadata)",
+            variable=self.var_archive_strategy,
+            value="combined",
+            style="Panel.TRadiobutton",
+        ).pack(side="left", padx=(0, 12))
+        ttk.Radiobutton(
+            strat_row,
+            text="Per-source-file (raw encoding/BOM/EOL)",
+            variable=self.var_archive_strategy,
+            value="per_source_file",
+            style="Panel.TRadiobutton",
+        ).pack(side="left")
+
+        path_row = tk.Frame(arch_box, bg=t["bg_panel"])
+        path_row.pack(fill="x", pady=2)
+        tk.Label(path_row, text="Dir:", font=("Segoe UI", 8), bg=t["bg_panel"], fg=fg_panel).pack(side="left")
+        tk.Entry(
+            path_row,
+            textvariable=self.var_archive_dir,
+            font=("Segoe UI", 8),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            bd=1,
+            relief="solid",
+        ).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(path_row, text="Browse...", style="Small.TButton", command=self._browse_archive_dir).pack(
+            side="left", padx=(0, 6)
+        )
+        tk.Label(path_row, text="Ext:", font=("Segoe UI", 8), bg=t["bg_panel"], fg=fg_panel).pack(side="left")
+        tk.Entry(
+            path_row,
+            textvariable=self.var_archive_ext,
+            width=11,
+            font=("Segoe UI", 8),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            bd=1,
+            relief="solid",
+        ).pack(side="left", padx=(4, 0))
+
+        self.lbl_archive_warning = tk.Label(
+            arch_box,
+            text="",
+            font=("Segoe UI", 8, "bold"),
+            bg=t["bg_panel"],
+            fg="#e69f00",
+            wraplength=840,
+            justify="left",
+            anchor="w",
+        )
+
+        tk.Checkbutton(
+            arch_box,
+            text="Advanced: Delete without archiving (Not Recommended — requires separate irreversible confirmation)",
+            variable=self.var_allow_unarchived,
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            selectcolor=t["bg_dark"],
+            activebackground=t["bg_panel"],
+            activeforeground=fg_panel,
+        ).pack(anchor="w", pady=(4, 0))
+
+        # Bulk Treeview selection bar
+        bulk_bar = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=2)
+        bulk_bar.pack(fill="x")
+        self.btn_select_all = ttk.Button(
+            bulk_bar, text="Select All", style="Small.TButton", command=lambda: self._bulk_select(True)
+        )
+        self.btn_select_all.pack(side="left", padx=(0, 4))
+        create_tooltip(self.btn_select_all, "Select All Cleanup Rows — Mark every listed cleanup candidate for archiving")
+        self.btn_deselect_all = ttk.Button(
+            bulk_bar, text="Deselect All", style="Small.TButton", command=lambda: self._bulk_select(False)
+        )
+        self.btn_deselect_all.pack(side="left")
+        create_tooltip(self.btn_deselect_all, "Deselect All Cleanup Rows — Clear checkmarks from all cleanup candidates")
+        tk.Label(
+            bulk_bar,
+            text="Click [✓]/[ ] or press Space on a row to toggle selection",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+        ).pack(side="right")
+
+        # Lightweight batched ttk.Treeview candidate list (U-08 anti-freeze)
+        list_wrap = tk.Frame(self, bg=t["bg_dark"], bd=1, relief="solid")
+        list_wrap.pack(fill="both", expand=True, padx=14, pady=6)
+
+        cols = ("check", "tier", "location", "preview", "reason")
+        self.tree = ttk.Treeview(list_wrap, columns=cols, show="headings", selectmode="browse")
+        self.tree.heading("check", text="✓")
+        self.tree.heading("tier", text="Tier")
+        self.tree.heading("location", text="File:Line")
+        self.tree.heading("preview", text="Key = Value")
+        self.tree.heading("reason", text="Classification Reason")
+
+        self.tree.column("check", width=42, minwidth=38, anchor="center", stretch=False)
+        self.tree.column("tier", width=120, minwidth=90, anchor="w", stretch=False)
+        self.tree.column("location", width=155, minwidth=100, anchor="w", stretch=False)
+        self.tree.column("preview", width=340, minwidth=180, anchor="w", stretch=True)
+        self.tree.column("reason", width=210, minwidth=120, anchor="w", stretch=True)
+
+        vsb = ttk.Scrollbar(list_wrap, orient="vertical", command=self.tree.yview)
+        hsb = ttk.Scrollbar(list_wrap, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        list_wrap.grid_rowconfigure(0, weight=1)
+        list_wrap.grid_columnconfigure(0, weight=1)
+
+        self.tree.bind("<Button-1>", self._on_tree_click)
+        self.tree.bind("<space>", self._on_tree_space)
+
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=8)
+        btn_bar.pack(fill="x", side="bottom")
+        self.btn_close = ttk.Button(btn_bar, text="Close (Keep XUAT Untouched)", style="TButton", command=self._on_close)
+        self.btn_close.pack(side="right", padx=(6, 0))
+        create_tooltip(self.btn_close, "Close Cleanup — Leave XUAT .txt files unchanged (Esc)")
+        self.btn_execute = ttk.Button(
+            btn_bar, text="Archive & Clean Selected", style="Pink.TButton", command=self._on_execute_cleanup
+        )
+        self.btn_execute.pack(side="right")
+        create_tooltip(self.btn_execute, "Archive & Clean Selected — Back up and remove checked XUAT dictionary entries")
+
+    def _set_controls_busy(self, busy: bool) -> None:
+        """Disable execution & bulk controls while scanning or inserting Treeview batches (Guardrail #3)."""
+        if not self.winfo_exists():
+            return
+        state = "disabled" if busy else "normal"
+        for btn in (self.btn_execute, self.btn_select_all, self.btn_deselect_all):
+            if btn and btn.winfo_exists():
+                btn.config(state=state)
+        if self.cb_include_applied and self.cb_include_applied.winfo_exists():
+            self.cb_include_applied.config(state=state)
 

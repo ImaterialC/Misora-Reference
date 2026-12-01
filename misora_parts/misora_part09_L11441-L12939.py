@@ -1,5 +1,276 @@
-# misora.py PART 09/18 | ORIG L11384-L12803/24804 | SHA:dcc7cb5b91ed
-# SYMS: L11384:MisoraApp.on_box_paste, L11583:MisoraApp._on_card_paste_caret, L11707:MisoraApp._on_size_dropdown_clicked, L11722:MisoraApp.on_insert_font_size, L11757:MisoraApp._get_as_viewport_size, L11778:MisoraApp._compute_as_card_metrics, L11794:MisoraApp._ensure_as_pool_capacity, L11825:MisoraApp._recompute_as_pool_for_height, L11831:MisoraApp._on_as_viewport_resized, L11855:MisoraApp._recompute_as_box0_height, L11879:MisoraApp._rebuild_as_slots, L11903:MisoraApp._ensure_as_box0_card, L11910:MisoraApp._bind_as_box0_card, L11959:MisoraApp._apply_as_card_visual_state, L11988:MisoraApp._patch_as_card_header, L12017:MisoraApp._populate_as_card_body, L12060:MisoraApp._bind_as_pool_card, L12081:MisoraApp._patch_as_visible_card_body, L12089:MisoraApp._patch_as_visible_card_header, L12096:MisoraApp._refresh_as_visible_selection_slots, L12106:MisoraApp._set_as_active_card, L12122:MisoraApp._update_as_scrollbar_thumb, L12133:MisoraApp._layout_as_visible_cards, L12241:MisoraApp._on_as_scrollbar, L12261:MisoraApp._on_as_mousewheel, L12277:MisoraApp._on_as_card_shift_mousewheel, L12285:MisoraApp._on_as_card_key_scroll, L12309:MisoraApp._on_as_card_sel_click, L12321:MisoraApp._on_as_card_lock_click, L12329:MisoraApp._on_as_box0_sel_click, L12340:MisoraApp._on_as_box0_click, L12353:MisoraApp._on_as_box0_double_click, L12361:MisoraApp._on_as_card_click, L12376:MisoraApp._on_as_card_double_click, L12386:MisoraApp._render_continuous_view, L12466:MisoraApp._focus_continuous_box, L12527:MisoraApp._find_continuous_box_at_index, L12533:MisoraApp._nearest_continuous_box_to_index, L12537:MisoraApp._on_continuous_cursor_moved, L12540:MisoraApp._on_continuous_key_guard, L12543:MisoraApp._on_continuous_copy, L12546:MisoraApp._on_continuous_paste_guard, L12549:MisoraApp._on_continuous_cut_guard, L12552:MisoraApp._on_continuous_key_release, L12555:MisoraApp._sync_continuous_box_from_widget, L12558:MisoraApp._highlight_dialogue_matches, L12592:MisoraApp._highlight_continuous_matches, L12603:MisoraApp._update_bottom_tab_styles, L12632:MisoraApp._switch_bottom_tab, L12654:MisoraApp._rebuild_quick_edit_widgets, L12725:MisoraApp._refresh_quick_edit_pane, L12787:MisoraApp._on_quick_edit_focus_out
+# misora.py PART 09/19 | ORIG L11441-L12939/25845 | SHA:fa13ca30b83a
+# SYMS: L11441:MisoraApp.on_box_copy, L11474:MisoraApp.on_box_cut, L11540:MisoraApp._clone_box_snapshot, L11552:MisoraApp._show_box_paste_mode_dialog, L11712:MisoraApp.on_box_paste, L11959:MisoraApp._on_card_paste_caret, L12104:MisoraApp._on_size_dropdown_clicked, L12119:MisoraApp.on_insert_font_size, L12154:MisoraApp._get_as_viewport_size, L12175:MisoraApp._compute_as_card_metrics, L12191:MisoraApp._ensure_as_pool_capacity, L12222:MisoraApp._recompute_as_pool_for_height, L12228:MisoraApp._on_as_viewport_resized, L12252:MisoraApp._recompute_as_box0_height, L12276:MisoraApp._rebuild_as_slots, L12300:MisoraApp._ensure_as_box0_card, L12307:MisoraApp._bind_as_box0_card, L12356:MisoraApp._apply_as_card_visual_state, L12385:MisoraApp._patch_as_card_header, L12414:MisoraApp._populate_as_card_body, L12457:MisoraApp._bind_as_pool_card, L12478:MisoraApp._patch_as_visible_card_body, L12486:MisoraApp._patch_as_visible_card_header, L12493:MisoraApp._refresh_as_visible_selection_slots, L12503:MisoraApp._set_as_active_card, L12519:MisoraApp._update_as_scrollbar_thumb, L12530:MisoraApp._layout_as_visible_cards, L12638:MisoraApp._on_as_scrollbar, L12658:MisoraApp._on_as_mousewheel, L12674:MisoraApp._on_as_card_shift_mousewheel, L12682:MisoraApp._on_as_card_key_scroll, L12706:MisoraApp._on_as_card_sel_click, L12718:MisoraApp._on_as_card_lock_click, L12726:MisoraApp._on_as_box0_sel_click, L12737:MisoraApp._on_as_box0_click, L12750:MisoraApp._on_as_box0_double_click, L12758:MisoraApp._on_as_card_click, L12773:MisoraApp._on_as_card_double_click, L12783:MisoraApp._render_continuous_view, L12863:MisoraApp._focus_continuous_box, L12924:MisoraApp._find_continuous_box_at_index, L12930:MisoraApp._nearest_continuous_box_to_index, L12934:MisoraApp._on_continuous_cursor_moved, L12937:MisoraApp._on_continuous_key_guard
+
+    def on_box_copy(self) -> None:
+        """Copy selected box(es) or current box to box clipboard using CSIF format (Part C.1)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        self._commit_widget_edit()
+        targets = sorted(self._selected_boxes) if self._selected_boxes else [self.current_box_idx]
+        targets = [idx for idx in targets if 0 <= idx < len(self.current_doc.boxes)]
+        if not targets:
+            return
+
+        include_meta = "auto"
+        if getattr(self, "is_box0_active", False) or (-1 in getattr(self, "_selected_boxes", set())):
+            include_meta = True
+
+        csif_str = serialize(
+            self.current_doc,
+            scope="selection",
+            box_indices=targets,
+            include_metadata=include_meta
+        )
+
+        self._box_clipboard = [BoxSnapshot.from_box(self.current_doc.boxes[idx]) for idx in targets]
+        orig_jp_map = getattr(self, "_original_jp_by_uid", {}) or {}
+        self._box_clipboard_jp_keys = [
+            orig_jp_map.get(_get_box_uid(self.current_doc.boxes[idx]))
+            for idx in targets
+        ]
+        self._box_clipboard_text = csif_str
+        self.safe_clipboard_set(csif_str)
+        self.show_toast(f"📋📦 Copied {len(targets)} box(es) (CSIF)")
+        self.lbl_status.config(text=f"Copied {len(targets)} box(es) in CSIF format to clipboard")
+
+    def on_box_cut(self) -> None:
+        """Cut selected box(es) or current box in one undo batch."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        self._flush_quick_edit_session()
+        raw_targets = sorted(self._selected_boxes) if self._selected_boxes else [self.current_box_idx]
+        raw_targets = [idx for idx in raw_targets if 0 <= idx < len(self.current_doc.boxes)]
+        if not raw_targets:
+            return
+
+        unlocked_targets = [idx for idx in raw_targets if not self.is_box_locked(idx)]
+        locked_count = len(raw_targets) - len(unlocked_targets)
+        if locked_count > 0:
+            self.show_toast(f"🔒 Skipped {locked_count} locked box(es).")
+        if not unlocked_targets:
+            return
+
+        self._sync_modified_uids_from_indices()
+        targets = unlocked_targets
+        self._selected_boxes = set(targets)
+        self.on_box_copy()
+        orig_jp_map = getattr(self, "_original_jp_by_uid", None)
+        deleted_uids = [_get_box_uid(self.current_doc.boxes[idx]) for idx in targets]
+        deleted_jp_keys = [
+            (orig_jp_map.get(uid) if isinstance(orig_jp_map, dict) else None)
+            for uid in deleted_uids
+        ]
+        deleted_snapshots = self.current_doc.delete_boxes(targets)
+        for duid in deleted_uids:
+            if duid is not None:
+                if isinstance(orig_jp_map, dict):
+                    orig_jp_map.pop(duid, None)
+                if hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids.discard(duid)
+                if hasattr(self, "_locked_box_uids"):
+                    self._locked_box_uids.discard(duid)
+        if hasattr(self, "sync_manager") and self.sync_manager is not None and hasattr(self.sync_manager, "unregister_jp_keys"):
+            self.sync_manager.unregister_jp_keys(deleted_uids)
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                if isinstance(orig_jp_map, dict):
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(orig_jp_map)
+                if hasattr(self, "_modified_box_uids"):
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+        self.undo_journal.record(
+            BoxStructuralDelta(
+                op_type="delete",
+                box_index=targets[0],
+                snapshots=deleted_snapshots,
+                indices=list(targets),
+                file_path=str(self.current_file_path or ""),
+                jp_keys=deleted_jp_keys,
+            ),
+            label="Cut Box(es)"
+        )
+        self._selected_boxes.clear()
+        self._resync_box_indices_from_uids()
+        if self.current_box_idx >= len(self.current_doc.boxes):
+            self.current_box_idx = max(0, len(self.current_doc.boxes) - 1)
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+        self._update_views()
+        self.show_toast(f"✂📦 Cut {len(targets)} box(es)")
+
+    @staticmethod
+    def _clone_box_snapshot(snap: BoxSnapshot) -> BoxSnapshot:
+        """Return an independent deep copy of a BoxSnapshot preserving all 6 fields."""
+        return BoxSnapshot(
+            speaker=snap.speaker,
+            voice_cue=snap.voice_cue,
+            kind=snap.kind,
+            seg_texts=list(snap.seg_texts),
+            raw_breaks=list(snap.raw_breaks) if snap.raw_breaks is not None else None,
+            extra_args=[list(ea) for ea in snap.extra_args] if snap.extra_args is not None else None,
+        )
+
+    def _show_box_paste_mode_dialog(
+        self,
+        block_count: int,
+        sp_desc: str,
+        selected_targets: List[int],
+        total_boxes: int,
+        is_box0: bool = False,
+    ) -> Optional[str]:
+        """Modal 3-way Paste Box chooser: Insert after Box #N (or before #1 on Box 0), Replace selected, or Cancel."""
+        t = self.theme
+        dlg = tk.Toplevel(self)
+        dlg.title("Paste Box(es)")
+        dlg.transient(self)
+        dlg.resizable(False, False)
+        dlg.configure(bg=t["bg_panel"])
+
+        choice: List[Optional[str]] = [None]
+
+        def _choose(val: Optional[str]) -> None:
+            choice[0] = val
+            safe_grab_release(dlg)
+            if dlg.winfo_exists():
+                dlg.destroy()
+
+        frame = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=14)
+        frame.pack(fill="both", expand=True)
+
+        tk.Label(
+            frame,
+            text=f"Paste {block_count} Box(es) from Clipboard",
+            font=("Segoe UI", 11, "bold"),
+            fg=t["misora_pink"],
+            bg=t["bg_panel"],
+        ).pack(anchor="w", pady=(0, 6))
+
+        if is_box0 or total_boxes == 0:
+            ins_desc = "before Box #1" if total_boxes > 0 else "at beginning"
+        else:
+            ins_desc = f"after Box #{self.current_box_idx + 1}"
+
+        sel_count = len(selected_targets)
+        has_box0_sel = any(i < 0 for i in selected_targets)
+        locked_targets = [i for i in selected_targets if 0 <= i < total_boxes and self.is_box_locked(i)]
+        can_replace = (
+            total_boxes > 0
+            and sel_count > 0
+            and not has_box0_sel
+            and sel_count == block_count
+            and not locked_targets
+        )
+
+        notes = [f"Speakers: {sp_desc}"]
+        if sel_count == 0:
+            notes.append("Select target box(es) first to Replace")
+        elif has_box0_sel:
+            notes.append("Box 0 (metadata) cannot be replaced.")
+        elif sel_count != block_count:
+            notes.append(f"Selected {sel_count} boxes, but clipboard contains {block_count} boxes.")
+        elif locked_targets:
+            locked_str = ", ".join(f"#{i + 1}" for i in locked_targets)
+            notes.append(f"Locked target(s) {locked_str} block Replace.")
+        else:
+            sel_str = ", ".join(f"#{i + 1}" for i in selected_targets[:5])
+            if sel_count > 5:
+                sel_str += f", ... (+{sel_count - 5})"
+            notes.append(f"Replace targets: {sel_str}")
+
+        tk.Label(
+            frame,
+            text="\n".join(notes),
+            font=("Segoe UI", 9),
+            fg=t["fg_text"],
+            bg=t["bg_panel"],
+            justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+
+        ico_ins = self.get_icon("BoxInsert", (20, 20), dpi_aware=True)
+        ico_rep = self.get_icon("BoxReplace", (20, 20), dpi_aware=True)
+        setattr(dlg, "_paste_mode_icons", (ico_ins, ico_rep))
+
+        btn_ins_kw: Dict[str, Any] = {}
+        if ico_ins is not None:
+            btn_ins_kw["image"] = ico_ins
+            btn_ins_kw["compound"] = "left"
+
+        btn_ins = tk.Button(
+            frame,
+            text=f"Insert {ins_desc}",
+            font=("Segoe UI", 9, "bold"),
+            bg=t["highlight_bg"],
+            fg=best_contrast_fg(t["highlight_bg"]),
+            relief="raised",
+            bd=1,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=lambda: _choose("insert"),
+            **btn_ins_kw,
+        )
+        btn_ins.pack(fill="x", pady=2)
+
+        rep_label = (
+            f"Replace {sel_count} Selected Box(es)"
+            if sel_count > 0
+            else "Replace (Select target box(es) first to Replace)"
+        )
+        btn_rep_kw: Dict[str, Any] = {}
+        if ico_rep is not None:
+            btn_rep_kw["image"] = ico_rep
+            btn_rep_kw["compound"] = "left"
+
+        btn_rep = tk.Button(
+            frame,
+            text=rep_label,
+            font=("Segoe UI", 9),
+            bg=t["bg_editor"],
+            fg=t["fg_text"] if can_replace else t["fg_muted"],
+            relief="raised",
+            bd=1,
+            padx=10,
+            pady=5,
+            cursor="hand2" if can_replace else "arrow",
+            state="normal" if can_replace else "disabled",
+            command=lambda: _choose("replace"),
+            **btn_rep_kw,
+        )
+        btn_rep.pack(fill="x", pady=2)
+
+        btn_cancel = tk.Button(
+            frame,
+            text="Cancel",
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            relief="groove",
+            bd=1,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=lambda: _choose(None),
+        )
+        btn_cancel.pack(fill="x", pady=(6, 0))
+
+        dlg.bind("<Escape>", lambda e: _choose(None))
+        dlg.protocol("WM_DELETE_WINDOW", lambda: _choose(None))
+        dlg.update_idletasks()
+        try:
+            px = self.winfo_rootx() + max(0, (self.winfo_width() - dlg.winfo_width()) // 2)
+            py = self.winfo_rooty() + max(0, (self.winfo_height() - dlg.winfo_height()) // 2)
+            dlg.geometry(f"+{px}+{py}")
+        except Exception:
+            pass
+        try:
+            dlg.grab_set()
+            dlg.focus_set()
+            self.wait_window(dlg)
+        except Exception:
+            pass
+        return choice[0]
 
     def on_box_paste(self, confirm: bool = True, mode: Optional[str] = None) -> None:
         """Paste box(es) from clipboard: Insert after cursor (or before Box #1 on Box 0) or Replace _selected_boxes (U-01)."""
@@ -12,10 +283,17 @@
         if getattr(self, "_box_clipboard_text", None) != clip_text:
             self._box_clipboard = None
             self._box_clipboard_text = None
+            self._box_clipboard_jp_keys = None
 
         snaps_to_apply: List[BoxSnapshot] = []
+        clip_jp_keys: List[Optional[str]] = []
         if getattr(self, "_box_clipboard", None):
             snaps_to_apply = [self._clone_box_snapshot(snap) for snap in self._box_clipboard]
+            raw_clip_jp = getattr(self, "_box_clipboard_jp_keys", None)
+            if isinstance(raw_clip_jp, list) and len(raw_clip_jp) == len(snaps_to_apply):
+                clip_jp_keys = list(raw_clip_jp)
+            else:
+                clip_jp_keys = [None] * len(snaps_to_apply)
         elif clip_text.strip():
             try:
                 result = parse(clip_text)
@@ -34,6 +312,7 @@
                     )
                     for b in parsed_blocks
                 ]
+                clip_jp_keys = [None] * len(snaps_to_apply)
 
         if not snaps_to_apply:
             self.show_toast("Box clipboard is empty")
@@ -65,15 +344,30 @@
                 mode = "insert"
 
         if mode == "insert":
+            self._sync_modified_uids_from_indices()
             if is_box0 or not self.current_doc.boxes:
                 ins_idx = 0
             else:
                 ins_idx = self.current_box_idx + 1
+            if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
+                self._original_jp_by_uid = {}
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            inserted_jp_keys: List[Optional[str]] = []
             self.undo_journal.begin_batch(f"Paste {block_count} Box(es)")
             try:
                 for offset, snap in enumerate(snaps_to_apply):
                     target_idx = ins_idx + offset
-                    self.current_doc.insert_box(target_idx, snap)
+                    inserted_box = self.current_doc.insert_box(target_idx, snap)
+                    new_uid = _get_box_uid(inserted_box)
+                    jp_val = clip_jp_keys[offset] if offset < len(clip_jp_keys) else None
+                    inserted_jp_keys.append(jp_val)
+                    if new_uid is not None:
+                        self._modified_box_uids.add(new_uid)
+                        if jp_val:
+                            self._original_jp_by_uid[new_uid] = jp_val
+                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                                self.sync_manager.register_jp_key(new_uid, jp_val)
                     self._modified_boxes.add(target_idx)
 
                 self.undo_journal.record(
@@ -82,11 +376,17 @@
                         box_index=ins_idx,
                         snapshots=snaps_to_apply,
                         file_path=str(self.current_file_path or ""),
+                        jp_keys=inserted_jp_keys,
                     )
                 )
             finally:
                 self.undo_journal.end_batch()
 
+            if self.current_file_path and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
             self.is_box0_active = False
             self.current_box_idx = ins_idx + len(snaps_to_apply) - 1
             self._resync_box_indices_from_uids()
@@ -140,26 +440,33 @@
             staged_ops.append((t_idx, self._clone_box_snapshot(snap)))
 
         # Transactional rollback checkpoint in case replace_box raises mid-batch
+        self._sync_modified_uids_from_indices()
         backup_records = copy.deepcopy(self.current_doc.records)
         backup_removed = set(self.current_doc.removed_records)
         backup_mod_uids = set(getattr(self, "_modified_box_uids", set()))
         backup_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
         file_str = str(self.current_file_path or "")
         recorded_deltas: List[BoxSnapshotReplaceDelta] = []
+        replaced_old_uids: List[int] = []
+        pending_jp_regs: List[Tuple[int, str]] = []
 
         try:
             for t_idx, new_snap in staged_ops:
                 old_uid = self.current_doc.boxes[t_idx].uid
                 old_snap = self.current_doc.replace_box(t_idx, new_snap)
                 new_uid = self.current_doc.boxes[t_idx].uid
+                if old_uid is not None:
+                    replaced_old_uids.append(old_uid)
                 if old_uid in self._original_jp_by_uid:
                     jp_val = self._original_jp_by_uid.pop(old_uid)
                     self._original_jp_by_uid[new_uid] = jp_val
-                    if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                        self.sync_manager.register_jp_key(new_uid, jp_val)
+                    if new_uid is not None and jp_val:
+                        pending_jp_regs.append((new_uid, jp_val))
                 if not hasattr(self, "_modified_box_uids"):
                     self._modified_box_uids = set()
-                self._modified_box_uids.add(new_uid)
+                self._modified_box_uids.discard(old_uid)
+                if new_uid is not None:
+                    self._modified_box_uids.add(new_uid)
                 recorded_deltas.append(
                     BoxSnapshotReplaceDelta(
                         box_index=t_idx,
@@ -181,6 +488,18 @@
             self.set_status(f"Replace paste failed (rolled back): {exc}", is_error=True)
             self.show_toast("Replace paste failed; document unchanged")
             return
+
+        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+            if replaced_old_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(replaced_old_uids)
+            for n_uid, jp_val in pending_jp_regs:
+                self.sync_manager.register_jp_key(n_uid, jp_val)
+
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
 
         self.undo_journal.begin_batch(f"Replace {len(recorded_deltas)} Box(es)")
         try:
@@ -250,6 +569,7 @@
 
         mutated_count = 0
         self._flush_quick_edit_session()
+        self._sync_modified_uids_from_indices()
         self.undo_journal.begin_batch("Multi-box Delimiter Paste")
         try:
             if not self.is_box_locked(box_idx):
@@ -269,6 +589,11 @@
                     )
                 )
                 self._modified_boxes.add(box_idx)
+                if not hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids = set()
+                b0_uid = _get_box_uid(self.current_doc.boxes[box_idx])
+                if b0_uid is not None:
+                    self._modified_box_uids.add(b0_uid)
                 mutated_count += 1
 
             for offset, chunk in enumerate(chunks[1:], start=1):
@@ -294,17 +619,28 @@
                         )
                     )
                     self._modified_boxes.add(target_idx)
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    ob_uid = _get_box_uid(self.current_doc.boxes[target_idx])
+                    if ob_uid is not None:
+                        self._modified_box_uids.add(ob_uid)
                     mutated_count += 1
                 else:
                     new_text = (chunk + tail) if is_last else chunk
                     snap = BoxSnapshot(speaker="", voice_cue="", kind="tag", seg_texts=[new_text])
-                    self.current_doc.insert_box(target_idx, snap)
+                    inserted_box = self.current_doc.insert_box(target_idx, snap)
+                    ins_uid = _get_box_uid(inserted_box)
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    if ins_uid is not None:
+                        self._modified_box_uids.add(ins_uid)
                     self.undo_journal.record(
                         BoxStructuralDelta(
                             op_type="insert",
                             box_index=target_idx,
                             snapshots=[snap],
                             file_path=str(self.current_file_path or ""),
+                            jp_keys=[None],
                         )
                     )
                     self._modified_boxes.add(target_idx)
@@ -313,6 +649,10 @@
             self.undo_journal.end_batch()
 
         if mutated_count > 0:
+            if self.current_file_path and hasattr(self, "open_documents") and hasattr(self, "_modified_box_uids"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
             self._resync_box_indices_from_uids()
             self._mark_document_dirty(self.current_file_path)
             self._dirty_state_changed()
@@ -1159,265 +1499,4 @@
 
     def _on_continuous_key_guard(self, event: tk.Event) -> Optional[str]:
         return None
-
-    def _on_continuous_copy(self, _event: Optional[tk.Event] = None) -> Optional[str]:
-        return None
-
-    def _on_continuous_paste_guard(self, _event: tk.Event) -> Optional[str]:
-        return None
-
-    def _on_continuous_cut_guard(self, _event: tk.Event) -> Optional[str]:
-        return None
-
-    def _on_continuous_key_release(self, _event: tk.Event) -> None:
-        self._flush_continuous_card_edits()
-
-    def _sync_continuous_box_from_widget(self) -> None:
-        self._flush_continuous_card_edits()
-
-    def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] = None) -> None:
-        """Highlight active search keyword spans inside the single-box dialogue editor."""
-        if self.var_preview_compiled.get():
-            return
-
-        self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
-
-        if explicit_span is not None:
-            s, e = explicit_span
-            if e > s:
-                start_idx = f"1.0 + {s}c"
-                end_idx = f"1.0 + {e}c"
-                self.txt_dialogue.tag_add("search_hit", start_idx, end_idx)
-                self.txt_dialogue.see(start_idx)
-                return
-
-        if not self.active_search_options or not self.active_search_options.query.strip():
-            return
-
-        text = self.txt_dialogue.get("1.0", "end-1c")
-        if not text:
-            return
-
-        try:
-            matcher = self.search_engine._compile_matcher(self.active_search_options)
-            matches = matcher(text)
-            for s, e, _ in matches:
-                if e > s:
-                    self.txt_dialogue.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
-            if matches:
-                self.txt_dialogue.see(f"1.0 + {matches[0][0]}c")
-        except Exception:
-            pass
-
-    def _highlight_continuous_matches(self) -> None:
-        """Refresh search highlights on visible pooled All Script cards."""
-        if not self.current_doc:
-            return
-        for b_idx, card in list(self._as_visible_cards.items()):
-            if card.winfo_exists() and card.bound_box_idx == b_idx:
-                self._populate_as_card_body(card, b_idx)
-
-    # -------------------------------------------------------------------------
-    # Bottom Pane Tab Switcher & Segment-Aware Quick Edit (S10 U-03)
-    # -------------------------------------------------------------------------
-    def _update_bottom_tab_styles(self) -> None:
-        if not hasattr(self, "btn_tab_quick_edit") or not hasattr(self, "btn_tab_raw_commands"):
-            return
-        t = self.theme
-        active_fg = best_contrast_fg(t["misora_pink"])
-        normal_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        if getattr(self, "_bottom_tab", "raw") == "quick_edit":
-            self.btn_tab_quick_edit.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_raw_commands.configure(bg=t["bg_panel"], fg=normal_fg)
-        else:
-            self.btn_tab_raw_commands.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_quick_edit.configure(bg=t["bg_panel"], fg=normal_fg)
-        if hasattr(self, "qe_body_wrap") and self.qe_body_wrap.winfo_exists():
-            self.qe_body_wrap.configure(bg=t["bg_panel"])
-        if hasattr(self, "lbl_qe_placeholder") and self.lbl_qe_placeholder.winfo_exists():
-            self.lbl_qe_placeholder.configure(bg=t["bg_panel"], fg=t["fg_muted"])
-        if hasattr(self, "lbl_qe_segs_badge") and self.lbl_qe_segs_badge.winfo_exists():
-            self.lbl_qe_segs_badge.configure(bg=t["bg_panel"], fg=t["fg_muted"])
-        if hasattr(self, "txt_quick_edit") and self.txt_quick_edit.winfo_exists():
-            qe_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
-            qe_hl_fg = best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
-            self.txt_quick_edit.configure(
-                bg=t["bg_editor"],
-                fg=qe_fg,
-                insertbackground=t["misora_pink"],
-                selectbackground=t["highlight_bg"],
-                selectforeground=qe_hl_fg,
-            )
-
-    def _switch_bottom_tab(self, tab_name: str, flush: bool = True) -> None:
-        """Switch bottom pane between Quick Edit and Raw Commands (preserving Raw Commands label)."""
-        prev_tab = getattr(self, "_bottom_tab", "raw")
-        if flush and prev_tab == "quick_edit" and tab_name != "quick_edit":
-            self._flush_quick_edit_session()
-        if prev_tab == "raw" and tab_name != "raw" and getattr(self, "_raw_edit_mode", False):
-            self._exit_raw_edit_mode(refresh=True)
-
-        self._bottom_tab = "quick_edit" if tab_name == "quick_edit" else "raw"
-        if self._bottom_tab == "quick_edit":
-            if hasattr(self, "tab_raw_frame") and self._is_widget_packed(self.tab_raw_frame):
-                self.tab_raw_frame.pack_forget()
-            if hasattr(self, "tab_quick_edit_frame") and not self._is_widget_packed(self.tab_quick_edit_frame):
-                self.tab_quick_edit_frame.pack(fill="both", expand=True)
-            self._refresh_quick_edit_pane(force=True)
-        else:
-            if hasattr(self, "tab_quick_edit_frame") and self._is_widget_packed(self.tab_quick_edit_frame):
-                self.tab_quick_edit_frame.pack_forget()
-            if hasattr(self, "tab_raw_frame") and not self._is_widget_packed(self.tab_raw_frame):
-                self.tab_raw_frame.pack(fill="both", expand=True)
-        self._update_bottom_tab_styles()
-
-    def _rebuild_quick_edit_widgets(self, box: Optional[Box], box_idx: Optional[int]) -> None:
-        """Show/hide unified single-box Quick Edit surface with idempotent pack geometry (Q-22)."""
-        if not hasattr(self, "txt_quick_edit") or not self.txt_quick_edit.winfo_exists():
-            return
-
-        if not self.current_doc:
-            for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
-                if self._is_widget_packed(w):
-                    w.pack_forget()
-            self.lbl_qe_title.config(text="Quick Edit — No Story Document")
-            self.lbl_qe_segs_badge.config(text="")
-            self.lbl_qe_placeholder.config(text="Open a story bundle or v2 script to use Quick Edit.")
-            if not self._is_widget_packed(self.lbl_qe_placeholder):
-                self.lbl_qe_placeholder.pack(fill="both", expand=True)
-            self._qe_seg_widgets = []
-            self._qe_session = None
-            self._qe_stale = False
-            return
-
-        if getattr(self, "is_box0_active", False) or box is None or box_idx is None:
-            for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
-                if self._is_widget_packed(w):
-                    w.pack_forget()
-            if getattr(self, "is_box0_active", False):
-                self.lbl_qe_title.config(text="Quick Edit — Box 0 (Story Metadata)")
-                placeholder_msg = "Box 0 metadata is edited in Dialogue Box 0 Metadata mode."
-            else:
-                self.lbl_qe_title.config(text="Quick Edit — 0 Dialogue Boxes")
-                placeholder_msg = "Select a dialogue box to edit."
-            self.lbl_qe_segs_badge.config(text="")
-            self.lbl_qe_placeholder.config(text=placeholder_msg)
-            if not self._is_widget_packed(self.lbl_qe_placeholder):
-                self.lbl_qe_placeholder.pack(fill="both", expand=True)
-            self._qe_seg_widgets = []
-            self._qe_session = None
-            self._qe_stale = False
-            return
-
-        if self._is_widget_packed(self.lbl_qe_placeholder):
-            self.lbl_qe_placeholder.pack_forget()
-        if not self._is_widget_packed(self.txt_quick_edit):
-            for w in (self.qe_scroll_y, self.qe_scroll_x, self.txt_quick_edit):
-                if self._is_widget_packed(w):
-                    w.pack_forget()
-            self.qe_scroll_y.pack(side="right", fill="y")
-            self.qe_scroll_x.pack(side="bottom", fill="x")
-            self.txt_quick_edit.pack(side="left", fill="both", expand=True)
-        self._qe_seg_widgets = [self.txt_quick_edit]
-
-        sp_disp = box.speaker if box.speaker else "(Narration)"
-        n_segs = len(box.segs)
-        self.lbl_qe_title.config(text=f"Quick Edit — Box #{box_idx + 1}: {sp_disp}")
-        self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
-
-        self._suppress_qe_events = True
-        try:
-            self.txt_quick_edit.config(state="normal")
-            self.txt_quick_edit.delete("1.0", tk.END)
-            self.txt_quick_edit.insert("1.0", box.clean_text)
-            self._qe_session = {
-                "file_path": str(self.current_file_path or ""),
-                "doc": self.current_doc,
-                "box_uid": _get_box_uid(box),
-                "box_index": box_idx,
-                "old_snapshot": BoxSnapshot.from_box(box),
-                "dirty": False,
-            }
-            self._qe_stale = False
-        finally:
-            self._suppress_qe_events = False
-
-    def _refresh_quick_edit_pane(self, force: bool = False) -> None:
-        """Populate Quick Edit when Quick Edit tab is active; skip redundant builds when Raw Commands is active."""
-        if getattr(self, "_bottom_tab", "raw") != "quick_edit":
-            self._qe_stale = True
-            return
-        if not self.current_doc or not self.current_doc.boxes or getattr(self, "is_box0_active", False):
-            self._rebuild_quick_edit_widgets(None, None)
-            return
-        idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
-        box = self.current_doc.boxes[idx]
-        b_uid = _get_box_uid(box)
-        sess = getattr(self, "_qe_session", None)
-        if (
-            not force
-            and not getattr(self, "_qe_stale", False)
-            and sess is not None
-            and sess.get("doc") is self.current_doc
-            and sess.get("box_uid") == b_uid
-            and hasattr(self, "txt_quick_edit")
-            and self.txt_quick_edit.winfo_exists()
-            and self._qe_seg_widgets == [self.txt_quick_edit]
-        ):
-            widget_text = self.txt_quick_edit.get("1.0", "end-1c")
-            model_text = box.clean_text
-            if widget_text != model_text:
-                # External mutation (Dialogue Editor, MTL Apply, Replace, Undo/Redo, etc.):
-                # Flush dirty session with sync_from_widget=False so stale widget text
-                # never overwrites the external model mutation.
-                if sess.get("dirty"):
-                    self._flush_quick_edit_session(sync_from_widget=False)
-                self._suppress_qe_events = True
-                try:
-                    self.txt_quick_edit.delete("1.0", tk.END)
-                    self.txt_quick_edit.insert("1.0", model_text)
-                    live_sess = getattr(self, "_qe_session", None)
-                    snap = BoxSnapshot.from_box(box)
-                    if (
-                        live_sess is None
-                        or live_sess.get("doc") is not self.current_doc
-                        or live_sess.get("box_uid") != b_uid
-                    ):
-                        self._qe_session = {
-                            "file_path": str(self.current_file_path or ""),
-                            "doc": self.current_doc,
-                            "box_uid": b_uid,
-                            "box_index": idx,
-                            "old_snapshot": snap,
-                            "dirty": False,
-                        }
-                    else:
-                        live_sess["old_snapshot"] = snap
-                        live_sess["box_index"] = idx
-                        live_sess["dirty"] = False
-                finally:
-                    self._suppress_qe_events = False
-            sp_disp = box.speaker if box.speaker else "(Narration)"
-            n_segs = len(box.segs)
-            self.lbl_qe_title.config(text=f"Quick Edit — Box #{idx + 1}: {sp_disp}")
-            self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
-            return
-        self._rebuild_quick_edit_widgets(box, idx)
-
-    def _on_quick_edit_focus_out(self, _event: tk.Event) -> None:
-        """Flush Quick Edit session when focus leaves Quick Edit for a non-QE widget."""
-        def _deferred() -> None:
-            if getattr(self, "_destroyed", False):
-                return
-            try:
-                focused = self.focus_get()
-            except Exception:
-                focused = None
-            if focused is not None and focused in getattr(self, "_qe_seg_widgets", ()):
-                return
-            self._flush_quick_edit_session()
-        try:
-            self.after_idle(_deferred)
-        except Exception:
-            pass
 

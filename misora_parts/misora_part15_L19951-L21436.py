@@ -1,519 +1,5 @@
-# misora.py PART 14/18 | ORIG L18571-L20048/24804 | SHA:dcc7cb5b91ed
-# SYMS: L18571:MisoraApp._poll_mtl_drawer_queue, L18674:MisoraApp._on_mtl_drawer_apply_engine, L18731:MisoraApp._is_mtl_empty_or_punct, L18741:MisoraApp._mtl_all_ctx_key, L18745:MisoraApp._find_box_index_by_uid, L18754:MisoraApp._flush_mtl_all_scratchpad, L18771:MisoraApp._load_mtl_all_scratchpad, L18814:MisoraApp._cancel_mtl_all_batch, L18853:MisoraApp._on_mtl_all_engine_changed, L18858:MisoraApp._on_mtl_all_list_click, L18880:MisoraApp._refresh_mtl_all_script_view, L18965:MisoraApp._dispatch_mtl_all_box, L19015:MisoraApp._on_mtl_all_script_refresh_selected, L19033:MisoraApp._on_mtl_all_script_apply_selected, L19085:MisoraApp._on_mtl_all_script_translate_all, L19278:MisoraApp._on_mtl_all_script_apply_all, L19357:MisoraApp.on_translate_current_box, L19405:MisoraApp._poll_mtl_queue, L19514:MisoraApp.on_batch_translate, L19521:MisoraApp.on_copy_ai_prompt, L19553:MisoraApp._show_paste_preview_and_apply, L19780:MisoraApp.on_paste_cross_box, L19794:MisoraApp.on_import_script, L19837:MisoraApp._get_xuat_index_roots, L19846:MisoraApp._refresh_xuat_index_async, L19905:MisoraApp._poll_xuat_index_queue, L19961:MisoraApp._get_or_build_xuat_index, L19972:MisoraApp.on_import_from_xuat, L19997:MisoraApp._get_xuat_archive_dir, L20004:MisoraApp._on_toggle_xuat_safety_backup, L20034:MisoraApp._on_xuat_cleanup_settings_dialog
-
-    def _poll_mtl_drawer_queue(self) -> None:
-        """Poll MTL drawer worker results on the Tk main thread (BUG-27, Rule 15)."""
-        self._mtl_drawer_poll_id = None
-        if not self.winfo_exists() or getattr(self, "_destroyed", False):
-            return
-
-        try:
-            while True:
-                msg = self._mtl_drawer_queue.get_nowait()
-                _meta = msg[1] if isinstance(msg, tuple) and len(msg) >= 2 and isinstance(msg[1], tuple) else None
-                _msg_mode = _meta[6] if _meta is not None and len(_meta) >= 7 else "dialogue"
-                is_batch = (_msg_mode == "all_script" and _meta is not None and len(_meta) >= 8)
-                if is_batch:
-                    _msg_bgen = _meta[7]
-                    if _msg_bgen in self._mtl_batch_pending:
-                        self._mtl_batch_pending[_msg_bgen] -= 1
-                        if self._mtl_batch_pending[_msg_bgen] <= 0:
-                            self._mtl_batch_pending.pop(_msg_bgen, None)
-                else:
-                    self._mtl_single_pending = max(0, self._mtl_single_pending - 1)
-                if not isinstance(msg, tuple) or len(msg) < 3:
-                    continue
-                kind, req_meta, payload = msg[0], msg[1], msg[2]
-                if not isinstance(req_meta, tuple) or len(req_meta) < 6:
-                    continue
-                file_p, doc_id, b_uid, src_hash, req_seq, eng = req_meta[:6]
-                mode_tag = req_meta[6] if len(req_meta) >= 7 else "dialogue"
-
-                # Stale identity guard: discard if document, path, openness, or batch generation changed (BUG-03 / BONUS-01)
-                if not self.current_doc or id(self.current_doc) != doc_id:
-                    continue
-                if str(self.current_file_path or "") != file_p:
-                    continue
-                if file_p and getattr(self, "open_documents", None):
-                    resolved_fp = Path(file_p).resolve()
-                    if resolved_fp not in self.open_documents:
-                        continue
-
-                if mode_tag == "all_script":
-                    batch_gen = req_meta[7] if len(req_meta) >= 8 else None
-                    if batch_gen is not None and batch_gen != getattr(self, "_mtl_all_batch_gen", 0):
-                        continue
-                    target_box = None
-                    for b in self.current_doc.boxes:
-                        if _get_box_uid(b) == b_uid:
-                            target_box = b
-                            break
-                    if target_box is None:
-                        continue
-                    if _hash_mtl_source(target_box.clean_text) != src_hash:
-                        continue
-                    if req_seq < self._mtl_all_req_seqs.get((b_uid, eng), 0):
-                        continue
-
-                    ctx_key = (file_p, doc_id, b_uid, eng)
-                    if kind == "success":
-                        self._mtl_drawer_cache_put(eng, src_hash, payload)
-                        self._mtl_all_results[ctx_key] = payload
-                        self._mtl_all_statuses[ctx_key] = "ready"
-                        self._mtl_all_errors.pop(ctx_key, None)
-                        if (
-                            b_uid == getattr(self, "_mtl_all_selected_uid", None)
-                            and hasattr(self, "var_mtl_all_engine")
-                            and self.var_mtl_all_engine.get() == eng
-                        ):
-                            self._load_mtl_all_scratchpad(force_text=payload)
-                    elif kind == "error":
-                        self._mtl_all_statuses[ctx_key] = "error"
-                        self._mtl_all_errors[ctx_key] = str(payload)
-                    if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
-                        self._refresh_mtl_all_script_view(preserve_scroll=True)
-                    continue
-
-                active = self._get_mtl_drawer_active_box()
-                if active is None:
-                    continue
-                _b_idx, curr_box = active
-                if _get_box_uid(curr_box) != b_uid:
-                    continue
-                if _hash_mtl_source(curr_box.clean_text) != src_hash:
-                    continue
-                if req_seq < self._mtl_drawer_latest_seq.get(eng, 0):
-                    continue
-
-                card = self._mtl_drawer_cards.get(eng)
-                if kind == "success":
-                    self._mtl_drawer_cache_put(eng, src_hash, payload)
-                    if card:
-                        if card["scratchpad"].winfo_exists():
-                            card["scratchpad"].delete("1.0", tk.END)
-                            card["scratchpad"].insert("1.0", payload)
-                            card["scratchpad"].edit_reset()
-                        if card["lbl_status"].winfo_exists():
-                            card["lbl_status"].config(text="✓ Ready")
-                elif kind == "error":
-                    if card and card["lbl_status"].winfo_exists():
-                        card["lbl_status"].config(text=f"Error: {str(payload)[:40]}")
-        except queue.Empty:
-            pass
-
-        if (self._mtl_single_pending > 0 or any(self._mtl_batch_pending.values()) or not self._mtl_drawer_queue.empty()) and self.winfo_exists() and not getattr(self, "_destroyed", False):
-            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
-
-    def _on_mtl_drawer_apply_engine(self, engine_name: str) -> bool:
-        """Apply a card's scratchpad text to the active box (enforces lock, preserves whitespace)."""
-        self._flush_quick_edit_session(sync_from_widget=False)
-        active = self._get_mtl_drawer_active_box()
-        if active is None:
-            self.show_toast("Select a dialogue box before applying translation.")
-            return False
-        b_idx, old_box = active
-
-        if self.is_box_locked(b_idx):
-            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
-            if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
-                self.lbl_status.config(text=f"Box {b_idx + 1} is locked against translation.")
-            return False
-
-        card = self._mtl_drawer_cards.get(engine_name)
-        if not card or not card["scratchpad"].winfo_exists():
-            return False
-
-        new_text = card["scratchpad"].get("1.0", "end-1c")
-        old_sp = old_box.speaker
-        old_tx = old_box.clean_text
-        box_uid = _get_box_uid(old_box)
-        old_segs = [s.text for s in old_box.segs]
-
-        try:
-            self.current_doc.inject_box(b_idx, old_sp, new_text)
-        except Exception as exc:
-            self.logger.exception(f"MTL drawer apply failed for box {b_idx}:", exc)
-            self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
-            return False
-
-        new_segs = [s.text for s in self.current_doc.boxes[b_idx].segs]
-        self.undo_journal.record(
-            BoxEditDelta(
-                box_index=b_idx,
-                old_speaker=old_sp,
-                new_speaker=old_sp,
-                old_text=old_tx,
-                new_text=new_text,
-                file_path=str(self.current_file_path) if self.current_file_path else "",
-                box_uid=box_uid,
-                source="mtl",
-                old_seg_texts=old_segs,
-                new_seg_texts=new_segs,
-            )
-        )
-        self._modified_boxes.add(b_idx)
-        self._mark_document_dirty(self.current_file_path)
-        self._dirty_state_changed()
-        self._update_views()
-        self.show_toast(f"✓ Applied {engine_name} translation to Box {b_idx + 1}")
-        return True
-
-    # -------------------------------------------------------------------------
-    # Docked Right-Side MTL Drawer — All Script Mode Helpers (FEAT-13)
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _is_mtl_empty_or_punct(text: str) -> bool:
-        """Return True if text is empty or contains only whitespace/punctuation."""
-        if not text or not text.strip():
-            return True
-        for ch in text:
-            if ch.isalnum():
-                return False
-        return True
-
-    def _mtl_all_ctx_key(self, box_uid: Any, engine_name: Optional[str] = None) -> Tuple[str, int, Any, str]:
-        eng = engine_name or (self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google")
-        return (str(self.current_file_path or ""), id(self.current_doc), box_uid, eng)
-
-    def _find_box_index_by_uid(self, box_uid: Any) -> Optional[Tuple[int, Box]]:
-        doc = getattr(self, "current_doc", None)
-        if not doc or not doc.boxes:
-            return None
-        for idx, b in enumerate(doc.boxes):
-            if _get_box_uid(b) == box_uid:
-                return idx, b
-        return None
-
-    def _flush_mtl_all_scratchpad(self) -> None:
-        """Persist current scratchpad text into document-scoped in-memory map before switching/applying."""
-        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
-            return
-        last_ctx = getattr(self, "_mtl_all_last_ctx", None)
-        if last_ctx is None:
-            return
-        _fp, doc_id, b_uid, eng = last_ctx
-        if not self.current_doc or id(self.current_doc) != doc_id or b_uid is None:
-            return
-        text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
-        if last_ctx in self._mtl_all_results or text != "":
-            self._mtl_all_results[last_ctx] = text
-            if self._mtl_all_statuses.get(last_ctx) not in ("locked", "translating"):
-                if text != "":
-                    self._mtl_all_statuses[last_ctx] = "ready"
-
-    def _load_mtl_all_scratchpad(self, force_text: Optional[str] = None) -> None:
-        """Load selected box's translation into the shared bottom scratchpad."""
-        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
-            return
-        doc = getattr(self, "current_doc", None)
-        b_uid = getattr(self, "_mtl_all_selected_uid", None)
-        eng = self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google"
-
-        if not doc or not doc.boxes or b_uid is None:
-            self._mtl_all_last_ctx = None
-            if hasattr(self, "lbl_mtl_all_scratch_hdr") and self.lbl_mtl_all_scratch_hdr.winfo_exists():
-                self.lbl_mtl_all_scratch_hdr.config(text="Scratchpad (No box selected)")
-            self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
-            self.txt_mtl_all_scratchpad.edit_reset()
-            return
-
-        found = self._find_box_index_by_uid(b_uid)
-        if found is None:
-            self._mtl_all_last_ctx = None
-            self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
-            self.txt_mtl_all_scratchpad.edit_reset()
-            return
-
-        b_idx, box = found
-        ctx = self._mtl_all_ctx_key(b_uid, eng)
-        self._mtl_all_last_ctx = ctx
-        if hasattr(self, "lbl_mtl_all_scratch_hdr") and self.lbl_mtl_all_scratch_hdr.winfo_exists():
-            sp = box.speaker or "(Narration)"
-            self.lbl_mtl_all_scratch_hdr.config(text=f"Scratchpad — Box #{b_idx + 1} ({sp}) [{eng}]")
-
-        if force_text is not None:
-            val = force_text
-        elif ctx in self._mtl_all_results:
-            val = self._mtl_all_results[ctx]
-        else:
-            src_hash = _hash_mtl_source(box.clean_text)
-            val = self._mtl_drawer_cache.get((eng, src_hash), "")
-
-        self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
-        if val:
-            self.txt_mtl_all_scratchpad.insert("1.0", val)
-        self.txt_mtl_all_scratchpad.edit_reset()
-
-    def _cancel_mtl_all_batch(self) -> None:
-        """Cooperatively cancel any in-flight All Script Translate All batch and shut down its executor.
-
-        Note: Blocking urllib socket reads already in flight cannot always be forcefully killed
-        mid-flight; pending queued items abort immediately, no new requests start, and any late
-        in-flight reply is discarded by batch_gen/doc_id/req_seq guards on arrival.
-        """
-        old_gen = getattr(self, "_mtl_all_batch_gen", 0)
-        self._mtl_all_batch_gen = old_gen + 1
-        if hasattr(self, "_mtl_batch_pending"):
-            self._mtl_batch_pending.pop(old_gen, None)
-        cancel_ev = getattr(self, "_mtl_all_batch_cancel", None)
-        if cancel_ev is not None:
-            try:
-                cancel_ev.set()
-            except Exception:
-                pass
-        executor = getattr(self, "_mtl_all_executor", None)
-        if executor is not None:
-            try:
-                executor.shutdown(wait=False, cancel_futures=True)
-            except Exception:
-                pass
-            self._mtl_all_executor = None
-        if (
-            getattr(self, "_mtl_single_pending", 0) == 0
-            and not any(getattr(self, "_mtl_batch_pending", {}).values())
-            and getattr(self, "_mtl_drawer_queue", None) is not None
-            and self._mtl_drawer_queue.empty()
-            and getattr(self, "_mtl_drawer_poll_id", None) is not None
-        ):
-            try:
-                self.after_cancel(self._mtl_drawer_poll_id)
-            except tk.TclError:
-                pass
-            except Exception:
-                pass
-            self._mtl_drawer_poll_id = None
-
-    def _on_mtl_all_engine_changed(self, _event=None) -> None:
-        self._flush_mtl_all_scratchpad()
-        self._cancel_mtl_all_batch()
-        self._refresh_mtl_all_script_view()
-
-    def _on_mtl_all_list_click(self, event: tk.Event) -> str:
-        """Select clicked box block in txt_mtl_all_list and sync bottom scratchpad."""
-        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
-            return "break"
-        try:
-            idx_str = self.txt_mtl_all_list.index(f"@{event.x},{event.y}")
-            clicked_line = int(idx_str.split(".")[0])
-        except Exception:
-            return "break"
-
-        target_uid = None
-        for start_l, end_l, b_uid in getattr(self, "_mtl_all_block_ranges", []):
-            if start_l <= clicked_line <= end_l:
-                target_uid = b_uid
-                break
-
-        if target_uid is not None and target_uid != self._mtl_all_selected_uid:
-            self._flush_mtl_all_scratchpad()
-            self._mtl_all_selected_uid = target_uid
-            self._refresh_mtl_all_script_view(preserve_scroll=True)
-        return "break"
-
-    def _refresh_mtl_all_script_view(self, preserve_scroll: bool = False) -> None:
-        """Render all boxes as non-truncated multi-line blocks in txt_mtl_all_list."""
-        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
-            return
-
-        y_frac = 0.0
-        if preserve_scroll:
-            try:
-                y_frac = self.txt_mtl_all_list.yview()[0]
-            except Exception:
-                y_frac = 0.0
-
-        doc = getattr(self, "current_doc", None)
-        eng = self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google"
-        self._mtl_all_block_ranges = []
-
-        self.txt_mtl_all_list.config(state="normal")
-        try:
-            self.txt_mtl_all_list.delete("1.0", tk.END)
-            if not doc or not doc.boxes:
-                msg = "Open a story document to translate." if not doc else "Story document has 0 dialogue boxes."
-                self.txt_mtl_all_list.insert("1.0", msg, ("mtl_status_empty",))
-                self._mtl_all_selected_uid = None
-                self._load_mtl_all_scratchpad()
-                return
-
-            valid_uids = [_get_box_uid(b) for b in doc.boxes]
-            if self._mtl_all_selected_uid not in valid_uids:
-                active_idx = max(0, min(getattr(self, "current_box_idx", 0), len(doc.boxes) - 1))
-                self._mtl_all_selected_uid = valid_uids[active_idx]
-
-            status_meta = {
-                "ready": ("✓", "mtl_status_ready"),
-                "translating": ("⏳", "mtl_status_translating"),
-                "error": ("⚠", "mtl_status_error"),
-                "locked": ("🔒", "mtl_status_locked"),
-                "empty": ("-", "mtl_status_empty"),
-            }
-
-            for idx, box in enumerate(doc.boxes):
-                b_uid = valid_uids[idx]
-                ctx = self._mtl_all_ctx_key(b_uid, eng)
-                src_text = box.clean_text
-                src_hash = _hash_mtl_source(src_text)
-
-                if self.is_box_locked(idx):
-                    st_key = "locked"
-                elif ctx in self._mtl_all_statuses:
-                    st_key = self._mtl_all_statuses[ctx]
-                elif ctx in self._mtl_all_results or (eng, src_hash) in self._mtl_drawer_cache:
-                    st_key = "ready"
-                else:
-                    st_key = "empty"
-
-                icon, st_tag = status_meta.get(st_key, ("-", "mtl_status_empty"))
-                start_line = int(self.txt_mtl_all_list.index("end-1c").split(".")[0])
-
-                speaker = box.speaker or "(Narration)"
-                self.txt_mtl_all_list.insert(tk.END, f"{icon} ", (st_tag,))
-                hdr_tags = ("mtl_block_header", "mtl_block_selected") if b_uid == self._mtl_all_selected_uid else ("mtl_block_header",)
-                self.txt_mtl_all_list.insert(tk.END, f"Box #{idx + 1} — {speaker}\n", hdr_tags)
-
-                # Full multi-line JP source (no single-line truncation)
-                self.txt_mtl_all_list.insert(tk.END, (src_text if src_text else "(Empty)") + "\n", ("mtl_block_src",))
-
-                tr_val = self._mtl_all_results.get(ctx)
-                if tr_val is None and st_key == "ready":
-                    tr_val = self._mtl_drawer_cache.get((eng, src_hash))
-                if tr_val:
-                    self.txt_mtl_all_list.insert(tk.END, f"→ {tr_val}\n", ("mtl_block_tr",))
-                elif st_key == "error":
-                    err_msg = self._mtl_all_errors.get(ctx, "Translation failed")
-                    self.txt_mtl_all_list.insert(tk.END, f"⚠ {err_msg}\n", ("mtl_status_error",))
-
-                end_line = int(self.txt_mtl_all_list.index("end-1c").split(".")[0]) - 1
-                self._mtl_all_block_ranges.append((start_line, max(start_line, end_line), b_uid))
-                self.txt_mtl_all_list.insert(tk.END, "\n")
-
-            if preserve_scroll:
-                self.txt_mtl_all_list.yview_moveto(y_frac)
-        finally:
-            self.txt_mtl_all_list.config(state="disabled")
-
-        self._load_mtl_all_scratchpad()
-
-    def _dispatch_mtl_all_box(self, box_idx: int, box: Box, eng: str, bypass_cache: bool = False) -> bool:
-        """Dispatch translate_async for a single box in All Script mode, returning True if worker started."""
-        b_uid = _get_box_uid(box)
-        ctx = self._mtl_all_ctx_key(b_uid, eng)
-        orig_text = box.clean_text
-
-        if self.is_box_locked(box_idx):
-            self._mtl_all_statuses[ctx] = "locked"
-            return False
-        if self._is_mtl_empty_or_punct(orig_text):
-            self._mtl_all_statuses[ctx] = "empty"
-            return False
-
-        src_hash = _hash_mtl_source(orig_text)
-        if not bypass_cache and (eng, src_hash) in self._mtl_drawer_cache:
-            self._mtl_drawer_cache.move_to_end((eng, src_hash))
-            self._mtl_all_results[ctx] = self._mtl_drawer_cache[(eng, src_hash)]
-            self._mtl_all_statuses[ctx] = "ready"
-            return False
-
-        self._mtl_all_statuses[ctx] = "translating"
-        self._mtl_drawer_req_seq += 1
-        req_seq = self._mtl_drawer_req_seq
-        self._mtl_all_req_seqs[(b_uid, eng)] = req_seq
-
-        cfg = MTLConfig.from_dict(self.mtl_config.to_dict())
-        cfg.active_engine = eng
-        cfg.protect_tags = True
-
-        req_meta = (
-            str(self.current_file_path or ""),
-            id(self.current_doc),
-            b_uid,
-            src_hash,
-            req_seq,
-            eng,
-            "all_script",
-        )
-        self._mtl_single_pending += 1
-        translate_async(
-            orig_text,
-            cfg,
-            out_queue=self._mtl_drawer_queue,
-            metadata=req_meta,
-            xuat_cache=getattr(self, "xuat_entries", None),
-        )
-        if self._mtl_drawer_poll_id is None and self.winfo_exists():
-            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
-        return True
-
-    def _on_mtl_all_script_refresh_selected(self) -> None:
-        """Refresh the currently selected box in All Script mode (bypasses session cache)."""
-        doc = getattr(self, "current_doc", None)
-        if not doc or not doc.boxes:
-            self.show_toast("Open a story document to translate.")
-            return
-        found = self._find_box_index_by_uid(getattr(self, "_mtl_all_selected_uid", None))
-        if found is None:
-            self.show_toast("Select a box in the list to refresh.")
-            return
-        b_idx, box = found
-        if self.is_box_locked(b_idx):
-            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
-            return
-        eng = self.var_mtl_all_engine.get()
-        self._dispatch_mtl_all_box(b_idx, box, eng, bypass_cache=True)
-        self._refresh_mtl_all_script_view(preserve_scroll=True)
-
-    def _on_mtl_all_script_apply_selected(self) -> bool:
-        """Apply scratchpad text to the selected box by box.uid (enforces lock, preserves whitespace)."""
-        self._flush_quick_edit_session(sync_from_widget=False)
-        self._flush_mtl_all_scratchpad()
-        doc = getattr(self, "current_doc", None)
-        if not doc or not doc.boxes:
-            self.show_toast("Open a story document first.")
-            return False
-        found = self._find_box_index_by_uid(getattr(self, "_mtl_all_selected_uid", None))
-        if found is None:
-            self.show_toast("Select a box before applying translation.")
-            return False
-        b_idx, old_box = found
-        if self.is_box_locked(b_idx):
-            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
-            return False
-
-        new_text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
-        old_sp = old_box.speaker
-        old_tx = old_box.clean_text
-        box_uid = _get_box_uid(old_box)
-        old_segs = [s.text for s in old_box.segs]
-
-        try:
-            doc.inject_box(b_idx, old_sp, new_text)
-        except Exception as exc:
-            self.logger.exception(f"All Script Apply Selected failed for box {b_idx}:", exc)
-            self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
-            return False
-
-        new_segs = [s.text for s in doc.boxes[b_idx].segs]
-        self.undo_journal.record(
-            BoxEditDelta(
-                box_index=b_idx,
-                old_speaker=old_sp,
-                new_speaker=old_sp,
-                old_text=old_tx,
-                new_text=new_text,
-                file_path=str(self.current_file_path) if self.current_file_path else "",
-                box_uid=box_uid,
-                source="mtl",
-                old_seg_texts=old_segs,
-                new_seg_texts=new_segs,
-            )
-        )
-        self._modified_boxes.add(b_idx)
-        self._mark_document_dirty(self.current_file_path)
-        self._dirty_state_changed()
-        self._update_views()
-        self.show_toast(f"✓ Applied translation to Box {b_idx + 1}")
-        return True
+# misora.py PART 15/19 | ORIG L19951-L21436/25845 | SHA:fa13ca30b83a
+# SYMS: L19951:MisoraApp._on_mtl_all_script_translate_all, L20144:MisoraApp._on_mtl_all_script_apply_all, L20223:MisoraApp.on_translate_current_box, L20271:MisoraApp._poll_mtl_queue, L20380:MisoraApp.on_batch_translate, L20387:MisoraApp.on_copy_ai_prompt, L20419:MisoraApp._show_paste_preview_and_apply, L20767:MisoraApp.on_paste_cross_box, L20781:MisoraApp.on_import_script, L20824:MisoraApp._get_xuat_index_roots, L20833:MisoraApp._refresh_xuat_index_async, L20892:MisoraApp._poll_xuat_index_queue, L20948:MisoraApp._get_or_build_xuat_index, L20959:MisoraApp.on_import_from_xuat, L20984:MisoraApp._get_xuat_archive_dir, L20991:MisoraApp._on_toggle_xuat_safety_backup, L21021:MisoraApp._on_xuat_cleanup_settings_dialog, L21036:MisoraApp._close_existing_xuat_cleanup_dialog, L21082:MisoraApp.on_clean_archive_xuat, L21112:MisoraApp.on_export_script, L21156:MisoraApp._get_word_wrap_params, L21162:MisoraApp.apply_auto_word_wrap, L21300:MisoraApp.on_open_auto_word_wrap, L21310:MisoraApp.on_clear_dialogue_skeleton, L21372:MisoraApp.on_register_unity3d_association
 
     def _on_mtl_all_script_translate_all(self) -> None:
         """Batch-translate all unlocked, non-empty boxes using bounded workers + finite pending backpressure (BUG-02)."""
@@ -1003,25 +489,48 @@
 
         # Route @@! metadata-only payloads to Box 0 (AGENTS.md Rule 20 D4)
         if not result.blocks and not result.metadata.is_empty():
+            self._commit_widget_edit()
             old_meta = self.current_doc.get_metadata()
-            self.undo_journal.begin_batch("Paste Metadata (Box 0)")
+            saved_records = copy.deepcopy(self.current_doc.records)
+            saved_removed = set(self.current_doc.removed_records)
+            self.undo_journal.begin_batch("Paste Metadata (Box 0)", file_path=self.current_file_path)
+            with self.undo_journal._lock:
+                batch_start_len = len(self.undo_journal._batch.deltas) if self.undo_journal._batch else 0
             try:
                 self.current_doc.set_metadata(
                     title=result.metadata.title,
                     subtitle=result.metadata.subtitle,
                     summary=result.metadata.summary,
                 )
+                post_meta = self.current_doc.get_metadata()
+                if post_meta == old_meta:
+                    self.current_doc.records = saved_records
+                    self.current_doc.removed_records = saved_removed
+                    self.current_doc._rebuild_boxes()
+                    self.show_toast("Metadata unchanged")
+                    return False
                 self.undo_journal.record(
                     MetadataDelta(
                         file_path=str(self.current_file_path or ""),
                         old_title=old_meta.get("title", ""),
                         old_subtitle=old_meta.get("subtitle", ""),
                         old_summary=old_meta.get("summary", ""),
-                        new_title=result.metadata.title or "",
-                        new_subtitle=result.metadata.subtitle or "",
-                        new_summary=result.metadata.summary or "",
+                        new_title=post_meta.get("title", ""),
+                        new_subtitle=post_meta.get("subtitle", ""),
+                        new_summary=post_meta.get("summary", ""),
                     )
                 )
+            except Exception as ex:
+                self.current_doc.records = saved_records
+                self.current_doc.removed_records = saved_removed
+                self.current_doc._rebuild_boxes()
+                with self.undo_journal._lock:
+                    if self.undo_journal._batch is not None:
+                        del self.undo_journal._batch.deltas[batch_start_len:]
+                self.logger.exception("Failed applying metadata paste:", ex)
+                self.set_status(f"Failed applying metadata paste: {ex}", is_error=True)
+                messagebox.showerror("Paste Failed", f"Failed to apply metadata:\n{ex}")
+                return False
             finally:
                 self.undo_journal.end_batch()
             self._mark_document_dirty(self.current_file_path)
@@ -1053,7 +562,11 @@
                 return False
             targets = [(start_idx + k, result.blocks[k]) for k in range(count)]
 
-        apply_speakers = any(bool(b.speaker.strip()) for _, b in targets)
+        apply_speakers = any(
+            bool(b.speaker.strip())
+            or (result.format == "csif" and b.is_narration and bool(b.raw_header))
+            for _, b in targets
+        )
         apply_meta = not result.metadata.is_empty()
         wrap_enabled = bool(auto_word_wrap)
 
@@ -1134,73 +647,167 @@
             else:
                 effective_targets = [(start_idx + k, wrapped_blocks[k]) for k in range(count)]
 
-        self.undo_journal.begin_batch(f"Apply Script ({source_label})")
+        old_meta = self.current_doc.get_metadata()
+        pre_box_count = len(self.current_doc.boxes)
+        saved_records = copy.deepcopy(self.current_doc.records)
+        saved_removed = set(self.current_doc.removed_records)
+        saved_locked_uids = set(getattr(self, "_locked_box_uids", set()))
+        saved_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
+        saved_box_idx = self.current_box_idx
+        saved_is_box0 = getattr(self, "is_box0_active", False)
+        new_box_idx = saved_box_idx
+
+        target_snapshots = []
+        for b_idx, new_blk in effective_targets:
+            if b_idx in locked_set:
+                skipped_locked += 1
+                continue
+            old_box = self.current_doc.boxes[b_idx]
+            old_uid = _get_box_uid(old_box)
+            old_seg_texts = [game_to_xuat(s.text) for s in old_box.segs] if len(old_box.segs) > 1 else None
+            if wrap_enabled and self._measure_dialogue_metrics(new_blk.text)["has_line_overflow"]:
+                still_over_3 += 1
+            target_snapshots.append(
+                (b_idx, old_uid, old_box.speaker, old_box.clean_text, old_seg_texts, len(old_box.segs), new_blk)
+            )
+
+        self.undo_journal.begin_batch(f"Apply Script ({source_label})", file_path=self.current_file_path)
+        with self.undo_journal._lock:
+            batch_start_len = len(self.undo_journal._batch.deltas) if self.undo_journal._batch else 0
+        applied_count = 0
+        meta_applied = False
+        has_changes = False
         try:
-            # Apply metadata if requested and present
-            if apply_meta and not effective_result.metadata.is_empty():
-                old_meta = self.current_doc.get_metadata()
-                self.current_doc.set_metadata(
-                    title=effective_result.metadata.title,
-                    subtitle=effective_result.metadata.subtitle,
-                    summary=effective_result.metadata.summary,
-                )
-                self.undo_journal.record(
-                    MetadataDelta(
-                        file_path=str(self.current_file_path or ""),
-                        old_title=old_meta.get("title", ""),
-                        old_subtitle=old_meta.get("subtitle", ""),
-                        old_summary=old_meta.get("summary", ""),
-                        new_title=effective_result.metadata.title or "",
-                        new_subtitle=effective_result.metadata.subtitle or "",
-                        new_summary=effective_result.metadata.summary or "",
-                    )
-                )
-
-            # Record box-level deltas in undo journal
-            for b_idx, new_blk in effective_targets:
-                if b_idx in locked_set:
-                    skipped_locked += 1
-                    continue
-                old_box = self.current_doc.boxes[b_idx]
-                new_sp = new_blk.speaker if (apply_speakers and new_blk.speaker) else old_box.speaker
-                old_uid = old_box.segs[0].record.uid if old_box.segs and old_box.segs[0].record else old_box.uid
-                old_segs = [s.text for s in old_box.segs] if len(old_box.segs) > 1 else None
-                new_segs = [new_blk.text] if len(old_box.segs) > 1 else None
-                if wrap_enabled and self._measure_dialogue_metrics(new_blk.text)["has_line_overflow"]:
-                    still_over_3 += 1
-                self.undo_journal.record(
-                    BoxEditDelta(
-                        box_index=b_idx,
-                        old_speaker=old_box.speaker,
-                        new_speaker=new_sp,
-                        old_text=old_box.clean_text,
-                        new_text=new_blk.text,
-                        file_path=str(self.current_file_path or ""),
-                        box_uid=old_uid,
-                        old_seg_texts=old_segs,
-                        new_seg_texts=new_segs,
-                        source="paste_script",
-                    )
-                )
-
             applied_count = apply_to_document(
                 self.current_doc,
                 effective_result,
                 mode="replace",
+                overflow="ignore",
                 start_box_index=start_idx if not effective_result.is_sparse else 0,
                 apply_speakers=apply_speakers,
                 apply_metadata=apply_meta,
                 locked_indices=locked_set,
             )
-            for b_idx, _ in effective_targets:
-                if b_idx not in locked_set:
-                    self._modified_boxes.add(b_idx)
+
+            post_meta = self.current_doc.get_metadata()
+            meta_applied = bool(apply_meta and not effective_result.metadata.is_empty() and post_meta != old_meta)
+
+            resolved_targets = []
+            merged = (len(self.current_doc.boxes) != pre_box_count)
+            for b_idx, old_uid, old_sp, old_tx, old_seg_texts, orig_seg_count, _new_blk in target_snapshots:
+                updated_idx = None
+                updated_box = None
+                if old_uid is not None:
+                    for cur_i, cur_b in enumerate(self.current_doc.boxes):
+                        if _get_box_uid(cur_b) == old_uid:
+                            updated_idx = cur_i
+                            updated_box = cur_b
+                            break
+                if updated_box is None and not merged and 0 <= b_idx < len(self.current_doc.boxes):
+                    updated_idx = b_idx
+                    updated_box = self.current_doc.boxes[b_idx]
+                if updated_box is None or len(updated_box.segs) != orig_seg_count:
+                    merged = True
+                    break
+                resolved_targets.append((updated_idx, old_uid, old_sp, old_tx, old_seg_texts, updated_box))
+
+            pending_deltas: List[Any] = []
+            mutated_box_uids: List[Tuple[int, Optional[int]]] = []
+            if merged:
+                new_box_idx = max(0, min(saved_box_idx, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
+                pending_deltas.append(
+                    DocumentRecordsDelta(
+                        file_path=str(self.current_file_path or ""),
+                        old_records=saved_records,
+                        new_records=copy.deepcopy(self.current_doc.records),
+                        old_removed_records=saved_removed,
+                        new_removed_records=set(self.current_doc.removed_records),
+                        old_box_idx=saved_box_idx,
+                        new_box_idx=new_box_idx,
+                        old_is_box0=saved_is_box0,
+                        new_is_box0=saved_is_box0,
+                        old_locked_uids=saved_locked_uids,
+                        new_locked_uids=set(getattr(self, "_locked_box_uids", saved_locked_uids)),
+                        old_jp_by_uid=saved_jp_by_uid,
+                        new_jp_by_uid=dict(getattr(self, "_original_jp_by_uid", saved_jp_by_uid)),
+                    )
+                )
+                for _b_idx, old_uid, _osp, _otx, _osegs, _osc, _nblk in target_snapshots:
+                    if old_uid is None:
+                        continue
+                    for cur_i, cur_b in enumerate(self.current_doc.boxes):
+                        if any(getattr(s.record, "uid", None) == old_uid for s in cur_b.segs):
+                            mutated_box_uids.append((cur_i, _get_box_uid(cur_b)))
+                            break
+            else:
+                if meta_applied:
+                    pending_deltas.append(
+                        MetadataDelta(
+                            file_path=str(self.current_file_path or ""),
+                            old_title=old_meta.get("title", ""),
+                            old_subtitle=old_meta.get("subtitle", ""),
+                            old_summary=old_meta.get("summary", ""),
+                            new_title=post_meta.get("title", ""),
+                            new_subtitle=post_meta.get("subtitle", ""),
+                            new_summary=post_meta.get("summary", ""),
+                        )
+                    )
+                for updated_idx, old_uid, old_sp, old_tx, old_seg_texts, updated_box in resolved_targets:
+                    new_sp = updated_box.speaker
+                    new_tx = updated_box.clean_text
+                    new_seg_texts = [game_to_xuat(s.text) for s in updated_box.segs] if len(updated_box.segs) > 1 else None
+                    if new_sp == old_sp and new_tx == old_tx and new_seg_texts == old_seg_texts:
+                        continue
+                    pending_deltas.append(
+                        BoxEditDelta(
+                            box_index=updated_idx,
+                            old_speaker=old_sp,
+                            new_speaker=new_sp,
+                            old_text=old_tx,
+                            new_text=new_tx,
+                            file_path=str(self.current_file_path or ""),
+                            box_uid=old_uid,
+                            old_seg_texts=old_seg_texts,
+                            new_seg_texts=new_seg_texts,
+                            source="paste_script",
+                        )
+                    )
+                    mutated_box_uids.append((updated_idx, _get_box_uid(updated_box)))
+
+            for d_obj in pending_deltas:
+                self.undo_journal.record(d_obj)
+
+            has_changes = bool(pending_deltas)
+            if mutated_box_uids:
+                if not hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids = set()
+                for m_idx, m_uid in mutated_box_uids:
+                    self._modified_boxes.add(m_idx)
+                    if m_uid is not None:
+                        self._modified_box_uids.add(m_uid)
+            if merged:
+                self.current_box_idx = new_box_idx
+                if hasattr(self, "_resync_box_indices_from_uids"):
+                    self._resync_box_indices_from_uids()
+        except Exception as ex:
+            self.current_doc.records = saved_records
+            self.current_doc.removed_records = saved_removed
+            self.current_doc._rebuild_boxes()
+            with self.undo_journal._lock:
+                if self.undo_journal._batch is not None:
+                    del self.undo_journal._batch.deltas[batch_start_len:]
+            self.logger.exception("Failed applying script paste:", ex)
+            self.set_status(f"Failed applying script paste: {ex}", is_error=True)
+            messagebox.showerror("Paste Failed", f"Failed to apply script:\n{ex}")
+            return False
         finally:
             self.undo_journal.end_batch()
 
-        self._mark_document_dirty(self.current_file_path)
-        self._dirty_state_changed()
-        self._update_views()
+        if applied_count > 0 or meta_applied:
+            if has_changes:
+                self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
         msg = f"✓ Applied script across {applied_count} boxes"
         if skipped_locked > 0:
             msg += f" ({skipped_locked} locked boxes preserved)"
@@ -1478,4 +1085,405 @@
         dlg = XuatCleanupSettingsDialog(self)
         self._xuat_cleanup_settings_dialog = dlg
         return dlg
+
+    def _close_existing_xuat_cleanup_dialog(self) -> bool:
+        """Close any existing _xuat_cleanup_dialog safely; clear reference only when destroyed (MAP-019)."""
+        existing = getattr(self, "_xuat_cleanup_dialog", None)
+        if existing is None:
+            return True
+        still_exists = False
+        try:
+            still_exists = bool(existing.winfo_exists())
+        except tk.TclError:
+            still_exists = False
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("XUAT Cleanup", f"Failed checking XUAT cleanup dialog state: {exc}")
+            return False
+
+        if still_exists:
+            try:
+                if hasattr(existing, "_on_close"):
+                    existing._on_close(interactive=False)
+                else:
+                    existing.destroy()
+            except tk.TclError as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning("XUAT Cleanup", f"TclError closing XUAT cleanup dialog: {exc}")
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.error("XUAT Cleanup", f"Failed closing existing XUAT cleanup dialog: {exc}")
+                return False
+
+            try:
+                still_exists = bool(existing.winfo_exists())
+            except tk.TclError:
+                still_exists = False
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning("XUAT Cleanup", f"Failed verifying XUAT cleanup dialog teardown: {exc}")
+                return False
+
+        if still_exists:
+            if getattr(self, "logger", None):
+                self.logger.warning("XUAT Cleanup", "Existing XUAT cleanup dialog remains alive after close; keeping reference.")
+            return False
+
+        self._xuat_cleanup_dialog = None
+        return True
+
+    def on_clean_archive_xuat(self, xuat_index: Optional[XuatIndex] = None) -> Optional["XuatCleanupDialog"]:
+        """Open XUAT Translation Archiving dialog asynchronously against the active story (Tools -> XUAT Translation Archiving...)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
+            return None
+
+        if not self._close_existing_xuat_cleanup_dialog():
+            existing = getattr(self, "_xuat_cleanup_dialog", None)
+            if existing is not None:
+                try:
+                    if existing.winfo_exists():
+                        existing.lift()
+                        existing.focus_force()
+                except tk.TclError:
+                    pass
+            return existing
+
+        fps = dict(getattr(xuat_index, "file_fingerprints", {}) or {}) if xuat_index is not None else {}
+        dlg = XuatCleanupDialog(
+            self,
+            xuat_index=xuat_index,
+            doc=self.current_doc,
+            applied_records=(),
+            source_fingerprints=fps,
+            mode="manual",
+            xuat_roots=self._get_xuat_index_roots() if xuat_index is None else None,
+        )
+        self._xuat_cleanup_dialog = dlg
+        return dlg
+
+    def on_export_script(self, file_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
+        """Export active story in CSIF format to a file (Ctrl+Shift+E)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
+            return None
+
+        if not file_path:
+            init_name = f"{self.current_file_path.stem}.csif.txt" if self.current_file_path else "story_export.csif.txt"
+            file_types = [
+                ("CSIF Text File (*.txt)", "*.txt"),
+                ("CSIF Script (*.csif)", "*.csif"),
+                ("All Files (*.*)", "*.*"),
+            ]
+            selected = filedialog.asksaveasfilename(
+                title="Export Script (CSIF)",
+                defaultextension=".txt",
+                initialfile=init_name,
+                filetypes=file_types,
+                parent=self,
+            )
+            if not selected:
+                return None
+            target_path = Path(selected)
+        else:
+            target_path = Path(file_path)
+
+        self._commit_widget_edit()
+        try:
+            csif_text = serialize(self.current_doc, scope="all", include_metadata="auto")
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            write_atomic_encoded(target_path, csif_text, encoding="utf-8", newline="\n")
+        except Exception as exc:
+            self.logger.exception("Failed to export script:", exc)
+            messagebox.showerror("Export Failed", f"Could not write export file:\n{exc}", parent=self)
+            return None
+
+        box_count = len(self.current_doc.boxes)
+        self.show_toast(f"✓ Exported {box_count} boxes to {target_path.name}")
+        self.lbl_status.config(text=f"Exported script to {target_path}")
+        return target_path
+
+    # Universal alias for cross-box script pasting
+    on_apply_translation_clipboard = on_paste_cross_box
+
+    def _get_word_wrap_params(self) -> Tuple[Callable[[str], int], int]:
+        """Return (measure_fn, constant_54d_safe_width) calibrated to Nunito Bold 54d."""
+        f = self._get_dialogue_measure_font()
+        safe_w = self._get_54d_reference_safe_w()
+        return f.measure, safe_w
+
+    def apply_auto_word_wrap(
+        self,
+        scope: str = "all",
+        reflow_existing_breaks: bool = False,
+    ) -> Dict[str, int]:
+        """Apply lossless pixel-calibrated Auto Word Wrap across selected dialogue scope in ONE Undo batch."""
+        stats = {"wrapped": 0, "skipped_locked": 0, "still_over_3": 0, "total_targets": 0}
+        doc = self.current_doc
+        if not doc or not doc.boxes:
+            self.show_toast("No story document loaded")
+            return stats
+
+        self._commit_widget_edit()
+        self._flush_quick_edit_session()
+        total = len(doc.boxes)
+        if scope == "current":
+            if getattr(self, "is_box0_active", False):
+                self.show_toast("Box 0 metadata cannot be word-wrapped.")
+                return stats
+            targets = [self.current_box_idx] if 0 <= self.current_box_idx < total else []
+        elif scope == "selected":
+            targets = sorted(i for i in getattr(self, "_selected_boxes", set()) if 0 <= i < total)
+        else:
+            targets = list(range(total))
+
+        stats["total_targets"] = len(targets)
+        if not targets:
+            self.show_toast("No dialogue boxes selected for Auto Word Wrap.")
+            return stats
+
+        measure_fn, safe_w = self._get_word_wrap_params()
+        wrapped_count = 0
+        skipped_locked = 0
+        still_over_3 = 0
+
+        self.undo_journal.begin_batch("Auto Word Wrap")
+        try:
+            for b_idx in targets:
+                if not (0 <= b_idx < len(doc.boxes)):
+                    continue
+                if self.is_box_locked(b_idx):
+                    skipped_locked += 1
+                    continue
+
+                box = doc.boxes[b_idx]
+                b_uid = _get_box_uid(box)
+                old_sp = box.speaker
+                old_tx = box.clean_text
+
+                if len(box.segs) > 1:
+                    old_segs = [game_to_xuat(s.text) for s in box.segs]
+                    new_segs = [
+                        wrap_text(
+                            seg_tx,
+                            measure_fn,
+                            safe_w,
+                            reflow_existing_breaks=reflow_existing_breaks,
+                        ).wrapped_text
+                        if seg_tx
+                        else ""
+                        for seg_tx in old_segs
+                    ]
+                    if new_segs != old_segs:
+                        joined_tx = "".join(new_segs)
+                        doc.inject_box(b_idx, old_sp, joined_tx, seg_texts=new_segs)
+                        refreshed_box = doc.boxes[b_idx]
+                        committed_tx = refreshed_box.clean_text
+                        committed_new_segs = [game_to_xuat(s.text) for s in refreshed_box.segs]
+                        self.undo_journal.record(
+                            BoxEditDelta(
+                                box_index=b_idx,
+                                old_speaker=old_sp,
+                                new_speaker=old_sp,
+                                old_text=old_tx,
+                                new_text=committed_tx,
+                                file_path=str(self.current_file_path or ""),
+                                box_uid=b_uid,
+                                source="word_wrap",
+                                old_seg_texts=old_segs,
+                                new_seg_texts=committed_new_segs,
+                            )
+                        )
+                        self._modified_boxes.add(b_idx)
+                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
+                            self._modified_box_uids.add(b_uid)
+                        wrapped_count += 1
+                else:
+                    res = wrap_text(
+                        old_tx,
+                        measure_fn,
+                        safe_w,
+                        reflow_existing_breaks=reflow_existing_breaks,
+                    )
+                    if res.changed:
+                        doc.inject_box(b_idx, old_sp, res.wrapped_text)
+                        refreshed_box = doc.boxes[b_idx]
+                        committed_tx = refreshed_box.clean_text
+                        self.undo_journal.record(
+                            BoxEditDelta(
+                                box_index=b_idx,
+                                old_speaker=old_sp,
+                                new_speaker=old_sp,
+                                old_text=old_tx,
+                                new_text=committed_tx,
+                                file_path=str(self.current_file_path or ""),
+                                box_uid=b_uid,
+                                source="word_wrap",
+                                old_seg_texts=None,
+                                new_seg_texts=None,
+                            )
+                        )
+                        self._modified_boxes.add(b_idx)
+                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
+                            self._modified_box_uids.add(b_uid)
+                        wrapped_count += 1
+
+                if self._measure_dialogue_metrics(doc.boxes[b_idx].clean_text)["has_line_overflow"]:
+                    still_over_3 += 1
+        finally:
+            self.undo_journal.end_batch()
+
+        if wrapped_count > 0:
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+            self._update_char_overflow_indicator()
+
+        summary = f"Wrapped {wrapped_count} | Skipped {skipped_locked} locked | {still_over_3} still >3 lines"
+        self.show_toast(summary)
+        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+            self.lbl_status.config(text=summary)
+        return {
+            "wrapped": wrapped_count,
+            "skipped_locked": skipped_locked,
+            "still_over_3": still_over_3,
+            "total_targets": len(targets),
+        }
+
+    def on_open_auto_word_wrap(self) -> Optional["AutoWordWrapDialog"]:
+        """Open the Auto Word Wrap dialog (Tools -> Auto Word Wrap...)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
+            return None
+        self._commit_widget_edit()
+        dlg = AutoWordWrapDialog(self)
+        self._auto_word_wrap_dialog = dlg
+        return dlg
+
+    def on_clear_dialogue_skeleton(self) -> None:
+        """Clear all dialogue text across all boxes, keeping speaker names and skeleton intact."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        total = len(self.current_doc.boxes)
+        ans = messagebox.askyesno(
+            "Clear Dialogue Skeleton",
+            f"Clear all dialogue text across all {total} boxes?\n\n"
+            "This preserves speaker names, tags, and box timing while resetting dialogue to blank for a fresh translation pass.\n\n"
+            "This operation can be undone via Ctrl+Z."
+        )
+        if not ans:
+            return
+
+        cleared_count = 0
+        preserved_count = 0
+        self._flush_quick_edit_session()
+        self.undo_journal.begin_batch("Clear Dialogue Skeleton")
+        try:
+            for i, box in enumerate(self.current_doc.boxes):
+                if self.is_box_locked(i):
+                    preserved_count += 1
+                    continue
+                if box.clean_text:
+                    old_sp = box.speaker
+                    old_tx = box.clean_text
+                    box_uid = box.uid
+                    try:
+                        self.current_doc.inject_box(i, old_sp, "")
+                    except Exception as e:
+                        self.logger.exception(f"Failed to clear box {i}:", e)
+                        continue
+
+                    self.undo_journal.record(
+                        BoxEditDelta(
+                            box_index=i,
+                            old_speaker=old_sp,
+                            new_speaker=old_sp,
+                            old_text=old_tx,
+                            new_text="",
+                            file_path=str(self.current_file_path) if self.current_file_path else "",
+                            box_uid=box_uid,
+                            source="clear",
+                        )
+                    )
+                    self._modified_boxes.add(i)
+                    cleared_count += 1
+        finally:
+            self.undo_journal.end_batch()
+
+        if cleared_count > 0:
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+
+        msg = f"Cleared dialogue skeleton for {cleared_count} boxes"
+        if preserved_count > 0:
+            msg += f" (preserved {preserved_count} locked)"
+        self.show_toast(f"✓ {msg}")
+        self.lbl_status.config(text=f"{msg}.")
+
+    def on_register_unity3d_association(self) -> None:
+        """Register or verify .unity3d file association for current Windows user (#8)."""
+        bat_path = SCRIPT_DIR / "misora.bat"
+        if not bat_path.exists():
+            messagebox.showerror("Association Error", f"Cannot find {bat_path}")
+            return
+
+        cmd_str = f'"{bat_path}" "%1"'
+        try:
+            already_registered = False
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as key:
+                    val, _ = winreg.QueryValueEx(key, "")
+                    if val == "Misora.Unity3dBundle":
+                        already_registered = True
+            except OSError:
+                pass
+
+            if already_registered:
+                ans = messagebox.askyesno(
+                    ".unity3d File Association",
+                    ".unity3d files are currently associated with Misora.\n\nDo you want to unregister (remove) this association?"
+                )
+                if ans:
+                    try:
+                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command")
+                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open")
+                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell")
+                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle")
+                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d")
+                        self.show_toast("✓ Removed .unity3d file association")
+                        messagebox.showinfo("Success", ".unity3d association removed successfully.")
+                    except Exception as exc:
+                        self.logger.exception("Failed to remove .unity3d association:", exc)
+                        messagebox.showerror("Error", f"Failed to remove association:\n{exc}")
+                return
+
+            ans = messagebox.askyesno(
+                "Register .unity3d File Association",
+                f"Associate .unity3d story files with Misora for the current user?\n\nTarget launcher:\n{bat_path}\n\nThis does not require Administrator privileges."
+            )
+            if not ans:
+                return
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as k1:
+                winreg.SetValueEx(k1, "", 0, winreg.REG_SZ, "Misora.Unity3dBundle")
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle") as k2:
+                winreg.SetValueEx(k2, "", 0, winreg.REG_SZ, "Unity3D Story Bundle (Misora)")
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command") as k3:
+                winreg.SetValueEx(k3, "", 0, winreg.REG_SZ, cmd_str)
+
+            try:
+                ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, 0, 0)
+            except Exception:
+                pass
+
+            self.logger.info("Config", "Registered .unity3d file association for HKCU")
+            self.show_toast("✓ Registered .unity3d file association")
+            messagebox.showinfo("Success", ".unity3d story bundles are now associated with Misora!")
+        except Exception as exc:
+            self.logger.exception("Failed to register .unity3d association:", exc)
+            messagebox.showerror("Registration Failed", f"Could not write registry keys:\n{exc}")
 

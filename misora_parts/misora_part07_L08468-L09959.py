@@ -1,5 +1,5 @@
-# misora.py PART 07/18 | ORIG L8402-L9895/24804 | SHA:dcc7cb5b91ed
-# SYMS: L8402:MisoraApp._build_glossary_tab, L8477:MisoraApp._open_side_drawer, L8489:MisoraApp._close_side_drawer, L8500:MisoraApp._toggle_side_drawer, L8506:MisoraApp._switch_side_drawer_tab, L8534:MisoraApp._on_font_pref_changed, L8563:MisoraApp._on_custom_font_selected, L8573:MisoraApp._refresh_custom_fonts, L8586:MisoraApp._open_fonts_folder, L8598:MisoraApp._adjust_dialogue_font_size, L8606:MisoraApp._pick_theme_color, L8623:MisoraApp._commit_theme_hex, L8645:MisoraApp._apply_theme_preset, L8668:MisoraApp._reset_customization_defaults, L8692:MisoraApp._filter_glossary, L8707:MisoraApp._render_glossary_list, L8731:MisoraApp._on_glossary_click, L8740:MisoraApp._on_glossary_double_click, L8745:MisoraApp._insert_selected_glossary_tag, L8760:MisoraApp._insert_text_wrapper, L8824:MisoraApp.on_insert_ruby, L8968:MisoraApp._highlight_ngui_tags, L9001:MisoraApp._sync_gd_scroll_bounds, L9014:MisoraApp._on_gd_scrollbar, L9021:MisoraApp._on_gd_mousewheel, L9043:MisoraApp._auto_resize_dialogue_box, L9052:MisoraApp._on_toggle_continuous_view, L9111:MisoraApp._build_status_bar, L9153:MisoraApp._get_active_text_widget, L9175:MisoraApp._get_card_text_widget, L9191:MisoraApp._install_shortcuts_bindtag, L9200:MisoraApp._on_misora_shortcut, L9326:MisoraApp._show_csif_paste_chooser, L9467:MisoraApp._handle_editor_csif_paste, L9485:MisoraApp._bind_shortcuts, L9546:MisoraApp._toggle_continuous_shortcut, L9550:MisoraApp._on_ctrl_h, L9555:MisoraApp._on_ctrl_f, L9560:MisoraApp._on_ctrl_shift_f, L9568:MisoraApp._flush_active_widget, L9614:MisoraApp._norm_meta_path_key, L9624:MisoraApp.open_file, L9871:MisoraApp._update_empty_state_visibility
+# misora.py PART 07/19 | ORIG L8468-L9959/25845 | SHA:fa13ca30b83a
+# SYMS: L8468:MisoraApp._build_glossary_tab, L8543:MisoraApp._open_side_drawer, L8555:MisoraApp._close_side_drawer, L8566:MisoraApp._toggle_side_drawer, L8572:MisoraApp._switch_side_drawer_tab, L8600:MisoraApp._on_font_pref_changed, L8629:MisoraApp._on_custom_font_selected, L8639:MisoraApp._refresh_custom_fonts, L8652:MisoraApp._open_fonts_folder, L8664:MisoraApp._adjust_dialogue_font_size, L8672:MisoraApp._pick_theme_color, L8689:MisoraApp._commit_theme_hex, L8711:MisoraApp._apply_theme_preset, L8734:MisoraApp._reset_customization_defaults, L8758:MisoraApp._filter_glossary, L8773:MisoraApp._render_glossary_list, L8797:MisoraApp._on_glossary_click, L8806:MisoraApp._on_glossary_double_click, L8811:MisoraApp._insert_selected_glossary_tag, L8826:MisoraApp._insert_text_wrapper, L8890:MisoraApp.on_insert_ruby, L9034:MisoraApp._highlight_ngui_tags, L9067:MisoraApp._sync_gd_scroll_bounds, L9080:MisoraApp._on_gd_scrollbar, L9087:MisoraApp._on_gd_mousewheel, L9109:MisoraApp._auto_resize_dialogue_box, L9118:MisoraApp._on_toggle_continuous_view, L9177:MisoraApp._build_status_bar, L9219:MisoraApp._get_active_text_widget, L9241:MisoraApp._get_card_text_widget, L9257:MisoraApp._install_shortcuts_bindtag, L9266:MisoraApp._on_misora_shortcut, L9392:MisoraApp._show_csif_paste_chooser, L9533:MisoraApp._handle_editor_csif_paste, L9551:MisoraApp._bind_shortcuts, L9612:MisoraApp._toggle_continuous_shortcut, L9616:MisoraApp._on_ctrl_h, L9621:MisoraApp._on_ctrl_f, L9626:MisoraApp._on_ctrl_shift_f, L9634:MisoraApp._flush_active_widget, L9680:MisoraApp._norm_meta_path_key, L9690:MisoraApp.open_file
 
     def _build_glossary_tab(self, parent: tk.Frame) -> None:
         """Populate interactive NGUI Glossary & Syntax Reference panel."""
@@ -1221,23 +1221,28 @@
         try:
             return os.path.normcase(os.path.normpath(str(Path(fp).resolve())))
         except Exception:
-            return os.path.normcase(os.path.normpath(str(fp)))
+            return os.path.normcase(os.path.abspath(str(fp)))
 
-    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> None:
+    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
         """Open and display a .unity3d bundle or plain-text script file."""
         file_path = Path(file_path).resolve()
         if not file_path.is_file():
             self.logger.error("File I/O", f"Cannot find file: {file_path}")
             messagebox.showerror("File Error", f"Cannot find file: {file_path}")
-            return
+            return False
 
         staged = None
         ext = file_path.suffix.lower()
 
         # Cache-hit switches do not need a disk load, but still flush the old
         # editor context after staging/target resolution succeeds.
-        if not reload_from_disk and file_path in self.open_documents:
-            entry = self.open_documents[file_path]
+        cache_k = (
+            self._find_open_doc_key(file_path)
+            if hasattr(self, "_find_open_doc_key")
+            else (file_path if file_path in self.open_documents else None)
+        )
+        if not reload_from_disk and cache_k is not None and cache_k in self.open_documents:
+            entry = self.open_documents[cache_k]
             staged = {
                 "kind": "cache",
                 "entry": entry,
@@ -1279,7 +1284,7 @@
             except Exception as e:
                 self.logger.exception(f"Failed to open bundle '{file_path.name}':", e)
                 messagebox.showerror("Bundle Load Error", f"Failed to open '{file_path.name}':\n{e}")
-                return
+                return False
         else:
             try:
                 decoded = read_text_file_strictly(file_path)
@@ -1334,12 +1339,12 @@
             except Exception as e:
                 self.logger.exception(f"Failed to read '{file_path.name}':", e)
                 messagebox.showerror("File Load Error", f"Failed to read '{file_path.name}':\n{e}")
-                return
+                return False
 
         # Flush the previous context only after the target is ready. Resolve
         # the actual editor widget explicitly; focus must not decide this switch.
         if not self._flush_active_widget():
-            return
+            return False
 
         self._save_active_document_state()
         self._exit_raw_edit_mode(refresh=False)
@@ -1393,18 +1398,50 @@
                 staged_cache["modified_box_uids"] = set()
                 staged_cache["original_jp_by_uid"] = dict(self._original_jp_by_uid)
 
+        if staged["kind"] != "cache":
+            # Dispose prior UnityPy environment and prune prior caches BEFORE registering new JP keys (MAP-028 / MAP-029)
+            prior_k = (
+                self._find_open_doc_key(file_path)
+                if hasattr(self, "_find_open_doc_key")
+                else (file_path if file_path in self.open_documents else None)
+            )
+            if reload_from_disk and prior_k is not None and prior_k in self.open_documents:
+                prior_entry = self.open_documents.pop(prior_k)
+                if isinstance(prior_entry, dict):
+                    prior_doc = prior_entry.get("doc")
+                    prior_jp_uids = (
+                        list(prior_entry.get("original_jp_by_uid", {}).keys())
+                        if isinstance(prior_entry.get("original_jp_by_uid"), dict)
+                        else ()
+                    )
+                    if hasattr(self, "_prune_document_caches"):
+                        self._prune_document_caches(prior_k, prior_doc, extra_uids=prior_jp_uids)
+                    if prior_entry.get("env"):
+                        dispose_unity_env(prior_entry["env"])
+                    prior_entry.clear()
+
         if doc is not None and doc.boxes:
             self.current_box_idx = max(0, min(self.current_box_idx, len(doc.boxes) - 1))
             self._locked_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
             self._modified_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
             self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(doc.boxes)}
-            for b in doc.boxes:
-                b_uid = _get_box_uid(b)
-                if b_uid is not None:
-                    if b_uid not in self._original_jp_by_uid:
-                        self._original_jp_by_uid[b_uid] = b.clean_text
-                    if hasattr(self, "sync_manager"):
-                        self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
+            if staged["kind"] == "cache":
+                # Never backfill missing UIDs from b.clean_text on cache-hit tab switch (MAP-029)
+                if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    for b in doc.boxes:
+                        b_uid = _get_box_uid(b)
+                        if b_uid is not None and b_uid in self._original_jp_by_uid:
+                            jp_txt = self._original_jp_by_uid[b_uid]
+                            if jp_txt:
+                                self.sync_manager.register_jp_key(b_uid, jp_txt)
+            else:
+                for b in doc.boxes:
+                    b_uid = _get_box_uid(b)
+                    if b_uid is not None:
+                        if b_uid not in self._original_jp_by_uid:
+                            self._original_jp_by_uid[b_uid] = b.clean_text
+                        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                            self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
         else:
             self.current_box_idx = 0
             self._locked_boxes = set()
@@ -1425,21 +1462,6 @@
             entry = staged["entry"]
             self.is_dirty = bool(entry.get("dirty", False))
         else:
-            # Dispose prior UnityPy environment and clear prior entry on reload (BUG-34 / BUG-03)
-            if reload_from_disk and file_path in self.open_documents:
-                prior_entry = self.open_documents.get(file_path)
-                if isinstance(prior_entry, dict):
-                    prior_doc = prior_entry.get("doc")
-                    prior_jp_uids = (
-                        prior_entry.get("original_jp_by_uid", {}).keys()
-                        if isinstance(prior_entry.get("original_jp_by_uid"), dict)
-                        else ()
-                    )
-                    if hasattr(self, "_prune_document_caches"):
-                        self._prune_document_caches(file_path, prior_doc, extra_uids=prior_jp_uids)
-                    if prior_entry.get("env"):
-                        dispose_unity_env(prior_entry["env"])
-                    prior_entry.clear()
             self.open_documents[file_path] = staged["cache"]
             # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
             meta_key = self._norm_meta_path_key(file_path)
@@ -1469,29 +1491,5 @@
             self.logger.info("File I/O", f"Opened v2 script '{file_path}' (boxes={len(doc.boxes)})")
         elif staged["kind"] == "text":
             self.logger.info("File I/O", f"Opened plain text file '{file_path}' ({len(plain_text)} chars)")
-
-    def _update_empty_state_visibility(self) -> None:
-        """Show centered empty-state frame when 0 documents are open; pack only active view when >=1."""
-        has_docs = bool(self.open_documents) or bool(self.current_doc) or bool(self.current_file_path)
-        if not has_docs:
-            if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_manager() == "pack":
-                self.gd_scroll_wrap.pack_forget()
-            if hasattr(self, "continuous_wrap") and self.continuous_wrap.winfo_manager() == "pack":
-                self.continuous_wrap.pack_forget()
-            if hasattr(self, "empty_state_frame") and self.empty_state_frame.winfo_manager() != "pack":
-                self.empty_state_frame.pack(fill="both", expand=True, padx=4, pady=(0, 4))
-        else:
-            if hasattr(self, "empty_state_frame") and self.empty_state_frame.winfo_manager() == "pack":
-                self.empty_state_frame.pack_forget()
-            is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-            if is_cont:
-                if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_manager() == "pack":
-                    self.gd_scroll_wrap.pack_forget()
-                if hasattr(self, "continuous_wrap") and self.continuous_wrap.winfo_manager() != "pack":
-                    self.continuous_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
-            else:
-                if hasattr(self, "continuous_wrap") and self.continuous_wrap.winfo_manager() == "pack":
-                    self.continuous_wrap.pack_forget()
-                if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_manager() != "pack":
-                    self.gd_scroll_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+        return True
 

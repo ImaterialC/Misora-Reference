@@ -1,5 +1,5 @@
-# misora.py PART 05/18 | ORIG L5347-L6919/24804 | SHA:dcc7cb5b91ed
-# SYMS: L5347:MisoraApp._build_main_panels
+# misora.py PART 05/19 | ORIG L5413-L6985/25845 | SHA:fa13ca30b83a
+# SYMS: L5413:MisoraApp._build_main_panels
 
     def _build_main_panels(self) -> None:
         t = self.theme

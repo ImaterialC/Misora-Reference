@@ -1,4 +1,4 @@
-# misora.py PART 01/18 | ORIG L1-L1498/24804 | SHA:dcc7cb5b91ed
+# misora.py PART 01/19 | ORIG L1-L1498/25845 | SHA:fa13ca30b83a
 # SYMS: L159:def _put_queue_cancellable, L181:def _get_app_version, L204:def _get_work_area, L265:class ToolTip, L268:ToolTip.__init__, L282:ToolTip.set_text, L292:ToolTip.on_enter, L301:ToolTip.on_leave, L305:ToolTip.on_destroy, L309:ToolTip.cancel_timer, L317:ToolTip.widget_exists, L323:ToolTip.show_tip, L378:ToolTip.hide_tip, L389:def create_tooltip, L640:def wcag_relative_luminance, L655:def wcag_contrast_ratio, L663:def best_contrast_fg, L676:def _ensure_wcag_fg, L690:def _wcag_muted_fg, L711:def init_process_dpi_awareness, L736:def sanitize_window_geometry, L764:class NguiColorPickerPopup, L772:NguiColorPickerPopup.__init__, L831:NguiColorPickerPopup._build_ui, L1045:NguiColorPickerPopup._select_stop, L1055:NguiColorPickerPopup._render_hue_bar, L1088:NguiColorPickerPopup._render_sv_map, L1126:NguiColorPickerPopup._render_gradient_preview, L1164:NguiColorPickerPopup._sync_ui_from_hsv, L1202:NguiColorPickerPopup._on_sv_drag, L1209:NguiColorPickerPopup._on_hue_drag, L1215:NguiColorPickerPopup._set_color_hex, L1229:NguiColorPickerPopup._on_hex_entry_commit, L1238:NguiColorPickerPopup._toggle_eyedropper, L1257:NguiColorPickerPopup._poll_eyedropper, L1319:NguiColorPickerPopup._stop_eyedropper, L1336:NguiColorPickerPopup._commit_single_color, L1342:NguiColorPickerPopup._commit_gradient_color, L1349:NguiColorPickerPopup._on_escape, L1355:NguiColorPickerPopup._on_close, L1371:def safe_grab_release, L1381:class ProjectDiffDialog, L1384:ProjectDiffDialog.__init__
 
 #!/usr/bin/env python3
@@ -91,7 +91,7 @@ try:
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         game_to_xuat, WrapResult, wrap_text,
     )
-    from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, norm_search, unescape_arg as _ast_unescape_arg
+    from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from misora.core.xuat_index import _is_excluded_xuat_file
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 except ImportError:
@@ -130,7 +130,7 @@ except ImportError:
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         game_to_xuat, WrapResult, wrap_text,
     )
-    from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, norm_search, unescape_arg as _ast_unescape_arg
+    from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.xuat_index import _is_excluded_xuat_file
     from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 

@@ -1,3 +1,39 @@
+saya punya ide, karena kalian punya akses github penuh saya akan rubah cara kerja saya untuk sementara.
+
+Antigravity menawarkan cuma model Gemini Hydrogen.
+tapi dalam web saya punya akses Neon (pro), GPT 6 atau GPT 6 mini (meski free, tapi kemampuan reasonnya di atas hidrogen)
+dan juga dari claude, untuk claude karena saya tidak punya langganan, dan token gratis sangat kecil, tolong beri masukan tugas apa yang ringan yang bisa diberikan untuknya.
+saya punya banyak akun, tapi tugas dia sangat terbatas karena token yang sangat kecil dan continuitas nya adalah per 4 jam.
+
+sejuh yang saya tahu, Qwen bisa baca seluruh repo tapi tidak ada pilihan plugin yang artinya dia tidak bisa melakukan pr. tapi mungkin bisa meng evaluasi pr (mungkin)
+
+
+
+temuan baru dan wajib segera!!
+dicoba pada 1.4.15.11
+01. select all secara default termasuk meta data, tidak ada alasan untuk mengecualikan, karena ini dari sudut pandang UX.
+02. paste bukan di project merusak meta data.
+reproduksinya adalah sebagai Berikut:
+-Copy all box include box 0, 
+-paste di website atau notepad
+-pindah project file, copy all termasuk box 0
+-paste di website/notepad (misora inactive), 
+box dari project sebelumnya tercopy ke project sekarang
+03. warning before click doing the job replace all.
+fungsi yang sekarang adalah memberikan warning setelah menscan seluruh target pencarian,
+user yang polos dengan setingan whole project di bepinex akan mengalami freeze sampai menunggu instruksi replace.
+berikan warning tambahan jika dia akanmen scan seluruh project/seluruh folder/opened file
+mungkin secara UX lebih baik warning sebeum scan juga diberikan pilihan 4 scope apa saja yang mau discan.
+04. berarti ada 1 scope lagi, yaitu 1 file yang dibuka, jadi replace cuma di file yang dikerjakan
+05. sulit untuk di reproduksi!
+saat mau men save tiba tiba ada pop up mengatakan information tentang terjemahan xuat yang memiliki karakter sedikit, ini benar benar tidak nyambung!
+06. rubah istilah apply menjadi inject untuk end to end .unity3d (ctrl+shift+s)
+07. berikan pilihan inject seluruh project (seluruh opened file) jangan lupa beru warning dan informasi file apa saja yang akan di inject, dan skiped untuk yang tidak dirty
+08. ubah istilah, project yang dimaksud adalah opened file dan segala dirty dan terjemahannya
+beberapa masih memakai "project" yang dimaksud adalah seluruh terjemahan Priconne Re-TL,
+seluruh terjemahan Priconne Re:TL menggunakan istilah "Game" (tolong diskusikan untuk opsi lain)
+
+
 ================================================================================
 MISORA: STORY EDITOR — PETA MASTER TEMUAN, STATUS, SESI PERBAIKAN & BIG FEATURES
 ================================================================================
@@ -666,6 +702,28 @@ LANGKAH EKSEKUSI SEGERA:
      aktivasi skema versi 1.4.15.x.
 ================================================================================
 
-```
 
 Kalau Anda sudah selesai menjalankan **`DOCS-02` Rev 1.5** di Antigravity dan meng-commit/push kedua repo, kabari saya SHA baru Editor-nya — saya langsung siapkan prompt `/plan` read-only untuk **Sesi 1 (`v1.4.15.1`)**!
+
+
+
+PART 5 — SUMMARY OF TOTAL PLANNED SESSIONS
+================================================================================
+
+1. Current Reconciliation Document (DOCS-02 @ 1.4.15) :  1 session (ALREADY CLEARED)
+2. Wave 0 Stabilization (Test & Teardown, 1.4.15.1-3) :  3 sessions
+3. Wave 1 Stabilization (Data Safety, 1.4.15.4-11)    :  8 sessions (or 9 if Session 11 is split)
+4. Wave 2 Stabilization (UI & Lifecycle, 1.4.15.12-14):  3 sessions
+5. Wave 3 Stabilization (Selective Dead Code, Optional):  1 session (1.4.15.15)
+------------------------------------------------------------------------------
+STABILIZATION PHASE SUBTOTAL (UNTIL APPLICATION IS SOLID): 15 to 16 sessions (+ DOCS-02)
+
+6. Big Features Phase (T-10, T-08/09, T-05/06, T-07,
+T-11/13, T-12, T-14; excluding DEF-10)            :  8 to 10 sessions
+------------------------------------------------------------------------------
+OVERALL ESTIMATED TOTAL (STABILIZATION + FEATURES)   : 24 to 27 sessions (plus DEF-10)
+
+IMMEDIATE EXECUTION STEPS:
+1. Execute the "Proceed" command for DOCS-02 (Rev 1.5 + Safeguards S-1/S-2) in Antigravity. 
+2. Verify the output gate verbatim -> commit & push to both repositories (Editor & Reference). 3. Begin Session 1 (v1.4.15.1) with /plan read-only for Wave 0 Test Hygiene &
+activation of the version 1.4.15.x schema.

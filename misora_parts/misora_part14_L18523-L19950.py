@@ -1,541 +1,5 @@
-# misora.py PART 13/18 | ORIG L17121-L18570/24804 | SHA:dcc7cb5b91ed
-# SYMS: L17121:MisoraApp.save_project, L17180:MisoraApp.on_open_project, L17191:MisoraApp.open_project, L17332:MisoraApp._on_results_right_click, L17350:MisoraApp._on_opened_files_right_click, L17359:MisoraApp._show_file_context_menu, L17413:MisoraApp._open_containing_folder, L17423:MisoraApp._launch_editor_on_file, L17439:MisoraApp._choose_app_and_open, L17445:MisoraApp._copy_to_clipboard, L17450:MisoraApp._sync_external_editor_menu, L17460:MisoraApp.on_set_external_editor, L17471:MisoraApp.on_clear_external_editor, L17479:MisoraApp.on_launch_datamine, L17549:MisoraApp.on_select_datamine_exe, L17565:MisoraApp.on_open_datamine_folder, L17574:MisoraApp.on_open_backups_folder, L17578:MisoraApp.on_open_project_folder, L17591:MisoraApp.on_open_bepinex_folder, L17595:MisoraApp.on_open_program_folder, L17598:MisoraApp.on_open_xuat_text_folder, L17628:MisoraApp.on_open_redirected_resources_folder, L17650:MisoraApp.on_open_selected_search_folder, L17657:MisoraApp.on_open_paths_dialog, L17864:MisoraApp._toggle_side_drawer_pin, L17874:MisoraApp.on_open_mtl_settings, L17878:MisoraApp.on_open_ai_prompt_settings, L17882:MisoraApp.on_open_translator_assistant, L17903:MisoraApp._build_mtl_tab, L17995:MisoraApp._build_mtl_all_script_pane, L18146:MisoraApp._apply_mtl_all_script_theme_tags, L18169:MisoraApp._set_mtl_drawer_mode, L18213:MisoraApp._set_mtl_drawer_engine_enabled, L18222:MisoraApp._on_mtl_drawer_engine_toggled, L18229:MisoraApp._rebuild_mtl_drawer_cards, L18376:MisoraApp._on_mtl_globe_open, L18396:MisoraApp._get_mtl_drawer_active_box, L18405:MisoraApp._refresh_mtl_drawer_box, L18463:MisoraApp._mtl_drawer_cache_put, L18470:MisoraApp._on_mtl_drawer_refresh_all, L18510:MisoraApp._on_mtl_drawer_refresh_engine, L18514:MisoraApp._dispatch_mtl_drawer_engine
-
-    def save_project(self, workspace_path: Union[str, Path]) -> bool:
-        """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
-        if not self._flush_active_widget():
-            return False
-        self._save_active_document_state()
-        self._exit_raw_edit_mode(refresh=False)
-        if hasattr(self, "_cancel_mtl_all_batch"):
-            self._cancel_mtl_all_batch()
-
-        ws_path = Path(workspace_path).resolve()
-        ws_dir = ws_path.parent
-
-        file_entries: List[WorkspaceFileEntry] = []
-        for raw_p, entry in self.open_documents.items():
-            p = Path(raw_p).resolve()
-            rel = safe_relpath(p, ws_dir)
-            doc = entry.get("doc") if isinstance(entry, dict) else None
-            locked_uids = set(entry.get("locked_box_uids", set())) if isinstance(entry, dict) else set()
-            orig_jp_by_uid = dict(entry.get("original_jp_by_uid", {})) if isinstance(entry, dict) else {}
-            stable_pairs = get_document_stable_locks(doc, locked_uids, orig_jp_by_uid)
-            locked_keys = [LockedKeyEntry(box_ordinal=o, jp_sha256=h) for o, h in stable_pairs]
-            file_entries.append(WorkspaceFileEntry(rel_path=rel, abs_path=str(p), locked_keys=locked_keys))
-
-        active_file_str: Optional[str] = None
-        if self.current_file_path is not None:
-            cur_p = Path(self.current_file_path).resolve()
-            rel_active = safe_relpath(cur_p, ws_dir)
-            active_file_str = rel_active if rel_active else str(cur_p)
-
-        view_mode = "continuous" if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() else "dialogue"
-        search_scope = self.scope_var.get() if hasattr(self, "scope_var") else "project"
-
-        session = WorkspaceSession(
-            files=file_entries,
-            active_file=active_file_str,
-            active_box_idx=int(getattr(self, "current_box_idx", 0)),
-            is_box0_active=bool(getattr(self, "is_box0_active", False)),
-            view_mode=view_mode,
-            search_scope=search_scope,
-        )
-        try:
-            save_workspace(ws_path, session)
-        except Exception as exc:
-            self.logger.exception(f"Failed to save project '{ws_path.name}':", exc)
-            messagebox.showerror("Save Project Error", f"Could not save project '{ws_path.name}':\n{exc}", parent=self)
-            return False
-
-        self._current_project_path = ws_path
-        self.lbl_status.config(
-            text=(
-                f"Saved project '{ws_path.name}' ({len(file_entries)} file(s)) — "
-                "story edits are not yet written to bundle/XUAT (Ctrl+Shift+S to save file)."
-            )
-        )
-        self.show_toast(
-            "Project (.misora) saved — story edits are not yet written to bundle/XUAT (use Ctrl+Shift+S to save file)."
-        )
-        return True
-
-    def on_open_project(self) -> None:
-        """Prompt for a .misora file and open the workspace session."""
-        init_dir = str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
-        target = filedialog.askopenfilename(
-            initialdir=init_dir,
-            title="Open Misora Project",
-            filetypes=[("Misora Project", f"*{MISORA_WORKSPACE_EXT}"), ("All Files", "*.*")],
-        )
-        if target:
-            self.open_project(Path(target))
-
-    def open_project(self, workspace_path: Union[str, Path]) -> bool:
-        """Open a .misora v1 workspace session with U-B18 diff dialog and stable lock matching."""
-        ws_path = Path(workspace_path).resolve()
-        ws_dir = ws_path.parent
-        try:
-            session = load_workspace(ws_path)
-        except (WorkspaceError, UnicodeDecodeError, OSError) as exc:
-            self.logger.error("Workspace", f"Failed to load '{ws_path}': {exc}")
-            messagebox.showerror("Open Project Error", f"Could not open project '{ws_path.name}':\n{exc}", parent=self)
-            return False
-
-        resolved_entries: List[Tuple[WorkspaceFileEntry, Optional[Path]]] = []
-        missing_labels: List[str] = []
-        for entry in session.files:
-            resolved = resolve_workspace_file_path(ws_dir, entry.rel_path, entry.abs_path)
-            resolved_entries.append((entry, resolved))
-            if resolved is None:
-                missing_labels.append(entry.rel_path or entry.abs_path)
-
-        target_paths = [resolved for _, resolved in resolved_entries if resolved is not None]
-
-        # Safeguard 3: Flush active widget & save active state BEFORE computing diff
-        if self.open_documents:
-            if not self._flush_active_widget():
-                return False
-            self._save_active_document_state()
-            diff_entries = compute_workspace_diff(
-                self.open_documents,
-                target_paths,
-                current_file_path=self.current_file_path,
-                current_is_dirty=getattr(self, "is_dirty", False),
-            )
-            dlg = ProjectDiffDialog(self, diff_entries, ws_path.name)
-            choice = getattr(dlg, "result", "cancel")
-            if choice == "cancel":
-                return False
-            if choice == "save":
-                for p in list(self.open_documents.keys()):
-                    info = self.open_documents.get(p, {})
-                    is_doc_dirty = (p == self.current_file_path and getattr(self, "is_dirty", False)) or bool(
-                        info.get("dirty", False) if isinstance(info, dict) else False
-                    )
-                    if is_doc_dirty and not self._save_document_entry(p):
-                        return False
-
-        self._close_all_documents_without_prompt()
-
-        unresolved_notices: List[str] = []
-        opened_entries: List[Tuple[WorkspaceFileEntry, Path]] = []
-        for entry, resolved in resolved_entries:
-            if resolved is None:
-                continue
-            try:
-                self.open_file(resolved, refresh_ui=False)
-            except Exception as exc:
-                self.logger.error("Workspace", f"Failed opening '{resolved}': {exc}")
-                missing_labels.append(str(resolved))
-                continue
-
-            doc_key = self._find_open_doc_key(resolved)
-            if doc_key is not None and doc_key in self.open_documents:
-                opened_entries.append((entry, doc_key))
-                doc_entry = self.open_documents[doc_key]
-                doc = doc_entry.get("doc")
-                orig_map = doc_entry.get("original_jp_by_uid", {})
-                stable_pairs = [(lk.box_ordinal, lk.jp_sha256) for lk in entry.locked_keys]
-                if stable_pairs:
-                    matched_uids, unresolved = restore_stable_locks(doc, stable_pairs, orig_map)
-                    doc_entry["locked_box_uids"] = set(matched_uids)
-                    if doc_key == self.current_file_path:
-                        self._locked_box_uids = set(matched_uids)
-                        self._resync_box_indices_from_uids()
-                    if unresolved:
-                        unresolved_notices.append(
-                            f"{doc_key.name}: {len(unresolved)} lock(s) unresolved"
-                        )
-
-        # Restore view_mode & search_scope (Safeguard 4)
-        if hasattr(self, "var_continuous_view"):
-            self.var_continuous_view.set(session.view_mode == "continuous")
-        if hasattr(self, "scope_var"):
-            self.scope_var.set(session.search_scope)
-
-        # Safeguard 3: All files missing grace -> restore empty state cleanly
-        if not opened_entries:
-            self._current_project_path = None
-            self._update_top_header_title()
-            self._sync_scope_widgets()
-            self._update_views()
-            self._refresh_opened_files_list()
-            self._dirty_state_changed()
-            self._sync_edit_menu_states()
-            if missing_labels:
-                msg = f"All {len(missing_labels)} file(s) referenced by '{ws_path.name}' were not found on disk."
-                self.logger.warning("Workspace", msg)
-                messagebox.showwarning("Missing Project Files", msg, parent=self)
-                self.lbl_status.config(text=msg)
-            return True
-
-        # Safeguard 1 & 2: Match active_file against rel_path & abs_path, then apply cursor AFTER activation
-        target_active = match_active_file(session.active_file, ws_dir, resolved_entries)
-        if target_active is None:
-            target_active = opened_entries[0][1]
-        self.open_file(target_active, refresh_ui=False)
-
-        if self.current_doc and self.current_doc.boxes:
-            self.current_box_idx = max(0, min(session.active_box_idx, len(self.current_doc.boxes) - 1))
-        else:
-            self.current_box_idx = 0
-        self.is_box0_active = bool(session.is_box0_active)
-
-        active_key = self._find_open_doc_key(target_active)
-        if active_key is not None and active_key in self.open_documents:
-            self._locked_box_uids = set(self.open_documents[active_key].get("locked_box_uids", set()))
-            self._resync_box_indices_from_uids()
-
-        # Safeguard 4: Sync view, header title, and scope UI controls together
-        self._update_top_header_title()
-        self._sync_scope_widgets()
-        self._update_views()
-        self._refresh_opened_files_list()
-        self._dirty_state_changed()
-        self._sync_edit_menu_states()
-
-        notices: List[str] = []
-        if missing_labels:
-            notices.append(f"Missing file(s) skipped ({len(missing_labels)}): " + ", ".join(missing_labels[:5]))
-        if unresolved_notices:
-            notices.append("Unresolved Translation Locks (not transferred): " + "; ".join(unresolved_notices))
-        if notices:
-            full_notice = "\n".join(notices)
-            self.logger.warning("Workspace", full_notice)
-            messagebox.showwarning("Project Open Notice", full_notice, parent=self)
-
-        self._current_project_path = ws_path
-        self.lbl_status.config(text=f"Opened project '{ws_path.name}' ({len(opened_entries)} file(s)).")
-        return True
-
-    # -------------------------------------------------------------------------
-    # Right-Click Context Menus & External Editor Launching (#4D)
-    # -------------------------------------------------------------------------
-    def _on_results_right_click(self, event: tk.Event) -> str:
-        """Right-click in search results shows file actions context menu."""
-        idx_str = self.txt_results.index(f"@{event.x},{event.y}")
-        line_no = int(idx_str.split(".")[0])
-        entry = self._result_line_map.get(line_no)
-        target_path: Optional[Path] = None
-        if entry:
-            kind, payload = entry
-            if kind == "header":
-                target_path = Path(payload)
-            elif kind == "item":
-                res_idx = int(payload)
-                if 0 <= res_idx < len(self.active_search_results):
-                    target_path = self.active_search_results[res_idx].file_path
-        if target_path and target_path.exists():
-            self._show_file_context_menu(event, target_path)
-        return "break"
-
-    def _on_opened_files_right_click(self, event: tk.Event) -> str:
-        """Right-click in opened files list shows file actions context menu."""
-        idx_str = self.txt_opened_files.index(f"@{event.x},{event.y}")
-        line_no = int(idx_str.split(".")[0])
-        fpath = getattr(self, "_opened_files_line_map", {}).get(line_no)
-        if fpath and fpath.exists():
-            self._show_file_context_menu(event, fpath)
-        return "break"
-
-    def _show_file_context_menu(self, event: tk.Event, target_path: Path) -> None:
-        """Show right-click context menu with Close, Close Others, Reveal in Explorer, etc."""
-        t = self.theme
-        panel_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        accent_fg = best_contrast_fg(t["misora_pink"])
-
-        menu = tk.Menu(self, tearoff=0, bg=t["bg_panel"], fg=panel_fg, activebackground=t["misora_pink"], activeforeground=accent_fg)
-
-        menu.add_command(label=f"Switch to '{target_path.name}'", command=lambda: self.open_file(target_path))
-        if target_path in self.open_documents:
-            menu.add_command(label="Close File", command=lambda: self.close_file(target_path))
-            menu.add_command(label="Close Others", command=lambda: self.close_others(target_path))
-            menu.add_command(label="Close All Unmodified", command=self.close_all_unmodified)
-            menu.add_command(label="Close All", command=self.close_all_files)
-            menu.add_separator()
-            doc_info = self.open_documents.get(target_path, {})
-            is_bundle_target = (
-                (isinstance(doc_info, dict) and bool(doc_info.get("is_bundle", False)))
-                or target_path.suffix.lower() == ".unity3d"
-            )
-            save_label = (
-                "Save & Patch Bundle (Ctrl+Shift+S)"
-                if is_bundle_target
-                else "Save File (Ctrl+Shift+S)"
-            )
-            save_cmd = (
-                self.on_save
-                if target_path == self.current_file_path
-                else (lambda p=target_path: self._save_document_entry(p))
-            )
-            menu.add_command(label=save_label, command=save_cmd)
-
-        menu.add_separator()
-        menu.add_command(label="Reveal in File Explorer", command=lambda: self._open_containing_folder(target_path))
-
-        open_with = tk.Menu(menu, tearoff=0, bg=t["bg_panel"], fg=panel_fg, activebackground=t["misora_pink"], activeforeground=accent_fg)
-        open_with.add_command(label="Notepad", command=lambda: self._launch_editor_on_file("notepad.exe", target_path))
-        if self.notepadpp_path and Path(self.notepadpp_path).exists():
-            open_with.add_command(label="Notepad++", command=lambda: self._launch_editor_on_file(str(self.notepadpp_path), target_path))
-        if self.external_editor_path and Path(self.external_editor_path).exists():
-            open_with.add_command(label=f"Custom: {Path(self.external_editor_path).stem}", command=lambda: self._launch_editor_on_file(str(self.external_editor_path), target_path))
-        open_with.add_separator()
-        open_with.add_command(label="Choose another app...", command=lambda: self._choose_app_and_open(target_path))
-        menu.add_cascade(label="Open With", menu=open_with)
-
-        menu.add_separator()
-        menu.add_command(label="Copy Full Path", command=lambda: self._copy_to_clipboard(str(target_path)))
-        menu.add_command(label="Copy File Name", command=lambda: self._copy_to_clipboard(target_path.name))
-
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
-
-    def _open_containing_folder(self, target_path: Path) -> None:
-        """Reveal file in Windows Explorer."""
-        try:
-            if target_path.exists():
-                subprocess.Popen(["explorer.exe", f"/select,{target_path}"])
-            else:
-                subprocess.Popen(["explorer.exe", str(target_path.parent)])
-        except Exception as e:
-            self.logger.error("File I/O", f"Failed to reveal in explorer: {e}")
-
-    def _launch_editor_on_file(self, exe: str, target_path: Path) -> None:
-        """Launch an external editor on target_path, warning if unsaved in Misora."""
-        if target_path == self.current_file_path and self.is_dirty:
-            warn = messagebox.askokcancel(
-                "Unsaved Changes",
-                f"'{target_path.name}' has unsaved changes in Misora.\nOpening in an external editor will show the version currently on disk.\nContinue?"
-            )
-            if not warn:
-                return
-        try:
-            subprocess.Popen([exe, str(target_path)], shell=False)
-            self.logger.info("External Tools", f"Opened {target_path.name} in {exe}")
-        except Exception as ex:
-            self.logger.exception(f"Failed to launch {exe}:", ex)
-            messagebox.showerror("Launch Error", f"Failed to launch external editor:\n{ex}")
-
-    def _choose_app_and_open(self, target_path: Path) -> None:
-        """One-time browse for application to open file."""
-        app = filedialog.askopenfilename(title="Choose Application to Open File", filetypes=[("Executables", "*.exe;*.bat;*.cmd"), ("All Files", "*.*")])
-        if app:
-            self._launch_editor_on_file(app, target_path)
-
-    def _copy_to_clipboard(self, text: str) -> None:
-        self.clipboard_clear()
-        self.clipboard_append(text)
-        self.lbl_status.config(text=f"Copied to clipboard: {text}")
-
-    def _sync_external_editor_menu(self) -> None:
-        if not hasattr(self, "_ext_editor_menu"):
-            return
-        self._ext_editor_menu.delete(0, "end")
-        self._ext_editor_menu.add_command(label="Set / Change Editor Program...", command=self.on_set_external_editor)
-        self._ext_editor_menu.add_command(label="Clear Editor Selection", command=self.on_clear_external_editor)
-        self._ext_editor_menu.add_separator()
-        cur_desc = f"Current: {self.external_editor_path.name}" if self.external_editor_path else "Current: (None - default)"
-        self._ext_editor_menu.add_command(label=cur_desc, state="disabled")
-
-    def on_set_external_editor(self) -> None:
-        f = filedialog.askopenfilename(
-            title="Select External Text Editor Executable",
-            filetypes=[("Executables", "*.exe;*.bat;*.cmd"), ("All Files", "*.*")]
-        )
-        if f:
-            self.external_editor_path = Path(f)
-            self._save_user_prefs(silent=True)
-            self.lbl_status.config(text=f"External editor set to: {self.external_editor_path.name}")
-            self.logger.info("External Tools", f"Configured external editor: {self.external_editor_path}")
-
-    def on_clear_external_editor(self) -> None:
-        self.external_editor_path = None
-        self._save_user_prefs(silent=True)
-        self.lbl_status.config(text="External editor selection cleared.")
-
-    # -------------------------------------------------------------------------
-    # Datamine Tool Launcher (#4C)
-    # -------------------------------------------------------------------------
-    def on_launch_datamine(self) -> None:
-        """Launch the external Datamine executable or Python script with confirmation."""
-        if not self.datamine_exe or not Path(self.datamine_exe).exists():
-            ans = messagebox.askyesno("Datamine Tool Not Set", "No datamine executable has been configured yet.\nWould you like to select one now?")
-            if ans:
-                self.on_select_datamine_exe()
-            return
-
-        exe_path = Path(self.datamine_exe)
-        if not self._datamine_confirm_skip:
-            dlg = tk.Toplevel(self)
-            dlg.title("Confirm Datamine Launch")
-            dlg.geometry("440x180")
-            dlg.transient(self)
-            dlg.grab_set()
-            dlg.resizable(False, False)
-            t = self.theme
-            dlg.configure(bg=t["bg_panel"])
-
-            confirmed = [False]
-            skip_var = tk.BooleanVar(master=dlg, value=False)
-
-            msg = f"Launch external datamine tool?\n\nProgram: {exe_path.name}\nPath: {exe_path}"
-            tk.Label(dlg, text=msg, bg=t["bg_panel"], fg=best_contrast_fg(t["bg_panel"]), justify="left", wraplength=400).pack(padx=16, pady=(16, 8), fill="x")
-
-            cb = tk.Checkbutton(dlg, text="Don't ask again this session", variable=skip_var, bg=t["bg_panel"], fg=best_contrast_fg(t["bg_panel"]), selectcolor=t["bg_dark"])
-            cb.pack(padx=16, pady=4, anchor="w")
-
-            btn_frame = tk.Frame(dlg, bg=t["bg_panel"])
-            btn_frame.pack(fill="x", padx=16, pady=(8, 12), side="bottom")
-
-            def _cancel(_e: Optional[tk.Event] = None) -> None:
-                safe_grab_release(dlg)
-                if dlg.winfo_exists():
-                    dlg.destroy()
-
-            def _ok() -> None:
-                confirmed[0] = True
-                if skip_var.get():
-                    self._datamine_confirm_skip = True
-                safe_grab_release(dlg)
-                if dlg.winfo_exists():
-                    dlg.destroy()
-
-            dlg.protocol("WM_DELETE_WINDOW", _cancel)
-            dlg.bind("<Escape>", _cancel)
-
-            btn_cancel = ttk.Button(btn_frame, text="Cancel", style="TButton", command=_cancel)
-            btn_cancel.pack(side="right", padx=4)
-            btn_ok = ttk.Button(btn_frame, text="Launch Tool", style="Pink.TButton", command=_ok)
-            btn_ok.pack(side="right", padx=4)
-            btn_cancel.focus_set()
-
-            self.wait_window(dlg)
-            if not confirmed[0]:
-                return
-
-        try:
-            cwd = str(exe_path.parent)
-            if exe_path.suffix.lower() == ".py":
-                cmd = [sys.executable, str(exe_path)]
-            else:
-                cmd = [str(exe_path)]
-            subprocess.Popen(cmd, cwd=cwd, shell=False)
-            self.logger.info("External Tools", f"Launched datamine tool: {exe_path}")
-            self.lbl_status.config(text=f"Launched datamine tool: {exe_path.name}")
-        except Exception as exc:
-            self.logger.exception("Failed to launch datamine tool:", exc)
-            messagebox.showerror("Datamine Launch Failed", f"Could not launch {exe_path.name}:\n{exc}")
-
-    def on_select_datamine_exe(self) -> None:
-        f = filedialog.askopenfilename(
-            title="Select Datamine Executable or Script",
-            filetypes=[
-                ("Executables & Scripts", "*.exe;*.py;*.bat;*.cmd"),
-                ("Applications", "*.exe"),
-                ("Python Scripts", "*.py"),
-                ("All Files", "*.*")
-            ]
-        )
-        if f:
-            self.datamine_exe = Path(f)
-            self._save_user_prefs(silent=True)
-            self.lbl_status.config(text=f"Datamine tool set to: {self.datamine_exe.name}")
-            self.logger.info("External Tools", f"Configured datamine executable: {self.datamine_exe}")
-
-    def on_open_datamine_folder(self) -> None:
-        if self.datamine_exe and Path(self.datamine_exe).exists():
-            subprocess.Popen(["explorer.exe", str(Path(self.datamine_exe).parent)])
-        else:
-            messagebox.showinfo("Datamine Folder", "No datamine executable is currently configured.")
-
-    # -------------------------------------------------------------------------
-    # Folders & Files Configuration Dialog (#4B)
-    # -------------------------------------------------------------------------
-    def on_open_backups_folder(self) -> None:
-        bak_dir = self._get_backup_dir()
-        subprocess.Popen(["explorer.exe", str(bak_dir)])
-
-    def on_open_project_folder(self) -> None:
-        """Open the Project Root / Mod Translation directory in Windows Explorer."""
-        p = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if not p or not Path(p).exists():
-            if getattr(self, "xuat_search_roots", None) and self.xuat_search_roots:
-                p = self.xuat_search_roots[0]
-        if p and Path(p).exists():
-            subprocess.Popen(["explorer.exe", str(p)])
-        else:
-            ans = messagebox.askyesno("Project Folder", "Project / Mod translation folder is not set. Configure it now?")
-            if ans:
-                self.on_open_paths_dialog()
-
-    def on_open_bepinex_folder(self) -> None:
-        """Backward-compatible alias for on_open_project_folder."""
-        self.on_open_project_folder()
-
-    def on_open_program_folder(self) -> None:
-        subprocess.Popen(["explorer.exe", str(SCRIPT_DIR)])
-
-    def on_open_xuat_text_folder(self) -> None:
-        """Open the Text translation directory in Windows Explorer (supports XUAT, MelonLoader, BepInEx)."""
-        p: Optional[Path] = None
-        proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if proj:
-            proj_path = Path(proj)
-            candidates = [
-                proj_path / "Text",
-                proj_path if proj_path.name.lower() == "text" else None,
-                proj_path / "Translation" / "en" / "Text",
-                proj_path / "UserData" / "Text",
-            ]
-            for cand in candidates:
-                if cand and cand.is_dir():
-                    p = cand
-                    break
-        if not p and getattr(self, "xuat_search_roots", None):
-            for r in self.xuat_search_roots:
-                if r.is_dir():
-                    if r.name.lower() == "text":
-                        p = r
-                        break
-                    if (r / "Text").is_dir():
-                        p = r / "Text"
-                        break
-        if p and p.exists():
-            subprocess.Popen(["explorer.exe", str(p)])
-        else:
-            messagebox.showinfo("Text Translation Folder", "Text translation folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...'.")
-
-    def on_open_redirected_resources_folder(self) -> None:
-        """Open the RedirectedResources directory in Windows Explorer (supports BepInEx, MelonLoader, custom)."""
-        p: Optional[Path] = None
-        proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if proj:
-            proj_path = Path(proj)
-            candidates = [
-                proj_path / "RedirectedResources",
-                proj_path.parent / "RedirectedResources",
-                proj_path / "Translation" / "en" / "RedirectedResources",
-                proj_path / "UserData" / "RedirectedResources",
-                proj_path / "Mods" / "RedirectedResources",
-            ]
-            for cand in candidates:
-                if cand.is_dir():
-                    p = cand
-                    break
-        if p and p.exists():
-            subprocess.Popen(["explorer.exe", str(p)])
-        else:
-            messagebox.showinfo("Redirected Resources Folder", "RedirectedResources folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...'.")
-
-    def on_open_selected_search_folder(self) -> None:
-        """Open the currently selected search folder in Windows Explorer."""
-        if getattr(self, "selected_search_folder", None) and Path(self.selected_search_folder).is_dir():
-            subprocess.Popen(["explorer.exe", str(self.selected_search_folder)])
-        else:
-            messagebox.showinfo("Search Folder", "No search folder is currently set. Choose one using the [...] button in the search bar or drag & drop a folder.")
+# misora.py PART 14/19 | ORIG L18523-L19950/25845 | SHA:fa13ca30b83a
+# SYMS: L18523:MisoraApp.on_open_paths_dialog, L18730:MisoraApp._toggle_side_drawer_pin, L18740:MisoraApp.on_open_mtl_settings, L18744:MisoraApp.on_open_ai_prompt_settings, L18748:MisoraApp.on_open_translator_assistant, L18769:MisoraApp._build_mtl_tab, L18861:MisoraApp._build_mtl_all_script_pane, L19012:MisoraApp._apply_mtl_all_script_theme_tags, L19035:MisoraApp._set_mtl_drawer_mode, L19079:MisoraApp._set_mtl_drawer_engine_enabled, L19088:MisoraApp._on_mtl_drawer_engine_toggled, L19095:MisoraApp._rebuild_mtl_drawer_cards, L19242:MisoraApp._on_mtl_globe_open, L19262:MisoraApp._get_mtl_drawer_active_box, L19271:MisoraApp._refresh_mtl_drawer_box, L19329:MisoraApp._mtl_drawer_cache_put, L19336:MisoraApp._on_mtl_drawer_refresh_all, L19376:MisoraApp._on_mtl_drawer_refresh_engine, L19380:MisoraApp._dispatch_mtl_drawer_engine, L19437:MisoraApp._poll_mtl_drawer_queue, L19540:MisoraApp._on_mtl_drawer_apply_engine, L19597:MisoraApp._is_mtl_empty_or_punct, L19607:MisoraApp._mtl_all_ctx_key, L19611:MisoraApp._find_box_index_by_uid, L19620:MisoraApp._flush_mtl_all_scratchpad, L19637:MisoraApp._load_mtl_all_scratchpad, L19680:MisoraApp._cancel_mtl_all_batch, L19719:MisoraApp._on_mtl_all_engine_changed, L19724:MisoraApp._on_mtl_all_list_click, L19746:MisoraApp._refresh_mtl_all_script_view, L19831:MisoraApp._dispatch_mtl_all_box, L19881:MisoraApp._on_mtl_all_script_refresh_selected, L19899:MisoraApp._on_mtl_all_script_apply_selected
 
     def on_open_paths_dialog(self) -> None:
         """Dialog to configure Backup Folder, Project/Mod Folder, Datamine Tool, External Editors, Config, and Debug Log."""
@@ -1450,4 +914,518 @@
         )
         if self._mtl_drawer_poll_id is None and self.winfo_exists():
             self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
+
+    def _poll_mtl_drawer_queue(self) -> None:
+        """Poll MTL drawer worker results on the Tk main thread (BUG-27, Rule 15)."""
+        self._mtl_drawer_poll_id = None
+        if not self.winfo_exists() or getattr(self, "_destroyed", False):
+            return
+
+        try:
+            while True:
+                msg = self._mtl_drawer_queue.get_nowait()
+                _meta = msg[1] if isinstance(msg, tuple) and len(msg) >= 2 and isinstance(msg[1], tuple) else None
+                _msg_mode = _meta[6] if _meta is not None and len(_meta) >= 7 else "dialogue"
+                is_batch = (_msg_mode == "all_script" and _meta is not None and len(_meta) >= 8)
+                if is_batch:
+                    _msg_bgen = _meta[7]
+                    if _msg_bgen in self._mtl_batch_pending:
+                        self._mtl_batch_pending[_msg_bgen] -= 1
+                        if self._mtl_batch_pending[_msg_bgen] <= 0:
+                            self._mtl_batch_pending.pop(_msg_bgen, None)
+                else:
+                    self._mtl_single_pending = max(0, self._mtl_single_pending - 1)
+                if not isinstance(msg, tuple) or len(msg) < 3:
+                    continue
+                kind, req_meta, payload = msg[0], msg[1], msg[2]
+                if not isinstance(req_meta, tuple) or len(req_meta) < 6:
+                    continue
+                file_p, doc_id, b_uid, src_hash, req_seq, eng = req_meta[:6]
+                mode_tag = req_meta[6] if len(req_meta) >= 7 else "dialogue"
+
+                # Stale identity guard: discard if document, path, openness, or batch generation changed (BUG-03 / BONUS-01)
+                if not self.current_doc or id(self.current_doc) != doc_id:
+                    continue
+                if str(self.current_file_path or "") != file_p:
+                    continue
+                if file_p and getattr(self, "open_documents", None):
+                    resolved_fp = Path(file_p).resolve()
+                    if resolved_fp not in self.open_documents:
+                        continue
+
+                if mode_tag == "all_script":
+                    batch_gen = req_meta[7] if len(req_meta) >= 8 else None
+                    if batch_gen is not None and batch_gen != getattr(self, "_mtl_all_batch_gen", 0):
+                        continue
+                    target_box = None
+                    for b in self.current_doc.boxes:
+                        if _get_box_uid(b) == b_uid:
+                            target_box = b
+                            break
+                    if target_box is None:
+                        continue
+                    if _hash_mtl_source(target_box.clean_text) != src_hash:
+                        continue
+                    if req_seq < self._mtl_all_req_seqs.get((b_uid, eng), 0):
+                        continue
+
+                    ctx_key = (file_p, doc_id, b_uid, eng)
+                    if kind == "success":
+                        self._mtl_drawer_cache_put(eng, src_hash, payload)
+                        self._mtl_all_results[ctx_key] = payload
+                        self._mtl_all_statuses[ctx_key] = "ready"
+                        self._mtl_all_errors.pop(ctx_key, None)
+                        if (
+                            b_uid == getattr(self, "_mtl_all_selected_uid", None)
+                            and hasattr(self, "var_mtl_all_engine")
+                            and self.var_mtl_all_engine.get() == eng
+                        ):
+                            self._load_mtl_all_scratchpad(force_text=payload)
+                    elif kind == "error":
+                        self._mtl_all_statuses[ctx_key] = "error"
+                        self._mtl_all_errors[ctx_key] = str(payload)
+                    if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+                        self._refresh_mtl_all_script_view(preserve_scroll=True)
+                    continue
+
+                active = self._get_mtl_drawer_active_box()
+                if active is None:
+                    continue
+                _b_idx, curr_box = active
+                if _get_box_uid(curr_box) != b_uid:
+                    continue
+                if _hash_mtl_source(curr_box.clean_text) != src_hash:
+                    continue
+                if req_seq < self._mtl_drawer_latest_seq.get(eng, 0):
+                    continue
+
+                card = self._mtl_drawer_cards.get(eng)
+                if kind == "success":
+                    self._mtl_drawer_cache_put(eng, src_hash, payload)
+                    if card:
+                        if card["scratchpad"].winfo_exists():
+                            card["scratchpad"].delete("1.0", tk.END)
+                            card["scratchpad"].insert("1.0", payload)
+                            card["scratchpad"].edit_reset()
+                        if card["lbl_status"].winfo_exists():
+                            card["lbl_status"].config(text="✓ Ready")
+                elif kind == "error":
+                    if card and card["lbl_status"].winfo_exists():
+                        card["lbl_status"].config(text=f"Error: {str(payload)[:40]}")
+        except queue.Empty:
+            pass
+
+        if (self._mtl_single_pending > 0 or any(self._mtl_batch_pending.values()) or not self._mtl_drawer_queue.empty()) and self.winfo_exists() and not getattr(self, "_destroyed", False):
+            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
+
+    def _on_mtl_drawer_apply_engine(self, engine_name: str) -> bool:
+        """Apply a card's scratchpad text to the active box (enforces lock, preserves whitespace)."""
+        self._flush_quick_edit_session(sync_from_widget=False)
+        active = self._get_mtl_drawer_active_box()
+        if active is None:
+            self.show_toast("Select a dialogue box before applying translation.")
+            return False
+        b_idx, old_box = active
+
+        if self.is_box_locked(b_idx):
+            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+                self.lbl_status.config(text=f"Box {b_idx + 1} is locked against translation.")
+            return False
+
+        card = self._mtl_drawer_cards.get(engine_name)
+        if not card or not card["scratchpad"].winfo_exists():
+            return False
+
+        new_text = card["scratchpad"].get("1.0", "end-1c")
+        old_sp = old_box.speaker
+        old_tx = old_box.clean_text
+        box_uid = _get_box_uid(old_box)
+        old_segs = [s.text for s in old_box.segs]
+
+        try:
+            self.current_doc.inject_box(b_idx, old_sp, new_text)
+        except Exception as exc:
+            self.logger.exception(f"MTL drawer apply failed for box {b_idx}:", exc)
+            self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
+            return False
+
+        new_segs = [s.text for s in self.current_doc.boxes[b_idx].segs]
+        self.undo_journal.record(
+            BoxEditDelta(
+                box_index=b_idx,
+                old_speaker=old_sp,
+                new_speaker=old_sp,
+                old_text=old_tx,
+                new_text=new_text,
+                file_path=str(self.current_file_path) if self.current_file_path else "",
+                box_uid=box_uid,
+                source="mtl",
+                old_seg_texts=old_segs,
+                new_seg_texts=new_segs,
+            )
+        )
+        self._modified_boxes.add(b_idx)
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+        self._update_views()
+        self.show_toast(f"✓ Applied {engine_name} translation to Box {b_idx + 1}")
+        return True
+
+    # -------------------------------------------------------------------------
+    # Docked Right-Side MTL Drawer — All Script Mode Helpers (FEAT-13)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _is_mtl_empty_or_punct(text: str) -> bool:
+        """Return True if text is empty or contains only whitespace/punctuation."""
+        if not text or not text.strip():
+            return True
+        for ch in text:
+            if ch.isalnum():
+                return False
+        return True
+
+    def _mtl_all_ctx_key(self, box_uid: Any, engine_name: Optional[str] = None) -> Tuple[str, int, Any, str]:
+        eng = engine_name or (self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google")
+        return (str(self.current_file_path or ""), id(self.current_doc), box_uid, eng)
+
+    def _find_box_index_by_uid(self, box_uid: Any) -> Optional[Tuple[int, Box]]:
+        doc = getattr(self, "current_doc", None)
+        if not doc or not doc.boxes:
+            return None
+        for idx, b in enumerate(doc.boxes):
+            if _get_box_uid(b) == box_uid:
+                return idx, b
+        return None
+
+    def _flush_mtl_all_scratchpad(self) -> None:
+        """Persist current scratchpad text into document-scoped in-memory map before switching/applying."""
+        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
+            return
+        last_ctx = getattr(self, "_mtl_all_last_ctx", None)
+        if last_ctx is None:
+            return
+        _fp, doc_id, b_uid, eng = last_ctx
+        if not self.current_doc or id(self.current_doc) != doc_id or b_uid is None:
+            return
+        text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
+        if last_ctx in self._mtl_all_results or text != "":
+            self._mtl_all_results[last_ctx] = text
+            if self._mtl_all_statuses.get(last_ctx) not in ("locked", "translating"):
+                if text != "":
+                    self._mtl_all_statuses[last_ctx] = "ready"
+
+    def _load_mtl_all_scratchpad(self, force_text: Optional[str] = None) -> None:
+        """Load selected box's translation into the shared bottom scratchpad."""
+        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
+            return
+        doc = getattr(self, "current_doc", None)
+        b_uid = getattr(self, "_mtl_all_selected_uid", None)
+        eng = self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google"
+
+        if not doc or not doc.boxes or b_uid is None:
+            self._mtl_all_last_ctx = None
+            if hasattr(self, "lbl_mtl_all_scratch_hdr") and self.lbl_mtl_all_scratch_hdr.winfo_exists():
+                self.lbl_mtl_all_scratch_hdr.config(text="Scratchpad (No box selected)")
+            self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
+            self.txt_mtl_all_scratchpad.edit_reset()
+            return
+
+        found = self._find_box_index_by_uid(b_uid)
+        if found is None:
+            self._mtl_all_last_ctx = None
+            self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
+            self.txt_mtl_all_scratchpad.edit_reset()
+            return
+
+        b_idx, box = found
+        ctx = self._mtl_all_ctx_key(b_uid, eng)
+        self._mtl_all_last_ctx = ctx
+        if hasattr(self, "lbl_mtl_all_scratch_hdr") and self.lbl_mtl_all_scratch_hdr.winfo_exists():
+            sp = box.speaker or "(Narration)"
+            self.lbl_mtl_all_scratch_hdr.config(text=f"Scratchpad — Box #{b_idx + 1} ({sp}) [{eng}]")
+
+        if force_text is not None:
+            val = force_text
+        elif ctx in self._mtl_all_results:
+            val = self._mtl_all_results[ctx]
+        else:
+            src_hash = _hash_mtl_source(box.clean_text)
+            val = self._mtl_drawer_cache.get((eng, src_hash), "")
+
+        self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
+        if val:
+            self.txt_mtl_all_scratchpad.insert("1.0", val)
+        self.txt_mtl_all_scratchpad.edit_reset()
+
+    def _cancel_mtl_all_batch(self) -> None:
+        """Cooperatively cancel any in-flight All Script Translate All batch and shut down its executor.
+
+        Note: Blocking urllib socket reads already in flight cannot always be forcefully killed
+        mid-flight; pending queued items abort immediately, no new requests start, and any late
+        in-flight reply is discarded by batch_gen/doc_id/req_seq guards on arrival.
+        """
+        old_gen = getattr(self, "_mtl_all_batch_gen", 0)
+        self._mtl_all_batch_gen = old_gen + 1
+        if hasattr(self, "_mtl_batch_pending"):
+            self._mtl_batch_pending.pop(old_gen, None)
+        cancel_ev = getattr(self, "_mtl_all_batch_cancel", None)
+        if cancel_ev is not None:
+            try:
+                cancel_ev.set()
+            except Exception:
+                pass
+        executor = getattr(self, "_mtl_all_executor", None)
+        if executor is not None:
+            try:
+                executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+            self._mtl_all_executor = None
+        if (
+            getattr(self, "_mtl_single_pending", 0) == 0
+            and not any(getattr(self, "_mtl_batch_pending", {}).values())
+            and getattr(self, "_mtl_drawer_queue", None) is not None
+            and self._mtl_drawer_queue.empty()
+            and getattr(self, "_mtl_drawer_poll_id", None) is not None
+        ):
+            try:
+                self.after_cancel(self._mtl_drawer_poll_id)
+            except tk.TclError:
+                pass
+            except Exception:
+                pass
+            self._mtl_drawer_poll_id = None
+
+    def _on_mtl_all_engine_changed(self, _event=None) -> None:
+        self._flush_mtl_all_scratchpad()
+        self._cancel_mtl_all_batch()
+        self._refresh_mtl_all_script_view()
+
+    def _on_mtl_all_list_click(self, event: tk.Event) -> str:
+        """Select clicked box block in txt_mtl_all_list and sync bottom scratchpad."""
+        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
+            return "break"
+        try:
+            idx_str = self.txt_mtl_all_list.index(f"@{event.x},{event.y}")
+            clicked_line = int(idx_str.split(".")[0])
+        except Exception:
+            return "break"
+
+        target_uid = None
+        for start_l, end_l, b_uid in getattr(self, "_mtl_all_block_ranges", []):
+            if start_l <= clicked_line <= end_l:
+                target_uid = b_uid
+                break
+
+        if target_uid is not None and target_uid != self._mtl_all_selected_uid:
+            self._flush_mtl_all_scratchpad()
+            self._mtl_all_selected_uid = target_uid
+            self._refresh_mtl_all_script_view(preserve_scroll=True)
+        return "break"
+
+    def _refresh_mtl_all_script_view(self, preserve_scroll: bool = False) -> None:
+        """Render all boxes as non-truncated multi-line blocks in txt_mtl_all_list."""
+        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
+            return
+
+        y_frac = 0.0
+        if preserve_scroll:
+            try:
+                y_frac = self.txt_mtl_all_list.yview()[0]
+            except Exception:
+                y_frac = 0.0
+
+        doc = getattr(self, "current_doc", None)
+        eng = self.var_mtl_all_engine.get() if hasattr(self, "var_mtl_all_engine") else "Google"
+        self._mtl_all_block_ranges = []
+
+        self.txt_mtl_all_list.config(state="normal")
+        try:
+            self.txt_mtl_all_list.delete("1.0", tk.END)
+            if not doc or not doc.boxes:
+                msg = "Open a story document to translate." if not doc else "Story document has 0 dialogue boxes."
+                self.txt_mtl_all_list.insert("1.0", msg, ("mtl_status_empty",))
+                self._mtl_all_selected_uid = None
+                self._load_mtl_all_scratchpad()
+                return
+
+            valid_uids = [_get_box_uid(b) for b in doc.boxes]
+            if self._mtl_all_selected_uid not in valid_uids:
+                active_idx = max(0, min(getattr(self, "current_box_idx", 0), len(doc.boxes) - 1))
+                self._mtl_all_selected_uid = valid_uids[active_idx]
+
+            status_meta = {
+                "ready": ("✓", "mtl_status_ready"),
+                "translating": ("⏳", "mtl_status_translating"),
+                "error": ("⚠", "mtl_status_error"),
+                "locked": ("🔒", "mtl_status_locked"),
+                "empty": ("-", "mtl_status_empty"),
+            }
+
+            for idx, box in enumerate(doc.boxes):
+                b_uid = valid_uids[idx]
+                ctx = self._mtl_all_ctx_key(b_uid, eng)
+                src_text = box.clean_text
+                src_hash = _hash_mtl_source(src_text)
+
+                if self.is_box_locked(idx):
+                    st_key = "locked"
+                elif ctx in self._mtl_all_statuses:
+                    st_key = self._mtl_all_statuses[ctx]
+                elif ctx in self._mtl_all_results or (eng, src_hash) in self._mtl_drawer_cache:
+                    st_key = "ready"
+                else:
+                    st_key = "empty"
+
+                icon, st_tag = status_meta.get(st_key, ("-", "mtl_status_empty"))
+                start_line = int(self.txt_mtl_all_list.index("end-1c").split(".")[0])
+
+                speaker = box.speaker or "(Narration)"
+                self.txt_mtl_all_list.insert(tk.END, f"{icon} ", (st_tag,))
+                hdr_tags = ("mtl_block_header", "mtl_block_selected") if b_uid == self._mtl_all_selected_uid else ("mtl_block_header",)
+                self.txt_mtl_all_list.insert(tk.END, f"Box #{idx + 1} — {speaker}\n", hdr_tags)
+
+                # Full multi-line JP source (no single-line truncation)
+                self.txt_mtl_all_list.insert(tk.END, (src_text if src_text else "(Empty)") + "\n", ("mtl_block_src",))
+
+                tr_val = self._mtl_all_results.get(ctx)
+                if tr_val is None and st_key == "ready":
+                    tr_val = self._mtl_drawer_cache.get((eng, src_hash))
+                if tr_val:
+                    self.txt_mtl_all_list.insert(tk.END, f"→ {tr_val}\n", ("mtl_block_tr",))
+                elif st_key == "error":
+                    err_msg = self._mtl_all_errors.get(ctx, "Translation failed")
+                    self.txt_mtl_all_list.insert(tk.END, f"⚠ {err_msg}\n", ("mtl_status_error",))
+
+                end_line = int(self.txt_mtl_all_list.index("end-1c").split(".")[0]) - 1
+                self._mtl_all_block_ranges.append((start_line, max(start_line, end_line), b_uid))
+                self.txt_mtl_all_list.insert(tk.END, "\n")
+
+            if preserve_scroll:
+                self.txt_mtl_all_list.yview_moveto(y_frac)
+        finally:
+            self.txt_mtl_all_list.config(state="disabled")
+
+        self._load_mtl_all_scratchpad()
+
+    def _dispatch_mtl_all_box(self, box_idx: int, box: Box, eng: str, bypass_cache: bool = False) -> bool:
+        """Dispatch translate_async for a single box in All Script mode, returning True if worker started."""
+        b_uid = _get_box_uid(box)
+        ctx = self._mtl_all_ctx_key(b_uid, eng)
+        orig_text = box.clean_text
+
+        if self.is_box_locked(box_idx):
+            self._mtl_all_statuses[ctx] = "locked"
+            return False
+        if self._is_mtl_empty_or_punct(orig_text):
+            self._mtl_all_statuses[ctx] = "empty"
+            return False
+
+        src_hash = _hash_mtl_source(orig_text)
+        if not bypass_cache and (eng, src_hash) in self._mtl_drawer_cache:
+            self._mtl_drawer_cache.move_to_end((eng, src_hash))
+            self._mtl_all_results[ctx] = self._mtl_drawer_cache[(eng, src_hash)]
+            self._mtl_all_statuses[ctx] = "ready"
+            return False
+
+        self._mtl_all_statuses[ctx] = "translating"
+        self._mtl_drawer_req_seq += 1
+        req_seq = self._mtl_drawer_req_seq
+        self._mtl_all_req_seqs[(b_uid, eng)] = req_seq
+
+        cfg = MTLConfig.from_dict(self.mtl_config.to_dict())
+        cfg.active_engine = eng
+        cfg.protect_tags = True
+
+        req_meta = (
+            str(self.current_file_path or ""),
+            id(self.current_doc),
+            b_uid,
+            src_hash,
+            req_seq,
+            eng,
+            "all_script",
+        )
+        self._mtl_single_pending += 1
+        translate_async(
+            orig_text,
+            cfg,
+            out_queue=self._mtl_drawer_queue,
+            metadata=req_meta,
+            xuat_cache=getattr(self, "xuat_entries", None),
+        )
+        if self._mtl_drawer_poll_id is None and self.winfo_exists():
+            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
+        return True
+
+    def _on_mtl_all_script_refresh_selected(self) -> None:
+        """Refresh the currently selected box in All Script mode (bypasses session cache)."""
+        doc = getattr(self, "current_doc", None)
+        if not doc or not doc.boxes:
+            self.show_toast("Open a story document to translate.")
+            return
+        found = self._find_box_index_by_uid(getattr(self, "_mtl_all_selected_uid", None))
+        if found is None:
+            self.show_toast("Select a box in the list to refresh.")
+            return
+        b_idx, box = found
+        if self.is_box_locked(b_idx):
+            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            return
+        eng = self.var_mtl_all_engine.get()
+        self._dispatch_mtl_all_box(b_idx, box, eng, bypass_cache=True)
+        self._refresh_mtl_all_script_view(preserve_scroll=True)
+
+    def _on_mtl_all_script_apply_selected(self) -> bool:
+        """Apply scratchpad text to the selected box by box.uid (enforces lock, preserves whitespace)."""
+        self._flush_quick_edit_session(sync_from_widget=False)
+        self._flush_mtl_all_scratchpad()
+        doc = getattr(self, "current_doc", None)
+        if not doc or not doc.boxes:
+            self.show_toast("Open a story document first.")
+            return False
+        found = self._find_box_index_by_uid(getattr(self, "_mtl_all_selected_uid", None))
+        if found is None:
+            self.show_toast("Select a box before applying translation.")
+            return False
+        b_idx, old_box = found
+        if self.is_box_locked(b_idx):
+            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            return False
+
+        new_text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
+        old_sp = old_box.speaker
+        old_tx = old_box.clean_text
+        box_uid = _get_box_uid(old_box)
+        old_segs = [s.text for s in old_box.segs]
+
+        try:
+            doc.inject_box(b_idx, old_sp, new_text)
+        except Exception as exc:
+            self.logger.exception(f"All Script Apply Selected failed for box {b_idx}:", exc)
+            self.set_status(f"Error applying translation to Box #{b_idx + 1}: {exc}", is_error=True)
+            return False
+
+        new_segs = [s.text for s in doc.boxes[b_idx].segs]
+        self.undo_journal.record(
+            BoxEditDelta(
+                box_index=b_idx,
+                old_speaker=old_sp,
+                new_speaker=old_sp,
+                old_text=old_tx,
+                new_text=new_text,
+                file_path=str(self.current_file_path) if self.current_file_path else "",
+                box_uid=box_uid,
+                source="mtl",
+                old_seg_texts=old_segs,
+                new_seg_texts=new_segs,
+            )
+        )
+        self._modified_boxes.add(b_idx)
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+        self._update_views()
+        self.show_toast(f"✓ Applied translation to Box {b_idx + 1}")
+        return True
 

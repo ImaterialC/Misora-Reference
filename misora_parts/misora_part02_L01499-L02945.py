@@ -1,5 +1,5 @@
-# misora.py PART 02/18 | ORIG L1499-L2900/24804 | SHA:dcc7cb5b91ed
-# SYMS: L1499:def write_atomic_utf8, L1510:def make_collision_resistant_backup_path, L1541:def _get_box_uid, L1553:def _hash_mtl_source, L1558:def compute_stable_lock_key, L1563:def get_document_stable_locks, L1580:def restore_stable_locks, L1606:class _ReplaceRowProxy, L1609:_ReplaceRowProxy.__init__, L1612:_ReplaceRowProxy.pack_forget, L1616:_ReplaceRowProxy.grid_remove, L1620:_ReplaceRowProxy.pack, L1624:_ReplaceRowProxy.grid, L1628:_ReplaceRowProxy.winfo_viewable, L1631:_ReplaceRowProxy.winfo_manager, L1635:class _AllScriptPoolCard, L1638:_AllScriptPoolCard.__init__, L1727:class _AllScriptBox0Card, L1730:_AllScriptBox0Card.__init__, L1790:class _XuatBoxSnapshot, L1798:class _XuatDocSnapshot, L1801:_XuatDocSnapshot.__init__, L1826:_XuatDocSnapshot.get_metadata, L1830:class _ProgressTask, L1840:class _ProgressTaskManager, L1857:_ProgressTaskManager.__init__, L1872:_ProgressTaskManager.post_start, L1881:_ProgressTaskManager.post_progress, L1895:_ProgressTaskManager.post_complete, L1898:_ProgressTaskManager.post_fail, L1901:_ProgressTaskManager.post_cancel, L1907:_ProgressTaskManager.start, L1918:_ProgressTaskManager.update, L1929:_ProgressTaskManager.complete, L1934:_ProgressTaskManager.fail, L1939:_ProgressTaskManager.cancel, L1944:_ProgressTaskManager._ensure_polling, L1955:_ProgressTaskManager._poll, L1963:_ProgressTaskManager.drain_now, L2033:_ProgressTaskManager._refresh_display, L2082:_ProgressTaskManager.shutdown, L2114:class MisoraApp, L2117:MisoraApp.__init__, L2519:MisoraApp._close_splash_safely, L2528:MisoraApp.withdraw, L2534:MisoraApp.deiconify, L2538:MisoraApp.get_icon, L2542:MisoraApp.safe_clipboard_get, L2554:MisoraApp.safe_clipboard_set, L2570:MisoraApp._install_exception_hooks, L2587:MisoraApp.report_callback_exception, L2596:MisoraApp._on_app_exit, L2654:MisoraApp._teardown_app_resources, L2812:MisoraApp._on_root_destroy, L2816:MisoraApp.destroy
+# misora.py PART 02/19 | ORIG L1499-L2945/25845 | SHA:fa13ca30b83a
+# SYMS: L1499:def write_atomic_utf8, L1510:def make_collision_resistant_backup_path, L1541:def _get_box_uid, L1553:def _hash_mtl_source, L1558:def compute_stable_lock_key, L1563:def get_document_stable_locks, L1580:def restore_stable_locks, L1606:class _ReplaceRowProxy, L1609:_ReplaceRowProxy.__init__, L1612:_ReplaceRowProxy.pack_forget, L1616:_ReplaceRowProxy.grid_remove, L1620:_ReplaceRowProxy.pack, L1624:_ReplaceRowProxy.grid, L1628:_ReplaceRowProxy.winfo_viewable, L1631:_ReplaceRowProxy.winfo_manager, L1635:class _AllScriptPoolCard, L1638:_AllScriptPoolCard.__init__, L1727:class _AllScriptBox0Card, L1730:_AllScriptBox0Card.__init__, L1790:class _XuatBoxSnapshot, L1798:class _XuatDocSnapshot, L1801:_XuatDocSnapshot.__init__, L1826:_XuatDocSnapshot.get_metadata, L1830:class _ProgressTask, L1840:class _ProgressTaskManager, L1857:_ProgressTaskManager.__init__, L1872:_ProgressTaskManager.post_start, L1881:_ProgressTaskManager.post_progress, L1895:_ProgressTaskManager.post_complete, L1898:_ProgressTaskManager.post_fail, L1901:_ProgressTaskManager.post_cancel, L1907:_ProgressTaskManager.start, L1918:_ProgressTaskManager.update, L1929:_ProgressTaskManager.complete, L1934:_ProgressTaskManager.fail, L1939:_ProgressTaskManager.cancel, L1944:_ProgressTaskManager._ensure_polling, L1955:_ProgressTaskManager._poll, L1963:_ProgressTaskManager.drain_now, L2033:_ProgressTaskManager._refresh_display, L2082:_ProgressTaskManager.shutdown, L2114:class MisoraApp, L2117:MisoraApp.__init__, L2520:MisoraApp._close_splash_safely, L2529:MisoraApp.withdraw, L2535:MisoraApp.deiconify, L2539:MisoraApp.get_icon, L2543:MisoraApp.safe_clipboard_get, L2555:MisoraApp.safe_clipboard_set, L2571:MisoraApp._install_exception_hooks, L2588:MisoraApp.report_callback_exception, L2597:MisoraApp._on_app_exit, L2670:MisoraApp._teardown_app_resources, L2828:MisoraApp._on_root_destroy, L2832:MisoraApp.destroy, L2917:MisoraApp._cleanup_config_tmp_file
 
 def write_atomic_utf8(
     path: Union[str, Path],
@@ -784,6 +784,7 @@ class MisoraApp(tk.Tk):
         self._original_jp_by_uid: Dict[int, str] = {}
         self._original_metadata_by_path: Dict[str, Dict[str, str]] = {}
         self._box_clipboard: List[Any] = []
+        self._box_clipboard_jp_keys: Optional[List[Optional[str]]] = None
         self._is_speaker_pinned: bool = False
         self._pinned_speaker_name: Optional[str] = None
         self._icon_cache: dict = {}
@@ -1105,6 +1106,8 @@ class MisoraApp(tk.Tk):
         Aborts exit if Cancel is chosen or if any save fails.
         """
         if not self._flush_active_widget():
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", "Exit aborted: failed to flush active editor widget.")
             return
 
         dirty_paths = [
@@ -1139,7 +1142,20 @@ class MisoraApp(tk.Tk):
             pass
 
         self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
-        self._save_user_prefs(silent=True)
+        if not self._save_user_prefs(silent=True):
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "UI / Theme / Config",
+                    f"Preferences could not be saved on exit ('{CONFIG_PATH}'); continuing exit.",
+                )
+            try:
+                if hasattr(self, "winfo_exists") and self.winfo_exists():
+                    if hasattr(self, "set_status"):
+                        self.set_status("Warning: Failed to save preferences on exit.", is_error=True)
+                    elif hasattr(self, "lbl_status") and self.lbl_status is not None and self.lbl_status.winfo_exists():
+                        self.lbl_status.config(text="Warning: Failed to save preferences on exit.")
+            except tk.TclError:
+                pass
         self._cleanup_drag_and_drop()
         self.destroy()
 
@@ -1403,3 +1419,32 @@ class MisoraApp(tk.Tk):
     # -------------------------------------------------------------------------
     # Persistent Preferences & Contrast-Safe Theme Helpers (#2 & #13)
     # -------------------------------------------------------------------------
+    def _cleanup_config_tmp_file(self, tmp_path: Path) -> bool:
+        """Remove an orphaned config .tmp file safely, clearing read-only bits on Windows (STAB-EXTRA-02)."""
+        try:
+            if not tmp_path.exists():
+                return True
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Could not stat config temp file '{tmp_path}': {exc}")
+            return False
+        try:
+            tmp_path.unlink(missing_ok=True)
+            return True
+        except PermissionError as first_err:
+            try:
+                os.chmod(tmp_path, 0o666)
+                tmp_path.unlink(missing_ok=True)
+                return True
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "UI / Theme / Config",
+                        f"Failed removing orphan config temp file '{tmp_path}': {exc or first_err}",
+                    )
+                return False
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Failed removing orphan config temp file '{tmp_path}': {exc}")
+            return False
+

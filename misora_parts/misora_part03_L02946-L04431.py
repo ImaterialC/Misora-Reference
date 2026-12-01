@@ -1,8 +1,15 @@
-# misora.py PART 03/18 | ORIG L2901-L4365/24804 | SHA:dcc7cb5b91ed
-# SYMS: L2901:MisoraApp._load_user_prefs, L3047:MisoraApp._save_user_prefs, L3125:MisoraApp._detect_active_preset_name, L3132:MisoraApp._is_dark_color, L3137:MisoraApp._is_light_theme, L3141:MisoraApp._shift_hex, L3151:MisoraApp._tag_role, L3156:MisoraApp.dialogue_font_family, L3161:MisoraApp.dialogue_font_family, L3168:MisoraApp.dialogue_font_size, L3173:MisoraApp.dialogue_font_size, L3180:MisoraApp._get_available_font_families, L3186:MisoraApp._resolve_active_dialogue_font_parts, L3192:MisoraApp._get_dialogue_font_tuple, L3205:MisoraApp._apply_theme_and_fonts_live, L3570:MisoraApp.set_status, L3601:MisoraApp._reset_status, L3614:MisoraApp.show_toast, L3653:MisoraApp._display_toast, L3710:MisoraApp._dismiss_toast, L3733:MisoraApp._sweep_cstyle_tags, L3741:MisoraApp._configure_editor_rich_tags, L3793:MisoraApp._init_drag_and_drop, L3905:MisoraApp._cleanup_drag_and_drop, L3928:MisoraApp.on_force_open_file, L3938:MisoraApp._check_batch_safety, L3979:MisoraApp._on_dnd_settings_dialog, L4069:MisoraApp._handle_dropped_paths, L4159:MisoraApp._process_opened_folder, L4264:MisoraApp._set_project_folder, L4274:MisoraApp._resolve_xuat_text_root, L4289:MisoraApp._resolve_project_search_roots, L4326:MisoraApp._detect_environment, L4356:MisoraApp._get_backup_dir
+# misora.py PART 03/19 | ORIG L2946-L4431/25845 | SHA:fa13ca30b83a
+# SYMS: L2946:MisoraApp._load_user_prefs, L3099:MisoraApp._save_user_prefs, L3191:MisoraApp._detect_active_preset_name, L3198:MisoraApp._is_dark_color, L3203:MisoraApp._is_light_theme, L3207:MisoraApp._shift_hex, L3217:MisoraApp._tag_role, L3222:MisoraApp.dialogue_font_family, L3227:MisoraApp.dialogue_font_family, L3234:MisoraApp.dialogue_font_size, L3239:MisoraApp.dialogue_font_size, L3246:MisoraApp._get_available_font_families, L3252:MisoraApp._resolve_active_dialogue_font_parts, L3258:MisoraApp._get_dialogue_font_tuple, L3271:MisoraApp._apply_theme_and_fonts_live, L3636:MisoraApp.set_status, L3667:MisoraApp._reset_status, L3680:MisoraApp.show_toast, L3719:MisoraApp._display_toast, L3776:MisoraApp._dismiss_toast, L3799:MisoraApp._sweep_cstyle_tags, L3807:MisoraApp._configure_editor_rich_tags, L3859:MisoraApp._init_drag_and_drop, L3971:MisoraApp._cleanup_drag_and_drop, L3994:MisoraApp.on_force_open_file, L4004:MisoraApp._check_batch_safety, L4045:MisoraApp._on_dnd_settings_dialog, L4135:MisoraApp._handle_dropped_paths, L4225:MisoraApp._process_opened_folder, L4330:MisoraApp._set_project_folder, L4340:MisoraApp._resolve_xuat_text_root, L4355:MisoraApp._resolve_project_search_roots, L4392:MisoraApp._detect_environment, L4422:MisoraApp._get_backup_dir
 
     def _load_user_prefs(self) -> Dict[str, Any]:
         """Load saved font, theme & debug settings from misora_config.json."""
+        orphan_tmp = CONFIG_PATH.with_suffix(".json.tmp")
+        try:
+            if orphan_tmp.exists():
+                if self._cleanup_config_tmp_file(orphan_tmp) and getattr(self, "logger", None):
+                    self.logger.info("UI / Theme / Config", f"Removed orphaned config temp file '{orphan_tmp}'")
+        except OSError:
+            pass
         merged_theme = dict(DEFAULT_PREFS["theme"])
         merged_debug: Dict[str, Any] = {
             "log_to_file": False,
@@ -147,8 +154,9 @@
                     self.logger.error("UI / Theme / Config", f"Failed to preserve corrupt config: {bak_err}")
         return prefs
 
-    def _save_user_prefs(self, silent: bool = False) -> None:
+    def _save_user_prefs(self, silent: bool = False) -> bool:
         """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
+        tmp_path: Optional[Path] = None
         try:
             dbg_snapshot = self.logger.get_config_snapshot()
             self.prefs["debug"] = dbg_snapshot
@@ -210,20 +218,33 @@
             encoded_payload = json.dumps(payload, indent=2, ensure_ascii=False)
             CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = CONFIG_PATH.with_suffix(".json.tmp")
+            self._cleanup_config_tmp_file(tmp_path)
             tmp_path.write_text(encoded_payload, encoding="utf-8")
             os.replace(tmp_path, CONFIG_PATH)
             if not silent:
                 self.logger.debug("UI / Theme / Config", f"Saved config to {CONFIG_PATH}")
+            return True
         except DPAPISecurityError as sec_err:
             self.logger.error("UI / Theme / Config", f"DPAPI security failure: {sec_err}. Preferences save aborted to prevent secret leakage.")
             if not silent:
                 try:
-                    self.show_toast("Security Error: Failed to encrypt credentials. Save aborted.", is_error=True)
-                except Exception:
+                    if hasattr(self, "winfo_exists") and self.winfo_exists():
+                        self.show_toast("Security Error: Failed to encrypt credentials. Save aborted.", is_error=True)
+                except (tk.TclError, Exception):
                     pass
-            return
+            return False
         except Exception as e:
             self.logger.error("UI / Theme / Config", f"Failed to save config '{CONFIG_PATH}': {e}")
+            if not silent:
+                try:
+                    if hasattr(self, "winfo_exists") and self.winfo_exists():
+                        self.show_toast(f"Failed to save preferences: {e}", is_error=True)
+                except (tk.TclError, Exception):
+                    pass
+            return False
+        finally:
+            if tmp_path is not None:
+                self._cleanup_config_tmp_file(tmp_path)
 
     def _detect_active_preset_name(self) -> str:
         """Return matching preset name if current theme equals a preset, else 'Custom'."""
