@@ -1,4 +1,4 @@
-# misora.py PART 12/19 | ORIG L15918-L17198/25845 | SHA:fa13ca30b83a
+# misora.py PART 12/19 | ORIG L15918-L17198/26021 | SHA:0024fa1c3c60
 # SYMS: L15918:MisoraApp.on_show_find, L15929:MisoraApp.on_show_find_in_files, L15933:MisoraApp.on_show_replace, L15943:MisoraApp._hide_search_bar, L15950:MisoraApp._apply_compiled_replacement, L15997:MisoraApp._replace_box_preserving_segments, L16067:MisoraApp._confirm_closed_files_for_op, L16107:MisoraApp.on_replace_next, L16224:MisoraApp.on_replace_all, L16850:MisoraApp._restore_failed_undo_op, L16868:MisoraApp.on_undo, L16928:MisoraApp.on_redo, L16988:MisoraApp._restore_bundle_atomic, L17019:MisoraApp._ensure_delta_target_active, L17040:MisoraApp._sync_open_bundle_after_disk_restore, L17122:MisoraApp._sync_open_text_after_disk_restore
 
     def on_show_find(self) -> None:

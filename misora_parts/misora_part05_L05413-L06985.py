@@ -1,4 +1,4 @@
-# misora.py PART 05/19 | ORIG L5413-L6985/25845 | SHA:fa13ca30b83a
+# misora.py PART 05/19 | ORIG L5413-L6985/26021 | SHA:0024fa1c3c60
 # SYMS: L5413:MisoraApp._build_main_panels
 
     def _build_main_panels(self) -> None:

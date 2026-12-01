@@ -1,4 +1,4 @@
-# SPLIT INDEX: `misora.py` (25845L, 1,200,288B, SHA:`fa13ca30b83a5304`)
+# SPLIT INDEX: `misora.py` (26021L, 1,209,347B, SHA:`0024fa1c3c60c35a`)
 
 | Part | File | Orig Lines | Count | Bytes | Symbols |
 | :---: | :--- | :---: | ---: | ---: | :--- |
@@ -19,5 +19,5 @@
 | 15/19 | `misora_part15_L19951-L21436.py` | `L19951-21436` | 1486 | 71,285 | `MisoraApp._on_mtl_all_script_translate_all`(L19951), `MisoraApp._on_mtl_all_script_apply_all`(L20144), `MisoraApp.on_translate_current_box`(L20223), `MisoraApp._poll_mtl_queue`(L20271), `MisoraApp.on_batch_translate`(L20380), `MisoraApp.on_copy_ai_prompt`(L20387) (+19) |
 | 16/19 | `misora_part16_L21437-L22710.py` | `L21437-22710` | 1274 | 51,901 | `MisoraApp.on_about`(L21437), `MisoraApp.on_support_me`(L21548), `class SupportMeDialog`(L21565), `SupportMeDialog.__init__`(L21568), `SupportMeDialog._hex_to_rgb`(L21675), `SupportMeDialog._open_external_url`(L21685) (+38) |
 | 17/19 | `misora_part17_L22711-L24155.py` | `L22711-24155` | 1445 | 63,169 | `ImportFromXUATDialog._create_paired_box_row`(L22711), `ImportFromXUATDialog._populate_rows`(L22977), `ImportFromXUATDialog._bind_paired_box_events`(L23170), `ImportFromXUATDialog._step_candidate`(L23216), `ImportFromXUATDialog._step_section_candidate`(L23220), `ImportFromXUATDialog._select_candidate`(L23238) (+18) |
-| 18/19 | `misora_part18_L24156-L25649.py` | `L24156-25649` | 1494 | 67,605 | `XuatCleanupDialog._start_async_scan`(L24156), `XuatCleanupDialog._format_scan_progress`(L24273), `XuatCleanupDialog._poll_scan_queue`(L24290), `XuatCleanupDialog._apply_analysis_to_ui`(L24333), `XuatCleanupDialog._populate_candidates`(L24364), `XuatCleanupDialog._insert_treeview_batch`(L24384) (+51) |
-| 19/19 | `misora_part19_L25650-L25845.py` | `L25650-25845` | 196 | 7,860 | `BatchTranslateDialog.destroy`(L25650), `BatchTranslateDialog._start_batch`(L25665), `BatchTranslateDialog._poll_worker_queue`(L25749), `def main`(L25822) |
+| 18/19 | `misora_part18_L24156-L25650.py` | `L24156-25650` | 1495 | 68,256 | `XuatCleanupDialog._start_async_scan`(L24156), `XuatCleanupDialog._format_scan_progress`(L24273), `XuatCleanupDialog._poll_scan_queue`(L24290), `XuatCleanupDialog._apply_analysis_to_ui`(L24333), `XuatCleanupDialog._populate_candidates`(L24364), `XuatCleanupDialog._insert_treeview_batch`(L24384) (+51) |
+| 19/19 | `misora_part19_L25651-L26021.py` | `L25651-26021` | 371 | 16,143 | `BatchTranslateDialog._on_close`(L25651), `BatchTranslateDialog.destroy`(L25673), `BatchTranslateDialog._start_batch`(L25692), `BatchTranslateDialog._poll_worker_queue`(L25807), `def main`(L25998) |

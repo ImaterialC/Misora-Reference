@@ -1,5 +1,5 @@
-# misora.py PART 18/19 | ORIG L24156-L25649/25845 | SHA:fa13ca30b83a
-# SYMS: L24156:XuatCleanupDialog._start_async_scan, L24273:XuatCleanupDialog._format_scan_progress, L24290:XuatCleanupDialog._poll_scan_queue, L24333:XuatCleanupDialog._apply_analysis_to_ui, L24364:XuatCleanupDialog._populate_candidates, L24384:XuatCleanupDialog._insert_treeview_batch, L24417:XuatCleanupDialog._toggle_tree_item, L24427:XuatCleanupDialog._on_tree_click, L24437:XuatCleanupDialog._on_tree_space, L24444:XuatCleanupDialog._bulk_select, L24456:XuatCleanupDialog._refresh_safety_banner, L24470:XuatCleanupDialog._refresh_archive_warning, L24491:XuatCleanupDialog._browse_archive_dir, L24500:XuatCleanupDialog._on_toggle_applied, L24512:XuatCleanupDialog._on_duplicate_scope_changed, L24522:XuatCleanupDialog._on_execute_cleanup, L24628:XuatCleanupDialog._cancel_async_work, L24658:XuatCleanupDialog._on_close, L24685:class MTLSettingsDialog, L24687:MTLSettingsDialog.__init__, L24846:MTLSettingsDialog._cleanup_and_close, L24861:MTLSettingsDialog._on_cancel, L24864:MTLSettingsDialog._open_ai_prompt, L24867:MTLSettingsDialog._get_draft_config, L24888:MTLSettingsDialog._on_test_connection, L24909:MTLSettingsDialog._schedule_poll, L24919:MTLSettingsDialog._poll_worker_queue, L24939:MTLSettingsDialog._on_close, L24942:MTLSettingsDialog._on_save, L24960:class AIPromptSettingsDialog, L24962:AIPromptSettingsDialog.__init__, L25062:AIPromptSettingsDialog._on_cancel, L25066:AIPromptSettingsDialog._reset_default, L25070:AIPromptSettingsDialog._copy_prompt_now, L25074:AIPromptSettingsDialog._apply_settings_to_app, L25080:AIPromptSettingsDialog._save_and_close, L25092:class TranslatorAssistantDialog, L25097:TranslatorAssistantDialog.__init__, L25228:TranslatorAssistantDialog._toggle_pin_top, L25235:TranslatorAssistantDialog._schedule_poll, L25245:TranslatorAssistantDialog._poll_worker_queue, L25316:TranslatorAssistantDialog._on_close, L25328:TranslatorAssistantDialog._on_engine_change, L25332:TranslatorAssistantDialog.refresh_box, L25360:TranslatorAssistantDialog._on_prev, L25364:TranslatorAssistantDialog._on_next, L25368:TranslatorAssistantDialog._on_translate, L25411:TranslatorAssistantDialog._on_fetch_all, L25475:TranslatorAssistantDialog._use_comp_text, L25479:TranslatorAssistantDialog._on_apply, L25523:TranslatorAssistantDialog._on_apply_and_next, L25527:TranslatorAssistantDialog._on_copy, L25535:class BatchTranslateDialog, L25537:BatchTranslateDialog.__init__, L25609:BatchTranslateDialog._end_undo_batch, L25618:BatchTranslateDialog._schedule_poll, L25628:BatchTranslateDialog._on_close
+# misora.py PART 18/19 | ORIG L24156-L25650/26021 | SHA:0024fa1c3c60
+# SYMS: L24156:XuatCleanupDialog._start_async_scan, L24273:XuatCleanupDialog._format_scan_progress, L24290:XuatCleanupDialog._poll_scan_queue, L24333:XuatCleanupDialog._apply_analysis_to_ui, L24364:XuatCleanupDialog._populate_candidates, L24384:XuatCleanupDialog._insert_treeview_batch, L24417:XuatCleanupDialog._toggle_tree_item, L24427:XuatCleanupDialog._on_tree_click, L24437:XuatCleanupDialog._on_tree_space, L24444:XuatCleanupDialog._bulk_select, L24456:XuatCleanupDialog._refresh_safety_banner, L24470:XuatCleanupDialog._refresh_archive_warning, L24491:XuatCleanupDialog._browse_archive_dir, L24500:XuatCleanupDialog._on_toggle_applied, L24512:XuatCleanupDialog._on_duplicate_scope_changed, L24522:XuatCleanupDialog._on_execute_cleanup, L24628:XuatCleanupDialog._cancel_async_work, L24658:XuatCleanupDialog._on_close, L24685:class MTLSettingsDialog, L24687:MTLSettingsDialog.__init__, L24846:MTLSettingsDialog._cleanup_and_close, L24861:MTLSettingsDialog._on_cancel, L24864:MTLSettingsDialog._open_ai_prompt, L24867:MTLSettingsDialog._get_draft_config, L24888:MTLSettingsDialog._on_test_connection, L24909:MTLSettingsDialog._schedule_poll, L24919:MTLSettingsDialog._poll_worker_queue, L24939:MTLSettingsDialog._on_close, L24942:MTLSettingsDialog._on_save, L24960:class AIPromptSettingsDialog, L24962:AIPromptSettingsDialog.__init__, L25062:AIPromptSettingsDialog._on_cancel, L25066:AIPromptSettingsDialog._reset_default, L25070:AIPromptSettingsDialog._copy_prompt_now, L25074:AIPromptSettingsDialog._apply_settings_to_app, L25080:AIPromptSettingsDialog._save_and_close, L25092:class TranslatorAssistantDialog, L25097:TranslatorAssistantDialog.__init__, L25228:TranslatorAssistantDialog._toggle_pin_top, L25235:TranslatorAssistantDialog._schedule_poll, L25245:TranslatorAssistantDialog._poll_worker_queue, L25316:TranslatorAssistantDialog._on_close, L25328:TranslatorAssistantDialog._on_engine_change, L25332:TranslatorAssistantDialog.refresh_box, L25360:TranslatorAssistantDialog._on_prev, L25364:TranslatorAssistantDialog._on_next, L25368:TranslatorAssistantDialog._on_translate, L25411:TranslatorAssistantDialog._on_fetch_all, L25475:TranslatorAssistantDialog._use_comp_text, L25479:TranslatorAssistantDialog._on_apply, L25523:TranslatorAssistantDialog._on_apply_and_next, L25527:TranslatorAssistantDialog._on_copy, L25535:class BatchTranslateDialog, L25537:BatchTranslateDialog.__init__, L25615:BatchTranslateDialog._end_undo_batch, L25624:BatchTranslateDialog._is_target_doc_active, L25641:BatchTranslateDialog._schedule_poll
 
     def _start_async_scan(self) -> None:
         """Capture immutable snapshot on main thread and classify XUAT candidates in background worker."""
@@ -1402,6 +1402,12 @@ class BatchTranslateDialog(tk.Toplevel):
         self._batch_open: bool = False
         self._close_requested: bool = False
         self._poll_job: Optional[str] = None
+        self._target_doc: Optional[Any] = None
+        self._target_doc_id: Optional[int] = None
+        self._target_file_path: Optional[Union[str, Path]] = None
+        self._target_norm_path: str = ""
+        self._applied_count: int = 0
+        self._aborted_doc_mismatch: bool = False
         self.worker_queue: queue.Queue = queue.Queue()
 
         content = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
@@ -1463,6 +1469,23 @@ class BatchTranslateDialog(tk.Toplevel):
             except Exception as exc:
                 self.app.logger.warning("MTL", f"end_batch error: {exc}")
 
+    def _is_target_doc_active(
+        self,
+        msg_norm_path: Optional[str] = None,
+        msg_doc_id: Optional[int] = None,
+    ) -> bool:
+        """Verify target document object identity and canonical path still match active document."""
+        active_doc = getattr(self.app, "current_doc", None)
+        if active_doc is None or self._target_doc is None or active_doc is not self._target_doc:
+            return False
+        expected_doc_id = self._target_doc_id if msg_doc_id is None else msg_doc_id
+        if expected_doc_id is not None and id(active_doc) != expected_doc_id:
+            return False
+        active_fp = getattr(self.app, "current_file_path", None)
+        active_norm = MisoraApp._norm_meta_path_key(active_fp) if active_fp else ""
+        expected_norm = self._target_norm_path if msg_norm_path is None else msg_norm_path
+        return active_norm == expected_norm
+
     def _schedule_poll(self):
         if self._poll_job:
             try:
@@ -1472,26 +1495,4 @@ class BatchTranslateDialog(tk.Toplevel):
             self._poll_job = None
         if self.winfo_exists():
             self._poll_job = self.after(50, self._poll_worker_queue)
-
-    def _on_close(self):
-        if self._is_running:
-            self._cancelled = True
-            self._close_requested = True
-            try:
-                self.withdraw()
-            except Exception:
-                pass
-            return
-
-        if self._poll_job:
-            try:
-                self.after_cancel(self._poll_job)
-            except Exception:
-                pass
-            self._poll_job = None
-
-        self._end_undo_batch()
-        safe_grab_release(self)
-        if self.winfo_exists():
-            self.destroy()
 

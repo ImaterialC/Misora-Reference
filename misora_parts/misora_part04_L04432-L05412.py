@@ -1,4 +1,4 @@
-# misora.py PART 04/19 | ORIG L4432-L5412/25845 | SHA:fa13ca30b83a
+# misora.py PART 04/19 | ORIG L4432-L5412/26021 | SHA:0024fa1c3c60
 # SYMS: L4432:MisoraApp._apply_styles, L4794:MisoraApp._build_menu, L5214:MisoraApp._build_search_bar, L5388:MisoraApp._show_replace_row, L5399:MisoraApp._hide_replace_row
 
     def _apply_styles(self) -> None:
