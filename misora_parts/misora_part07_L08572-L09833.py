@@ -1,4 +1,4 @@
-# misora.py PART 07/19 | ORIG L8572-L9833/26392 | SHA:a00dc33fc7cd
+# misora.py PART 07/19 | ORIG L8572-L9833/26399 | SHA:30d1c07530fa
 # SYMS: L8572:MisoraApp._build_glossary_tab, L8647:MisoraApp._open_side_drawer, L8659:MisoraApp._close_side_drawer, L8670:MisoraApp._toggle_side_drawer, L8676:MisoraApp._switch_side_drawer_tab, L8704:MisoraApp._on_font_pref_changed, L8733:MisoraApp._on_custom_font_selected, L8743:MisoraApp._refresh_custom_fonts, L8756:MisoraApp._open_fonts_folder, L8768:MisoraApp._adjust_dialogue_font_size, L8776:MisoraApp._pick_theme_color, L8793:MisoraApp._commit_theme_hex, L8815:MisoraApp._apply_theme_preset, L8838:MisoraApp._reset_customization_defaults, L8862:MisoraApp._filter_glossary, L8877:MisoraApp._render_glossary_list, L8901:MisoraApp._on_glossary_click, L8910:MisoraApp._on_glossary_double_click, L8915:MisoraApp._insert_selected_glossary_tag, L8930:MisoraApp._insert_text_wrapper, L8994:MisoraApp.on_insert_ruby, L9138:MisoraApp._highlight_ngui_tags, L9171:MisoraApp._sync_gd_scroll_bounds, L9184:MisoraApp._on_gd_scrollbar, L9191:MisoraApp._on_gd_mousewheel, L9213:MisoraApp._auto_resize_dialogue_box, L9222:MisoraApp._on_toggle_continuous_view, L9282:MisoraApp._build_status_bar, L9324:MisoraApp._get_active_text_widget, L9346:MisoraApp._get_card_text_widget, L9362:MisoraApp._install_shortcuts_bindtag, L9371:MisoraApp._on_misora_shortcut, L9497:MisoraApp._show_csif_paste_chooser, L9638:MisoraApp._handle_editor_csif_paste, L9656:MisoraApp._bind_shortcuts, L9717:MisoraApp._toggle_continuous_shortcut, L9721:MisoraApp._on_ctrl_h, L9726:MisoraApp._on_ctrl_f, L9731:MisoraApp._on_ctrl_shift_f, L9739:MisoraApp._flush_active_widget, L9785:MisoraApp._norm_meta_path_key, L9795:MisoraApp._extract_or_compute_bundle_fingerprint, L9814:MisoraApp._refresh_entry_source_fingerprint
 
     def _build_glossary_tab(self, parent: tk.Frame) -> None:
@@ -719,16 +719,18 @@
         )
         action_bar.pack(fill="x", padx=8, pady=(0, 6))
 
-        self.lbl_status = self._tag_role(
-            tk.Label(action_bar, text=getattr(self, "_default_status_text", "Ready. Drag & Drop or open a .unity3d bundle or folder to begin."), font=("Segoe UI", 9), bg=t["bg_panel"], fg=t["fg_muted"]),
-            "label_muted"
+        self.ico_save = self.get_icon("save", (15, 15))
+        self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
+        self.btn_save.pack(side="right", padx=4)
+        create_tooltip(
+            self.btn_save,
+            "Save active story file / patch bundle & sync XUAT (Ctrl+Shift+S). Use Ctrl+S to save the .misora project.",
         )
-        self.lbl_status.pack(side="left", padx=8, pady=6)
 
-        self.status_progress_bar = ttk.Progressbar(action_bar, mode="determinate", length=150)
-        self.status_progress_bar.pack(side="left", padx=(4, 8), pady=4)
-        self.status_progress_bar.pack_forget()
-        self.progress_bar = self.status_progress_bar
+        self.ico_revert = self.get_icon("revert", (15, 15))
+        self.btn_revert = ttk.Button(action_bar, text=" Revert Box", image=self.ico_revert, compound="left", style="TButton", command=self.on_revert_box)
+        self.btn_revert.pack(side="right", padx=4)
+        create_tooltip(self.btn_revert, "Revert Box — Discard unsaved edits on the active dialogue box")
 
         self.var_sync_xuat = tk.BooleanVar(master=self, value=True)
         self.cb_sync_xuat = ttk.Checkbutton(
@@ -740,18 +742,16 @@
         self.cb_sync_xuat.pack(side="right", padx=(8, 12))
         create_tooltip(self.cb_sync_xuat, "Sync XUAT on Save — Keep matching XUAT .txt translation entries updated when saving")
 
-        self.ico_revert = self.get_icon("revert", (15, 15))
-        self.btn_revert = ttk.Button(action_bar, text=" Revert Box", image=self.ico_revert, compound="left", style="TButton", command=self.on_revert_box)
-        self.btn_revert.pack(side="right", padx=4)
-        create_tooltip(self.btn_revert, "Revert Box — Discard unsaved edits on the active dialogue box")
-
-        self.ico_save = self.get_icon("save", (15, 15))
-        self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
-        self.btn_save.pack(side="right", padx=4)
-        create_tooltip(
-            self.btn_save,
-            "Save active story file / patch bundle & sync XUAT (Ctrl+Shift+S). Use Ctrl+S to save the .misora project.",
+        self.lbl_status = self._tag_role(
+            tk.Label(action_bar, text=getattr(self, "_default_status_text", "Ready. Drag & Drop or open a .unity3d bundle or folder to begin."), font=("Segoe UI", 9), bg=t["bg_panel"], fg=t["fg_muted"], width=1, anchor="w"),
+            "label_muted"
         )
+        self.lbl_status.pack(side="left", fill="x", expand=True, padx=8, pady=6)
+
+        self.status_progress_bar = ttk.Progressbar(action_bar, mode="determinate", length=150)
+        self.status_progress_bar.pack(side="left", padx=(4, 8), pady=4)
+        self.status_progress_bar.pack_forget()
+        self.progress_bar = self.status_progress_bar
 
     def _get_active_text_widget(self) -> Optional[tk.Text]:
         """Resolve the currently active or focused Text widget safely without aliasing (Rule 3)."""

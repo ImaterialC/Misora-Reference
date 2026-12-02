@@ -1,5 +1,5 @@
-# misora.py PART 13/19 | ORIG L16580-L18055/26392 | SHA:a00dc33fc7cd
-# SYMS: L16580:MisoraApp.on_replace_all, L17216:MisoraApp._restore_failed_undo_op, L17234:MisoraApp.on_undo, L17294:MisoraApp.on_redo, L17354:MisoraApp._restore_bundle_atomic, L17385:MisoraApp._ensure_delta_target_active, L17406:MisoraApp._sync_open_bundle_after_disk_restore, L17490:MisoraApp._sync_open_text_after_disk_restore, L17567:MisoraApp._apply_delta, L17920:MisoraApp._sync_edit_menu_states, L17938:MisoraApp._switch_dock_tab, L17957:MisoraApp._set_left_panel_visible, L17997:MisoraApp._on_toggle_left_panel, L18002:MisoraApp._toggle_dock_collapse, L18007:MisoraApp._refresh_opened_files_list, L18039:MisoraApp._on_opened_files_click
+# misora.py PART 13/19 | ORIG L16584-L18059/26399 | SHA:30d1c07530fa
+# SYMS: L16584:MisoraApp.on_replace_all, L17220:MisoraApp._restore_failed_undo_op, L17238:MisoraApp.on_undo, L17298:MisoraApp.on_redo, L17358:MisoraApp._restore_bundle_atomic, L17389:MisoraApp._ensure_delta_target_active, L17410:MisoraApp._sync_open_bundle_after_disk_restore, L17494:MisoraApp._sync_open_text_after_disk_restore, L17571:MisoraApp._apply_delta, L17924:MisoraApp._sync_edit_menu_states, L17942:MisoraApp._switch_dock_tab, L17961:MisoraApp._set_left_panel_visible, L18001:MisoraApp._on_toggle_left_panel, L18006:MisoraApp._toggle_dock_collapse, L18011:MisoraApp._refresh_opened_files_list, L18043:MisoraApp._on_opened_files_click
 
     def on_replace_all(self) -> None:
         """Replace all occurrences in current file or across project/folder (BUG-24)."""

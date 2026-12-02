@@ -1,4 +1,4 @@
-# misora.py PART 02/19 | ORIG L1466-L2960/26392 | SHA:a00dc33fc7cd
+# misora.py PART 02/19 | ORIG L1466-L2960/26399 | SHA:30d1c07530fa
 # SYMS: L1466:ProjectDiffDialog.__init__, L1581:def write_atomic_utf8, L1592:def make_collision_resistant_backup_path, L1623:def _get_box_uid, L1635:def _hash_mtl_source, L1640:def compute_stable_lock_key, L1645:def get_document_stable_locks, L1662:def restore_stable_locks, L1688:class _ReplaceRowProxy, L1691:_ReplaceRowProxy.__init__, L1694:_ReplaceRowProxy.pack_forget, L1698:_ReplaceRowProxy.grid_remove, L1702:_ReplaceRowProxy.pack, L1706:_ReplaceRowProxy.grid, L1710:_ReplaceRowProxy.winfo_viewable, L1713:_ReplaceRowProxy.winfo_manager, L1717:class _AllScriptPoolCard, L1720:_AllScriptPoolCard.__init__, L1809:class _AllScriptBox0Card, L1812:_AllScriptBox0Card.__init__, L1872:class _XuatBoxSnapshot, L1880:class _XuatDocSnapshot, L1883:_XuatDocSnapshot.__init__, L1908:_XuatDocSnapshot.get_metadata, L1912:class _ProgressTask, L1922:class _ProgressTaskManager, L1939:_ProgressTaskManager.__init__, L1954:_ProgressTaskManager.post_start, L1963:_ProgressTaskManager.post_progress, L1977:_ProgressTaskManager.post_complete, L1980:_ProgressTaskManager.post_fail, L1983:_ProgressTaskManager.post_cancel, L1989:_ProgressTaskManager.start, L2000:_ProgressTaskManager.update, L2011:_ProgressTaskManager.complete, L2016:_ProgressTaskManager.fail, L2021:_ProgressTaskManager.cancel, L2026:_ProgressTaskManager._ensure_polling, L2037:_ProgressTaskManager._poll, L2045:_ProgressTaskManager.drain_now, L2115:_ProgressTaskManager._refresh_display, L2164:_ProgressTaskManager.shutdown, L2196:class MisoraApp, L2199:MisoraApp.__init__, L2610:MisoraApp._close_splash_safely, L2619:MisoraApp.withdraw, L2625:MisoraApp.deiconify, L2629:MisoraApp._clamp_window_to_work_area, L2659:MisoraApp.get_icon, L2663:MisoraApp.safe_clipboard_get, L2675:MisoraApp.safe_clipboard_set, L2691:MisoraApp._install_exception_hooks, L2708:MisoraApp.report_callback_exception, L2717:MisoraApp._on_app_exit, L2799:MisoraApp._teardown_app_resources, L2957:MisoraApp._on_root_destroy
 
     def __init__(
@@ -742,7 +742,7 @@ class MisoraApp(tk.Tk):
 
         self.title("Misora: Story Editor")
         self.geometry("1280x820")
-        self.minsize(980, 620)
+        self.minsize(720, 620)
         # Use super().withdraw() internally so initial splash hiding never flips _caller_withdrew (Q-05)
         super().withdraw()
 

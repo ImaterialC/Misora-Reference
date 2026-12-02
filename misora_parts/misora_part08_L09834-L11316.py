@@ -1,5 +1,5 @@
-# misora.py PART 08/19 | ORIG L9834-L11312/26392 | SHA:a00dc33fc7cd
-# SYMS: L9834:MisoraApp.open_file, L10107:MisoraApp._update_empty_state_visibility, L10132:MisoraApp._update_views, L10323:MisoraApp._update_raw_view, L10361:MisoraApp._sync_raw_edit_buttons, L10385:MisoraApp._exit_raw_edit_mode, L10395:MisoraApp.on_enter_raw_edit_mode, L10411:MisoraApp.on_cancel_raw_edit_mode, L10417:MisoraApp._parse_and_validate_raw_v2, L10497:MisoraApp._remap_locks_and_jp_keys, L10666:MisoraApp.on_apply_raw_commands, L10774:MisoraApp._flush_continuous_card_edits, L10842:MisoraApp._on_card_text_edited, L10919:MisoraApp._on_card_focus_in, L10932:MisoraApp._clear_card_registry, L10978:MisoraApp._highlight_active_card_header, L11000:MisoraApp._sync_header_controls_for_card, L11037:MisoraApp._copy_single_card_dialogue, L11045:MisoraApp._card_shortcut_wrap, L11057:MisoraApp._highlight_ngui_tags_for_widget, L11071:MisoraApp.on_copy_script, L11086:MisoraApp._on_cont_mousewheel, L11094:MisoraApp._resize_cont_canvas, L11103:MisoraApp._on_toggle_select_box_mode, L11120:MisoraApp._update_select_all_boxes_ui, L11146:MisoraApp._on_select_all_boxes, L11159:MisoraApp._on_deselect_all_boxes, L11170:MisoraApp._update_dialogue_select_box_ui, L11189:MisoraApp._on_dialogue_box_sel_toggle, L11199:MisoraApp._reset_speaker_pin, L11211:MisoraApp._on_toggle_pin_speaker, L11233:MisoraApp.on_select_whole_story, L11254:MisoraApp.on_text_cut, L11268:MisoraApp.on_text_copy, L11278:MisoraApp.on_text_paste, L11291:MisoraApp._push_undo, L11299:MisoraApp._mark_document_dirty
+# misora.py PART 08/19 | ORIG L9834-L11316/26399 | SHA:30d1c07530fa
+# SYMS: L9834:MisoraApp.open_file, L10107:MisoraApp._update_empty_state_visibility, L10132:MisoraApp._update_views, L10323:MisoraApp._update_raw_view, L10361:MisoraApp._sync_raw_edit_buttons, L10385:MisoraApp._exit_raw_edit_mode, L10395:MisoraApp.on_enter_raw_edit_mode, L10411:MisoraApp.on_cancel_raw_edit_mode, L10417:MisoraApp._parse_and_validate_raw_v2, L10497:MisoraApp._remap_locks_and_jp_keys, L10666:MisoraApp.on_apply_raw_commands, L10774:MisoraApp._flush_continuous_card_edits, L10842:MisoraApp._on_card_text_edited, L10919:MisoraApp._on_card_focus_in, L10932:MisoraApp._clear_card_registry, L10978:MisoraApp._highlight_active_card_header, L11000:MisoraApp._sync_header_controls_for_card, L11037:MisoraApp._copy_single_card_dialogue, L11045:MisoraApp._card_shortcut_wrap, L11057:MisoraApp._highlight_ngui_tags_for_widget, L11071:MisoraApp.on_copy_script, L11086:MisoraApp._on_cont_mousewheel, L11094:MisoraApp._resize_cont_canvas, L11103:MisoraApp._on_toggle_select_box_mode, L11120:MisoraApp._update_select_all_boxes_ui, L11146:MisoraApp._on_select_all_boxes, L11159:MisoraApp._on_deselect_all_boxes, L11170:MisoraApp._update_dialogue_select_box_ui, L11193:MisoraApp._on_dialogue_box_sel_toggle, L11203:MisoraApp._reset_speaker_pin, L11215:MisoraApp._on_toggle_pin_speaker, L11237:MisoraApp.on_select_whole_story, L11258:MisoraApp.on_text_cut, L11272:MisoraApp.on_text_copy, L11282:MisoraApp.on_text_paste, L11295:MisoraApp._push_undo, L11303:MisoraApp._mark_document_dirty
 
     def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
         """Open and display a .unity3d bundle or plain-text script file."""
@@ -1350,8 +1350,12 @@
         self.var_dialogue_box_sel.set(b_idx in self._selected_boxes)
         sel_count = len(self._selected_boxes)
         self.cb_dialogue_select.config(text=f"Select Box #{b_num} ({sel_count} selected)")
-        if not self.cb_dialogue_select.winfo_ismapped():
-            if hasattr(self, "lbl_gd_title") and self.lbl_gd_title.winfo_exists():
+        if self.cb_dialogue_select.winfo_manager() != "pack":
+            if (
+                hasattr(self, "lbl_gd_title")
+                and self.lbl_gd_title.winfo_exists()
+                and self.lbl_gd_title.winfo_manager() == "pack"
+            ):
                 self.cb_dialogue_select.pack(side="left", padx=(10, 0), after=self.lbl_gd_title)
             else:
                 self.cb_dialogue_select.pack(side="left", padx=(10, 0))

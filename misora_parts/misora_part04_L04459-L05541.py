@@ -1,4 +1,4 @@
-# misora.py PART 04/19 | ORIG L4459-L5541/26392 | SHA:a00dc33fc7cd
+# misora.py PART 04/19 | ORIG L4459-L5541/26399 | SHA:30d1c07530fa
 # SYMS: L4459:MisoraApp._set_project_folder, L4469:MisoraApp._resolve_xuat_text_root, L4484:MisoraApp._resolve_project_search_roots, L4521:MisoraApp._detect_environment, L4551:MisoraApp._get_backup_dir, L4561:MisoraApp._apply_styles, L4923:MisoraApp._build_menu, L5343:MisoraApp._build_search_bar, L5517:MisoraApp._show_replace_row, L5528:MisoraApp._hide_replace_row
 
     def _set_project_folder(self, folder: Union[str, Path]) -> None:
