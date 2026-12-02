@@ -1,5 +1,5 @@
-# misora.py PART 06/19 | ORIG L6986-L8467/26021 | SHA:0024fa1c3c60
-# SYMS: L6986:MisoraApp._on_debug_settings_changed, L6999:MisoraApp._sync_debug_menu_states, L7007:MisoraApp._on_open_debug_log_file, L7019:MisoraApp._on_clear_debug_log_file, L7027:MisoraApp._on_speaker_dropdown_clicked, L7077:MisoraApp._jump_to_speaker, L7113:MisoraApp._is_widget_in_speaker_popup, L7130:MisoraApp._is_speaker_popup_open, L7139:MisoraApp._get_speaker_autocomplete_candidates, L7167:MisoraApp._open_speaker_autocomplete, L7217:MisoraApp._get_monitor_work_area, L7254:MisoraApp._refresh_speaker_autocomplete, L7292:MisoraApp._close_speaker_autocomplete, L7313:MisoraApp._on_speaker_focus_in, L7325:MisoraApp._on_speaker_entry_clicked, L7331:MisoraApp._on_speaker_key_release, L7348:MisoraApp._on_speaker_nav_down, L7362:MisoraApp._on_speaker_nav_up, L7376:MisoraApp._on_speaker_enter, L7391:MisoraApp._on_speaker_escape, L7395:MisoraApp._on_speaker_listbox_click, L7403:MisoraApp._accept_speaker_autocomplete_selection, L7424:MisoraApp._restore_speaker_entry_focus, L7444:MisoraApp._on_speaker_focus_out, L7455:MisoraApp._on_speaker_focus_out_deferred, L7468:MisoraApp._on_speaker_virtual_edit, L7474:MisoraApp._assign_speaker_to_current_box, L7480:MisoraApp._append_speaker_attribute, L7487:MisoraApp._prompt_append_speaker_attribute, L7528:MisoraApp._is_widget_packed, L7535:MisoraApp._on_toggle_line_numbers, L7588:MisoraApp._on_toggle_column_ruler, L7620:MisoraApp._update_gutter_clean, L7635:MisoraApp._sync_continuous_gutter_scroll, L7643:MisoraApp._on_continuous_vscroll, L7652:MisoraApp._highlight_secret_whitespace, L7662:MisoraApp._shortcut_wrap, L7666:MisoraApp._shortcut_undo, L7670:MisoraApp._shortcut_redo, L7674:MisoraApp._set_ribbon_colors, L7685:MisoraApp._apply_active_ribbon_color, L7689:MisoraApp._apply_active_ribbon_gradient, L7694:MisoraApp.on_open_color_picker, L7709:MisoraApp.apply_ngui_wrapper, L7732:MisoraApp._sync_preview_toggle_availability, L7749:MisoraApp._update_top_header_title, L7761:MisoraApp._on_toggle_ngui_ribbon, L7780:MisoraApp._on_dialogue_preview_configure, L7791:MisoraApp._hide_dialogue_preview_and_restore_editor, L7802:MisoraApp._render_dialogue_preview_frame, L7940:MisoraApp._on_toggle_preview_compiled, L8006:MisoraApp._get_or_create_compiled_style_tag, L8042:MisoraApp._insert_compiled_ngui_text, L8180:MisoraApp._build_side_drawer, L8244:MisoraApp._build_customize_tab
+# misora.py PART 06/19 | ORIG L7115-L8571/26392 | SHA:a00dc33fc7cd
+# SYMS: L7115:MisoraApp._on_debug_settings_changed, L7128:MisoraApp._sync_debug_menu_states, L7136:MisoraApp._on_open_debug_log_file, L7148:MisoraApp._on_clear_debug_log_file, L7156:MisoraApp._on_speaker_dropdown_clicked, L7206:MisoraApp._jump_to_speaker, L7242:MisoraApp._is_widget_in_speaker_popup, L7259:MisoraApp._is_speaker_popup_open, L7268:MisoraApp._get_speaker_autocomplete_candidates, L7296:MisoraApp._open_speaker_autocomplete, L7346:MisoraApp._get_monitor_work_area, L7358:MisoraApp._refresh_speaker_autocomplete, L7396:MisoraApp._close_speaker_autocomplete, L7417:MisoraApp._on_speaker_focus_in, L7429:MisoraApp._on_speaker_entry_clicked, L7435:MisoraApp._on_speaker_key_release, L7452:MisoraApp._on_speaker_nav_down, L7466:MisoraApp._on_speaker_nav_up, L7480:MisoraApp._on_speaker_enter, L7495:MisoraApp._on_speaker_escape, L7499:MisoraApp._on_speaker_listbox_click, L7507:MisoraApp._accept_speaker_autocomplete_selection, L7528:MisoraApp._restore_speaker_entry_focus, L7548:MisoraApp._on_speaker_focus_out, L7559:MisoraApp._on_speaker_focus_out_deferred, L7572:MisoraApp._on_speaker_virtual_edit, L7578:MisoraApp._assign_speaker_to_current_box, L7584:MisoraApp._append_speaker_attribute, L7591:MisoraApp._prompt_append_speaker_attribute, L7632:MisoraApp._is_widget_packed, L7639:MisoraApp._on_toggle_line_numbers, L7692:MisoraApp._on_toggle_column_ruler, L7724:MisoraApp._update_gutter_clean, L7739:MisoraApp._sync_continuous_gutter_scroll, L7747:MisoraApp._on_continuous_vscroll, L7756:MisoraApp._highlight_secret_whitespace, L7766:MisoraApp._shortcut_wrap, L7770:MisoraApp._shortcut_undo, L7774:MisoraApp._shortcut_redo, L7778:MisoraApp._set_ribbon_colors, L7789:MisoraApp._apply_active_ribbon_color, L7793:MisoraApp._apply_active_ribbon_gradient, L7798:MisoraApp.on_open_color_picker, L7813:MisoraApp.apply_ngui_wrapper, L7836:MisoraApp._sync_preview_toggle_availability, L7853:MisoraApp._update_top_header_title, L7865:MisoraApp._on_toggle_ngui_ribbon, L7884:MisoraApp._on_dialogue_preview_configure, L7895:MisoraApp._hide_dialogue_preview_and_restore_editor, L7906:MisoraApp._render_dialogue_preview_frame, L8044:MisoraApp._on_toggle_preview_compiled, L8110:MisoraApp._get_or_create_compiled_style_tag, L8146:MisoraApp._insert_compiled_ngui_text, L8284:MisoraApp._build_side_drawer, L8348:MisoraApp._build_customize_tab
 
     def _on_debug_settings_changed(self) -> None:
         cats = {cat: (True if cat == ALWAYS_ON_CATEGORY else bool(var.get())) for cat, var in self.var_log_categories.items()}
@@ -233,41 +233,16 @@
         self._refresh_speaker_autocomplete()
 
     def _get_monitor_work_area(self, x: int, y: int) -> Tuple[int, int, int, int]:
-        """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y)."""
-        if sys.platform == "win32" and hasattr(ctypes, "windll"):
-            try:
-                class _RECT(ctypes.Structure):
-                    _fields_ = [
-                        ("left", ctypes.c_long),
-                        ("top", ctypes.c_long),
-                        ("right", ctypes.c_long),
-                        ("bottom", ctypes.c_long),
-                    ]
-
-                class _MONITORINFO(ctypes.Structure):
-                    _fields_ = [
-                        ("cbSize", ctypes.c_ulong),
-                        ("rcMonitor", _RECT),
-                        ("rcWork", _RECT),
-                        ("dwFlags", ctypes.c_ulong),
-                    ]
-
-                pt = wintypes.POINT(int(x), int(y))
-                hmon = ctypes.windll.user32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST = 2
-                if hmon:
-                    mi = _MONITORINFO()
-                    mi.cbSize = ctypes.sizeof(_MONITORINFO)
-                    if ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
-                        r = mi.rcWork
-                        return (int(r.left), int(r.top), int(r.right), int(r.bottom))
-            except Exception:
-                pass
+        """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y) (MAP-044)."""
         try:
-            sw = int(self.winfo_screenwidth() or 1920)
-            sh = int(self.winfo_screenheight() or 1080)
+            return _get_work_area(int(x), int(y), fallback_widget=self)
         except Exception:
-            sw, sh = 1920, 1080
-        return (0, 0, sw, sh)
+            try:
+                sw = int(self.winfo_screenwidth() or 1920)
+                sh = int(self.winfo_screenheight() or 1080)
+            except Exception:
+                sw, sh = 1920, 1080
+            return (0, 0, sw, sh)
 
     def _refresh_speaker_autocomplete(self) -> None:
         """Populate and position the speaker autocomplete listbox for current filter text."""

@@ -1,5 +1,120 @@
-# misora.py PART 02/19 | ORIG L1499-L2945/26021 | SHA:0024fa1c3c60
-# SYMS: L1499:def write_atomic_utf8, L1510:def make_collision_resistant_backup_path, L1541:def _get_box_uid, L1553:def _hash_mtl_source, L1558:def compute_stable_lock_key, L1563:def get_document_stable_locks, L1580:def restore_stable_locks, L1606:class _ReplaceRowProxy, L1609:_ReplaceRowProxy.__init__, L1612:_ReplaceRowProxy.pack_forget, L1616:_ReplaceRowProxy.grid_remove, L1620:_ReplaceRowProxy.pack, L1624:_ReplaceRowProxy.grid, L1628:_ReplaceRowProxy.winfo_viewable, L1631:_ReplaceRowProxy.winfo_manager, L1635:class _AllScriptPoolCard, L1638:_AllScriptPoolCard.__init__, L1727:class _AllScriptBox0Card, L1730:_AllScriptBox0Card.__init__, L1790:class _XuatBoxSnapshot, L1798:class _XuatDocSnapshot, L1801:_XuatDocSnapshot.__init__, L1826:_XuatDocSnapshot.get_metadata, L1830:class _ProgressTask, L1840:class _ProgressTaskManager, L1857:_ProgressTaskManager.__init__, L1872:_ProgressTaskManager.post_start, L1881:_ProgressTaskManager.post_progress, L1895:_ProgressTaskManager.post_complete, L1898:_ProgressTaskManager.post_fail, L1901:_ProgressTaskManager.post_cancel, L1907:_ProgressTaskManager.start, L1918:_ProgressTaskManager.update, L1929:_ProgressTaskManager.complete, L1934:_ProgressTaskManager.fail, L1939:_ProgressTaskManager.cancel, L1944:_ProgressTaskManager._ensure_polling, L1955:_ProgressTaskManager._poll, L1963:_ProgressTaskManager.drain_now, L2033:_ProgressTaskManager._refresh_display, L2082:_ProgressTaskManager.shutdown, L2114:class MisoraApp, L2117:MisoraApp.__init__, L2520:MisoraApp._close_splash_safely, L2529:MisoraApp.withdraw, L2535:MisoraApp.deiconify, L2539:MisoraApp.get_icon, L2543:MisoraApp.safe_clipboard_get, L2555:MisoraApp.safe_clipboard_set, L2571:MisoraApp._install_exception_hooks, L2588:MisoraApp.report_callback_exception, L2597:MisoraApp._on_app_exit, L2670:MisoraApp._teardown_app_resources, L2828:MisoraApp._on_root_destroy, L2832:MisoraApp.destroy, L2917:MisoraApp._cleanup_config_tmp_file
+# misora.py PART 02/19 | ORIG L1466-L2960/26392 | SHA:a00dc33fc7cd
+# SYMS: L1466:ProjectDiffDialog.__init__, L1581:def write_atomic_utf8, L1592:def make_collision_resistant_backup_path, L1623:def _get_box_uid, L1635:def _hash_mtl_source, L1640:def compute_stable_lock_key, L1645:def get_document_stable_locks, L1662:def restore_stable_locks, L1688:class _ReplaceRowProxy, L1691:_ReplaceRowProxy.__init__, L1694:_ReplaceRowProxy.pack_forget, L1698:_ReplaceRowProxy.grid_remove, L1702:_ReplaceRowProxy.pack, L1706:_ReplaceRowProxy.grid, L1710:_ReplaceRowProxy.winfo_viewable, L1713:_ReplaceRowProxy.winfo_manager, L1717:class _AllScriptPoolCard, L1720:_AllScriptPoolCard.__init__, L1809:class _AllScriptBox0Card, L1812:_AllScriptBox0Card.__init__, L1872:class _XuatBoxSnapshot, L1880:class _XuatDocSnapshot, L1883:_XuatDocSnapshot.__init__, L1908:_XuatDocSnapshot.get_metadata, L1912:class _ProgressTask, L1922:class _ProgressTaskManager, L1939:_ProgressTaskManager.__init__, L1954:_ProgressTaskManager.post_start, L1963:_ProgressTaskManager.post_progress, L1977:_ProgressTaskManager.post_complete, L1980:_ProgressTaskManager.post_fail, L1983:_ProgressTaskManager.post_cancel, L1989:_ProgressTaskManager.start, L2000:_ProgressTaskManager.update, L2011:_ProgressTaskManager.complete, L2016:_ProgressTaskManager.fail, L2021:_ProgressTaskManager.cancel, L2026:_ProgressTaskManager._ensure_polling, L2037:_ProgressTaskManager._poll, L2045:_ProgressTaskManager.drain_now, L2115:_ProgressTaskManager._refresh_display, L2164:_ProgressTaskManager.shutdown, L2196:class MisoraApp, L2199:MisoraApp.__init__, L2610:MisoraApp._close_splash_safely, L2619:MisoraApp.withdraw, L2625:MisoraApp.deiconify, L2629:MisoraApp._clamp_window_to_work_area, L2659:MisoraApp.get_icon, L2663:MisoraApp.safe_clipboard_get, L2675:MisoraApp.safe_clipboard_set, L2691:MisoraApp._install_exception_hooks, L2708:MisoraApp.report_callback_exception, L2717:MisoraApp._on_app_exit, L2799:MisoraApp._teardown_app_resources, L2957:MisoraApp._on_root_destroy
+
+    def __init__(
+        self,
+        parent: "MisoraApp",
+        diff_entries: List[WorkspaceDiffEntry],
+        target_name: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self.parent = parent
+        self.result: str = "cancel"
+        self.title("Open Project — Review Open Files")
+        self.geometry("620x380")
+        self.minsize(480, 280)
+        apply_window_icon(self)
+
+        t = dict(getattr(parent, "theme", None) or THEME)
+        t.setdefault("bg_main", t.get("bg_dark", THEME["bg_dark"]))
+        self.configure(bg=t["bg_main"])
+        fg_main = best_contrast_fg(t["bg_main"], t["fg_text"], "#ffffff")
+        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+
+        header_frame = tk.Frame(self, bg=t["bg_panel"], padx=12, pady=10)
+        header_frame.pack(fill="x")
+        proj_label = f"'{target_name}'" if target_name else "this project"
+        tk.Label(
+            header_frame,
+            text=f"Opening {proj_label} will replace your currently open files.",
+            bg=t["bg_panel"],
+            fg=t.get("misora_pink", fg_panel),
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+        tk.Label(
+            header_frame,
+            text="Review the file changes below. Unsaved edits will be lost unless you save first.",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).pack(fill="x", pady=(2, 0))
+
+        table_frame = tk.Frame(self, bg=t["bg_main"], padx=12, pady=8)
+        table_frame.pack(fill="both", expand=True)
+
+        cols = ("file", "status", "dirty")
+        tree = ttk.Treeview(table_frame, columns=cols, show="headings", height=10)
+        tree.heading("file", text="File")
+        tree.heading("status", text="Change")
+        tree.heading("dirty", text="State")
+        tree.column("file", width=340, anchor="w")
+        tree.column("status", width=110, anchor="center")
+        tree.column("dirty", width=110, anchor="center")
+
+        vsb = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+
+        status_labels = {"added": "Added", "removed": "Removed", "kept": "Kept"}
+        for entry in diff_entries:
+            tree.insert(
+                "",
+                "end",
+                values=(
+                    entry.display_name,
+                    status_labels.get(entry.status, entry.status.title()),
+                    "* Unsaved" if entry.is_dirty else "Clean",
+                ),
+            )
+
+        btn_bar = tk.Frame(self, bg=t["bg_main"], padx=12, pady=10)
+        btn_bar.pack(fill="x")
+
+        def _finish(choice: str) -> None:
+            self.result = choice
+            safe_grab_release(self)
+            try:
+                if self.winfo_exists():
+                    self.destroy()
+            except Exception:
+                pass
+
+        has_dirty = any(e.is_dirty for e in diff_entries)
+        btn_save = ttk.Button(
+            btn_bar,
+            text="Save Current",
+            style="Accent.TButton" if has_dirty else "TButton",
+            command=lambda: _finish("save"),
+        )
+        btn_save.pack(side="right", padx=(6, 0))
+        if not has_dirty:
+            btn_save.state(["disabled"])
+
+        ttk.Button(
+            btn_bar,
+            text="Discard & Open",
+            style="TButton" if has_dirty else "Accent.TButton",
+            command=lambda: _finish("discard"),
+        ).pack(side="right", padx=(6, 0))
+        ttk.Button(
+            btn_bar,
+            text="Cancel",
+            style="TButton",
+            command=lambda: _finish("cancel"),
+        ).pack(side="right")
+
+        self.protocol("WM_DELETE_WINDOW", lambda: _finish("cancel"))
+        self.bind("<Escape>", lambda _e: _finish("cancel"))
+        self.transient(parent)
+        try:
+            self.grab_set()
+        except Exception:
+            pass
+        parent.wait_window(self)
+
 
 def write_atomic_utf8(
     path: Union[str, Path],
@@ -731,6 +846,7 @@ class MisoraApp(tk.Tk):
         self._xuat_cleanup_settings_dialog: Optional[Any] = None
         self._progress_mgr: _ProgressTaskManager = _ProgressTaskManager(self)
         self._ui_ready: bool = False
+        self._exit_in_progress: bool = False
         self.selected_search_folder: Optional[Path] = None
 
         # Steps 3-4: Undo journal & opened-files cache
@@ -769,6 +885,7 @@ class MisoraApp(tk.Tk):
         self._as_body_w: int = 480
         self._as_body_h: int = 68
         self._as_pool_overscan: int = 3
+        self._as_highlighted_idx: Optional[int] = None
         self._bottom_tab: str = "raw"
         self._qe_session: Optional[Dict[str, Any]] = None
         self._qe_seg_widgets: List[tk.Text] = []
@@ -923,15 +1040,20 @@ class MisoraApp(tk.Tk):
             self._search_poll_job = None
             self._mtl_poll_job = None
 
-            # Restore saved window geometry and view toggles (Bug #2 / S9c)
+            # Restore saved window geometry and view toggles (Bug #2 / S9c / MAP-042)
             if hasattr(self, "_saved_geometry") and self._saved_geometry:
                 try:
-                    sw = self.winfo_screenwidth()
-                    sh = self.winfo_screenheight()
-                    safe_geom = sanitize_window_geometry(self._saved_geometry, sw, sh)
-                    self.geometry(safe_geom)
-                except Exception:
-                    pass
+                    sw = int(self.winfo_screenwidth() or 1920)
+                    sh = int(self.winfo_screenheight() or 1080)
+                    safe_geom = sanitize_window_geometry(
+                        self._saved_geometry, sw, sh, work_area_fn=self._get_monitor_work_area
+                    )
+                    if safe_geom:
+                        self.geometry(safe_geom)
+                except tk.TclError as exc:
+                    self.logger.warning("UI / Theme / Config", f"Failed to apply saved window geometry: {exc}")
+                except Exception as exc:
+                    self.logger.warning("UI / Theme / Config", f"Unexpected error restoring saved window geometry: {exc}")
             if hasattr(self, "_saved_continuous_view") and hasattr(self, "var_continuous_view"):
                 if self._saved_continuous_view:
                     self.var_continuous_view.set(True)
@@ -1019,6 +1141,7 @@ class MisoraApp(tk.Tk):
                     and not getattr(self, "_caller_withdrew", False)
                 ):
                     self.deiconify()
+                self._clamp_window_to_work_area()
 
         self.after_idle(_deferred_restore)
 
@@ -1040,6 +1163,36 @@ class MisoraApp(tk.Tk):
     def deiconify(self) -> None:  # type: ignore[override]
         self._caller_withdrew = False
         super().deiconify()
+
+    def _clamp_window_to_work_area(self) -> None:
+        """Clamp a revealed normal main window strictly inside its monitor work area (MAP-042)."""
+        try:
+            if (
+                not self.winfo_exists()
+                or getattr(self, "_destroyed", False)
+                or getattr(self, "_caller_withdrew", False)
+            ):
+                return
+            if self.state() != "normal":
+                return
+            self.update_idletasks()
+            cur_geom = self.geometry()
+            parsed = _parse_tk_geometry(cur_geom)
+            if parsed is None or parsed[0] <= 1 or parsed[1] <= 1:
+                return
+            sw = int(self.winfo_screenwidth() or 1920)
+            sh = int(self.winfo_screenheight() or 1080)
+            safe_geom = sanitize_window_geometry(
+                cur_geom, sw, sh, work_area_fn=self._get_monitor_work_area
+            )
+            if safe_geom and safe_geom != cur_geom:
+                self.geometry(safe_geom)
+        except Exception as exc:
+            try:
+                if hasattr(self, "logger") and self.logger:
+                    self.logger.warning("UI / Theme / Config", f"Post-reveal geometry clamp skipped: {exc}")
+            except Exception:
+                pass
 
     def get_icon(self, name: str, size: Tuple[int, int] = (20, 20), dpi_aware: bool = False) -> Optional[tk.PhotoImage]:
         """Retrieve an illustrated icon PhotoImage bound to this MisoraApp Tk instance."""
@@ -1105,59 +1258,68 @@ class MisoraApp(tk.Tk):
         Prompts Save/Discard/Cancel per dirty document.
         Aborts exit if Cancel is chosen or if any save fails.
         """
-        if not self._flush_active_widget():
-            if getattr(self, "logger", None):
-                self.logger.warning("UI / Theme / Config", "Exit aborted: failed to flush active editor widget.")
+        if getattr(self, "_exit_in_progress", False):
             return
-
-        dirty_paths = [
-            p for p, d in list(self.open_documents.items())
-            if (p == self.current_file_path and self.is_dirty) or d.get("dirty")
-        ]
-        if self.current_file_path and self.is_dirty:
-            cur_p = Path(self.current_file_path).resolve()
-            if cur_p not in [p.resolve() for p in dirty_paths]:
-                dirty_paths.append(cur_p)
-
-        for p in dirty_paths:
-            ans = messagebox.askyesnocancel(
-                "Unsaved Changes",
-                f"'{p.name}' has unsaved changes.\nSave before exiting?",
-                parent=self,
-            )
-            if ans is None:
-                return
-            if ans:
-                if not self._save_document_entry(p):
-                    return
-
-        # Sweep pending after jobs first (BUG-32)
+        self._exit_in_progress = True
+        completed_destroy = False
         try:
-            for job_id in self.tk.call("after", "info"):
-                try:
-                    self.after_cancel(job_id)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+            if not self._flush_active_widget():
+                if getattr(self, "logger", None):
+                    self.logger.warning("UI / Theme / Config", "Exit aborted: failed to flush active editor widget.")
+                return
 
-        self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
-        if not self._save_user_prefs(silent=True):
-            if getattr(self, "logger", None):
-                self.logger.warning(
-                    "UI / Theme / Config",
-                    f"Preferences could not be saved on exit ('{CONFIG_PATH}'); continuing exit.",
+            dirty_paths = [
+                p for p, d in list(self.open_documents.items())
+                if (p == self.current_file_path and self.is_dirty) or d.get("dirty")
+            ]
+            if self.current_file_path and self.is_dirty:
+                cur_p = Path(self.current_file_path).resolve()
+                if cur_p not in [p.resolve() for p in dirty_paths]:
+                    dirty_paths.append(cur_p)
+
+            for p in dirty_paths:
+                ans = messagebox.askyesnocancel(
+                    "Unsaved Changes",
+                    f"'{p.name}' has unsaved changes.\nSave before exiting?",
+                    parent=self,
                 )
+                if ans is None:
+                    return
+                if ans:
+                    if not self._save_document_entry(p):
+                        return
+
+            # Sweep pending after jobs first (BUG-32)
             try:
-                if hasattr(self, "winfo_exists") and self.winfo_exists():
-                    if hasattr(self, "set_status"):
-                        self.set_status("Warning: Failed to save preferences on exit.", is_error=True)
-                    elif hasattr(self, "lbl_status") and self.lbl_status is not None and self.lbl_status.winfo_exists():
-                        self.lbl_status.config(text="Warning: Failed to save preferences on exit.")
-            except tk.TclError:
+                for job_id in self.tk.call("after", "info"):
+                    try:
+                        self.after_cancel(job_id)
+                    except Exception:
+                        pass
+            except Exception:
                 pass
-        self._cleanup_drag_and_drop()
-        self.destroy()
+
+            self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
+            if not self._save_user_prefs(silent=True):
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "UI / Theme / Config",
+                        f"Preferences could not be saved on exit ('{CONFIG_PATH}'); continuing exit.",
+                    )
+                try:
+                    if hasattr(self, "winfo_exists") and self.winfo_exists():
+                        if hasattr(self, "set_status"):
+                            self.set_status("Warning: Failed to save preferences on exit.", is_error=True)
+                        elif hasattr(self, "lbl_status") and self.lbl_status is not None and self.lbl_status.winfo_exists():
+                            self.lbl_status.config(text="Warning: Failed to save preferences on exit.")
+                except tk.TclError:
+                    pass
+            self._cleanup_drag_and_drop()
+            completed_destroy = True
+            self.destroy()
+        finally:
+            if not completed_destroy:
+                self._exit_in_progress = False
 
     _TK_VAR_ATTRS = (
         "var_log_to_file", "var_xuat_safety_backup", "var_log_level",
@@ -1333,118 +1495,4 @@ class MisoraApp(tk.Tk):
     def _on_root_destroy(self, event: tk.Event) -> None:
         if event.widget is self:
             self._teardown_app_resources()
-
-    def destroy(self) -> None:
-        self._teardown_app_resources()
-
-        # S8b-2: Dispose all open document environments and prune icon cache
-        try:
-            for entry in list(getattr(self, "open_documents", {}).values()):
-                if isinstance(entry, dict) and entry.get("env"):
-                    dispose_unity_env(entry["env"])
-            if getattr(self, "current_unity_env", None):
-                dispose_unity_env(self.current_unity_env)
-                self.current_unity_env = None
-            prune_icon_cache(self)
-            prune_preview_cache(self)
-            if hasattr(self, "_all_script_render_images"):
-                self._all_script_render_images.clear()
-            if hasattr(self, "_dialogue_preview_images"):
-                self._dialogue_preview_images.clear()
-            if hasattr(self, "_clear_card_registry"):
-                self._clear_card_registry()
-            if hasattr(self, "_as_card_pool"):
-                self._as_card_pool.clear()
-            self._as_box0_card = None
-            if hasattr(self, "_qe_seg_widgets"):
-                self._qe_seg_widgets.clear()
-            self._qe_session = None
-        except Exception:
-            pass
-
-        if hasattr(self, "font_manager") and self.font_manager:
-            try:
-                self.font_manager.dispose()
-            except Exception:
-                pass
-
-        # Collect descendant widget refs before super().destroy() clears children dicts
-        _dead_widgets: List[Any] = []
-        _w_stack = list(getattr(self, "children", {}).values())
-        while _w_stack:
-            _w = _w_stack.pop()
-            _dead_widgets.append(_w)
-            _ch = getattr(_w, "children", None)
-            if isinstance(_ch, dict) and _ch:
-                _w_stack.extend(_ch.values())
-
-        # Collect detached Tk variables/images/fonts on the live Tcl main thread before super().destroy()
-        gc.collect()
-        try:
-            super().destroy()
-        except tk.TclError:
-            pass
-        finally:
-            # Break remaining widget/helper cycles so self.app = None frees _tkinter.tkapp synchronously on main thread
-            self._progress_mgr = None
-            if hasattr(self, "_all_menus") and isinstance(self._all_menus, list):
-                self._all_menus.clear()
-            for _w in _dead_widgets:
-                _ch = getattr(_w, "children", None)
-                if isinstance(_ch, dict):
-                    _ch.clear()
-                if hasattr(_w, "master"):
-                    _w.master = None
-                if hasattr(_w, "_tclCommands"):
-                    _w._tclCommands = None
-                if hasattr(_w, "tk"):
-                    _w.tk = None
-            _dead_widgets.clear()
-            if hasattr(self, "children") and isinstance(self.children, dict):
-                self.children.clear()
-            for attr, val in list(self.__dict__.items()):
-                if val is not self and (
-                    isinstance(val, tk.Misc)
-                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy")
-                ):
-                    setattr(self, attr, None)
-            gc.collect()
-            # Terminate background logger last inside safe try/except (BUG-32)
-            if hasattr(self, "logger") and self.logger:
-                try:
-                    self.logger.close()
-                except Exception:
-                    pass
-
-    # -------------------------------------------------------------------------
-    # Persistent Preferences & Contrast-Safe Theme Helpers (#2 & #13)
-    # -------------------------------------------------------------------------
-    def _cleanup_config_tmp_file(self, tmp_path: Path) -> bool:
-        """Remove an orphaned config .tmp file safely, clearing read-only bits on Windows (STAB-EXTRA-02)."""
-        try:
-            if not tmp_path.exists():
-                return True
-        except OSError as exc:
-            if getattr(self, "logger", None):
-                self.logger.warning("UI / Theme / Config", f"Could not stat config temp file '{tmp_path}': {exc}")
-            return False
-        try:
-            tmp_path.unlink(missing_ok=True)
-            return True
-        except PermissionError as first_err:
-            try:
-                os.chmod(tmp_path, 0o666)
-                tmp_path.unlink(missing_ok=True)
-                return True
-            except Exception as exc:
-                if getattr(self, "logger", None):
-                    self.logger.warning(
-                        "UI / Theme / Config",
-                        f"Failed removing orphan config temp file '{tmp_path}': {exc or first_err}",
-                    )
-                return False
-        except Exception as exc:
-            if getattr(self, "logger", None):
-                self.logger.warning("UI / Theme / Config", f"Failed removing orphan config temp file '{tmp_path}': {exc}")
-            return False
 

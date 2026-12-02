@@ -1,5 +1,107 @@
-# misora.py PART 04/19 | ORIG L4432-L5412/26021 | SHA:0024fa1c3c60
-# SYMS: L4432:MisoraApp._apply_styles, L4794:MisoraApp._build_menu, L5214:MisoraApp._build_search_bar, L5388:MisoraApp._show_replace_row, L5399:MisoraApp._hide_replace_row
+# misora.py PART 04/19 | ORIG L4459-L5541/26392 | SHA:a00dc33fc7cd
+# SYMS: L4459:MisoraApp._set_project_folder, L4469:MisoraApp._resolve_xuat_text_root, L4484:MisoraApp._resolve_project_search_roots, L4521:MisoraApp._detect_environment, L4551:MisoraApp._get_backup_dir, L4561:MisoraApp._apply_styles, L4923:MisoraApp._build_menu, L5343:MisoraApp._build_search_bar, L5517:MisoraApp._show_replace_row, L5528:MisoraApp._hide_replace_row
+
+    def _set_project_folder(self, folder: Union[str, Path]) -> None:
+        """Central setter for project_folder; replaces XUAT search roots cleanly (Rule 1)."""
+        p = Path(folder)
+        self.project_folder = p
+        self.bepinex_project_folder = p
+        xuat_dir = self._resolve_xuat_text_root(p)
+        self.xuat_search_roots = [xuat_dir] if (xuat_dir and xuat_dir.exists()) else []
+        if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
+            self._refresh_xuat_index_async()
+
+    def _resolve_xuat_text_root(self, proj_dir: Optional[Path]) -> Optional[Path]:
+        """Resolve XUAT text root strictly to Translation\\en\\Text (or Text)."""
+        if not proj_dir:
+            return None
+        candidates = [
+            proj_dir / "src" / "BepInEx" / "Translation" / "en" / "Text",
+            proj_dir / "BepInEx" / "Translation" / "en" / "Text",
+            proj_dir / "Translation" / "en" / "Text",
+            proj_dir / "Text",
+        ]
+        for c in candidates:
+            if c.is_dir():
+                return c
+        return proj_dir if proj_dir.is_dir() else None
+
+    def _resolve_project_search_roots(self, proj_dir: Optional[Path]) -> List[Path]:
+        """
+        Resolve Project Search cleanly into explicit bounded (Text, RedirectedResources) directories.
+        Uses OR condition so if only Text exists, it returns [Text] without falling through to [proj_dir].
+        CRITICAL INVARIANT: Strictly excludes BepInEx/plugins/ and BepInEx/config/.
+        """
+        if not proj_dir or not Path(proj_dir).exists():
+            return []
+        p = Path(proj_dir)
+
+        # Check candidate locations for Text and RedirectedResources (OR condition per Guard 1)
+        sub_bases = [
+            p / "BepInEx" / "Translation" / "en",
+            p / "Translation" / "en",
+            p,
+        ]
+        for base in sub_bases:
+            if base.is_dir():
+                t_dir = base / "Text"
+                r_dir = base / "RedirectedResources"
+                roots = []
+                if t_dir.is_dir():
+                    roots.append(t_dir)
+                if r_dir.is_dir():
+                    roots.append(r_dir)
+                if roots:
+                    return roots
+
+        # If base is itself Text or RedirectedResources
+        if p.name.lower() in ("text", "redirectedresources") and p.is_dir():
+            return [p]
+
+        # Plain directory without BepInEx structure: return p, but never plugins or config
+        if p.is_dir() and p.name.lower() not in ("plugins", "config"):
+            return [p]
+        return []
+
+    def _detect_environment(self) -> None:
+        """Auto-detect Priconne mod/translation project roots (BepInEx, MelonLoader, XUAT) and Notepad++."""
+        candidates = [
+            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx\Translation\en"),
+            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx"),
+        ]
+        active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if active_proj and active_proj.exists():
+            candidates.insert(0, active_proj)
+
+        found_proj = None
+        for c in candidates:
+            if c.exists():
+                found_proj = c
+                break
+
+        # If user has not explicitly configured project_folder, adopt the detected mod root
+        if not getattr(self, "project_folder", None) and found_proj:
+            self._set_project_folder(found_proj)
+        elif getattr(self, "project_folder", None):
+            self._set_project_folder(self.project_folder)
+
+        # Auto-detect Notepad++ if not already set
+        if not self.notepadpp_path or not Path(self.notepadpp_path).exists():
+            for npp_dir in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+                candidate = Path(npp_dir) / "Notepad++" / "notepad++.exe"
+                if candidate.is_file():
+                    self.notepadpp_path = candidate
+                    break
+
+    def _get_backup_dir(self) -> Path:
+        """Return user-configured backup folder, defaulting to SCRIPT_DIR / 'backups'."""
+        if self.backup_folder:
+            p = Path(self.backup_folder)
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        default_bak = SCRIPT_DIR / "backups"
+        default_bak.mkdir(parents=True, exist_ok=True)
+        return default_bak
 
     def _apply_styles(self) -> None:
         """Apply WCAG contrast-safe theme colors & UI font sizing to all ttk widgets."""

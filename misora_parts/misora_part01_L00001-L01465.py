@@ -1,5 +1,5 @@
-# misora.py PART 01/19 | ORIG L1-L1498/26021 | SHA:0024fa1c3c60
-# SYMS: L159:def _put_queue_cancellable, L181:def _get_app_version, L204:def _get_work_area, L265:class ToolTip, L268:ToolTip.__init__, L282:ToolTip.set_text, L292:ToolTip.on_enter, L301:ToolTip.on_leave, L305:ToolTip.on_destroy, L309:ToolTip.cancel_timer, L317:ToolTip.widget_exists, L323:ToolTip.show_tip, L378:ToolTip.hide_tip, L389:def create_tooltip, L640:def wcag_relative_luminance, L655:def wcag_contrast_ratio, L663:def best_contrast_fg, L676:def _ensure_wcag_fg, L690:def _wcag_muted_fg, L711:def init_process_dpi_awareness, L736:def sanitize_window_geometry, L764:class NguiColorPickerPopup, L772:NguiColorPickerPopup.__init__, L831:NguiColorPickerPopup._build_ui, L1045:NguiColorPickerPopup._select_stop, L1055:NguiColorPickerPopup._render_hue_bar, L1088:NguiColorPickerPopup._render_sv_map, L1126:NguiColorPickerPopup._render_gradient_preview, L1164:NguiColorPickerPopup._sync_ui_from_hsv, L1202:NguiColorPickerPopup._on_sv_drag, L1209:NguiColorPickerPopup._on_hue_drag, L1215:NguiColorPickerPopup._set_color_hex, L1229:NguiColorPickerPopup._on_hex_entry_commit, L1238:NguiColorPickerPopup._toggle_eyedropper, L1257:NguiColorPickerPopup._poll_eyedropper, L1319:NguiColorPickerPopup._stop_eyedropper, L1336:NguiColorPickerPopup._commit_single_color, L1342:NguiColorPickerPopup._commit_gradient_color, L1349:NguiColorPickerPopup._on_escape, L1355:NguiColorPickerPopup._on_close, L1371:def safe_grab_release, L1381:class ProjectDiffDialog, L1384:ProjectDiffDialog.__init__
+# misora.py PART 01/19 | ORIG L1-L1465/26392 | SHA:a00dc33fc7cd
+# SYMS: L161:def _put_queue_cancellable, L183:def _get_app_version, L206:def _get_work_area, L267:class ToolTip, L270:ToolTip.__init__, L284:ToolTip.set_text, L294:ToolTip.on_enter, L303:ToolTip.on_leave, L307:ToolTip.on_destroy, L311:ToolTip.cancel_timer, L319:ToolTip.widget_exists, L325:ToolTip.show_tip, L380:ToolTip.hide_tip, L391:def create_tooltip, L642:def wcag_relative_luminance, L657:def wcag_contrast_ratio, L665:def best_contrast_fg, L678:def _ensure_wcag_fg, L692:def _wcag_muted_fg, L713:def init_process_dpi_awareness, L738:def _parse_tk_geometry, L757:def _resolve_persistable_window_geometry, L791:def sanitize_window_geometry, L846:class NguiColorPickerPopup, L854:NguiColorPickerPopup.__init__, L913:NguiColorPickerPopup._build_ui, L1127:NguiColorPickerPopup._select_stop, L1137:NguiColorPickerPopup._render_hue_bar, L1170:NguiColorPickerPopup._render_sv_map, L1208:NguiColorPickerPopup._render_gradient_preview, L1246:NguiColorPickerPopup._sync_ui_from_hsv, L1284:NguiColorPickerPopup._on_sv_drag, L1291:NguiColorPickerPopup._on_hue_drag, L1297:NguiColorPickerPopup._set_color_hex, L1311:NguiColorPickerPopup._on_hex_entry_commit, L1320:NguiColorPickerPopup._toggle_eyedropper, L1339:NguiColorPickerPopup._poll_eyedropper, L1401:NguiColorPickerPopup._stop_eyedropper, L1418:NguiColorPickerPopup._commit_single_color, L1424:NguiColorPickerPopup._commit_gradient_color, L1431:NguiColorPickerPopup._on_escape, L1437:NguiColorPickerPopup._on_close, L1453:def safe_grab_release, L1463:class ProjectDiffDialog
 
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -66,6 +66,7 @@ try:
     from misora.assets.splash import MisoraSplashScreen
     from misora.core import (
         ALWAYS_ON_CATEGORY, LOG_CATEGORIES, LOG_LEVELS, Box, BoxSnapshot, BundleIOError,
+        ExternalBundleModifiedError, FileFingerprint, compute_file_fingerprint,
         BoxEditDelta, BoxSnapshotReplaceDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
@@ -105,6 +106,7 @@ except ImportError:
     from assets.splash import MisoraSplashScreen
     from core import (
         ALWAYS_ON_CATEGORY, LOG_CATEGORIES, LOG_LEVELS, Box, BoxSnapshot, BundleIOError,
+        ExternalBundleModifiedError, FileFingerprint, compute_file_fingerprint,
         BoxEditDelta, BoxSnapshotReplaceDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
@@ -736,30 +738,110 @@ def init_process_dpi_awareness() -> None:
                 pass
 
 
-def sanitize_window_geometry(geom_str: str, screen_w: int, screen_h: int) -> str:
-    """Validate and clamp a Tk geometry string to ensure it is within visible screen bounds (S9c)."""
+def _parse_tk_geometry(geom_str: str) -> Optional[Tuple[int, int, int, int]]:
+    """Parse a Tk geometry string WxH+X+Y (including signed +-N and legacy -N offsets) into (w, h, x, y)."""
     if not isinstance(geom_str, str) or not geom_str.strip():
-        return ""
-    m = re.match(r"^(\d+)x(\d+)([+-]\d+)([+-]\d+)$", geom_str.strip())
+        return None
+    m = re.match(
+        r"^\s*(\d+)x(\d+)(?:\+([+-]?\d+)|(-\d+))(?:\+([+-]?\d+)|(-\d+))\s*$",
+        geom_str,
+    )
     if not m:
-        return geom_str.strip()
-    w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        return None
+    w = int(m.group(1))
+    h = int(m.group(2))
+    if w <= 0 or h <= 0:
+        return None
+    x = int(m.group(3) if m.group(3) is not None else m.group(4))
+    y = int(m.group(5) if m.group(5) is not None else m.group(6))
+    return (w, h, x, y)
 
-    # Bound dimensions to screen limits
-    if screen_w > 0:
-        w = max(400, min(w, screen_w))
-    if screen_h > 0:
-        h = max(300, min(h, screen_h))
 
-    # Clamp x coordinate so at least 120px is within screen bounds
-    if screen_w > 0:
-        if x + 120 > screen_w or x < 0:
-            x = max(0, min(x, max(0, screen_w - w)))
+def _resolve_persistable_window_geometry(app_obj: Any) -> str:
+    """Resolve main-window geometry for persistence, keeping _saved_geometry when minimized/withdrawn/degenerate (MAP-042)."""
+    fallback = getattr(app_obj, "_saved_geometry", "")
+    fallback_str = fallback.strip() if isinstance(fallback, str) else ""
+    try:
+        state_fn = getattr(app_obj, "state", None)
+        cur_state = state_fn() if callable(state_fn) else "normal"
+    except Exception:
+        cur_state = "normal"
+    if isinstance(cur_state, str) and cur_state in ("iconic", "withdrawn"):
+        return fallback_str
+    geom_fn = getattr(app_obj, "geometry", None)
+    if not callable(geom_fn):
+        return fallback_str
+    try:
+        cur_geom = geom_fn()
+    except Exception:
+        return fallback_str
+    if not isinstance(cur_geom, str):
+        return fallback_str
+    parsed = _parse_tk_geometry(cur_geom)
+    if parsed is None:
+        return fallback_str
+    gw, gh, gx, gy = parsed
+    if gw < 200 or gh < 150 or gx <= -30000 or gy <= -30000:
+        return fallback_str
+    clean_geom = cur_geom.strip()
+    try:
+        app_obj._saved_geometry = clean_geom
+    except Exception:
+        pass
+    return clean_geom
 
-    # Clamp y coordinate so title bar (top 50px) is visible
-    if screen_h > 0:
-        if y + 50 > screen_h or y < 0:
-            y = max(0, min(y, max(0, screen_h - h)))
+
+def sanitize_window_geometry(
+    geom_str: str,
+    screen_w: int,
+    screen_h: int,
+    work_area: Optional[Tuple[int, int, int, int]] = None,
+    work_area_fn: Optional[Callable[[int, int], Tuple[int, int, int, int]]] = None,
+) -> str:
+    """Validate and clamp a Tk geometry string strictly inside monitor work-area bounds (S9c / MAP-042)."""
+    parsed = _parse_tk_geometry(geom_str)
+    if parsed is None:
+        return ""
+    w, h, x, y = parsed
+
+    resolved_wa: Optional[Tuple[int, int, int, int]] = None
+    if work_area is not None:
+        try:
+            if len(work_area) == 4:
+                wl, wt, wr, wb = (int(v) for v in work_area)
+                if wr > wl and wb > wt:
+                    resolved_wa = (wl, wt, wr, wb)
+        except (TypeError, ValueError):
+            resolved_wa = None
+
+    if resolved_wa is None and work_area_fn is not None:
+        try:
+            cand = work_area_fn(x + w // 2, y + h // 2)
+            if cand is not None and len(cand) == 4:
+                wl, wt, wr, wb = (int(v) for v in cand)
+                if wr > wl and wb > wt:
+                    resolved_wa = (wl, wt, wr, wb)
+        except Exception:
+            resolved_wa = None
+
+    if resolved_wa is None:
+        resolved_wa = (0, 0, int(screen_w), int(screen_h))
+
+    wa_left, wa_top, wa_right, wa_bottom = resolved_wa
+    wa_w = wa_right - wa_left
+    wa_h = wa_bottom - wa_top
+
+    # Clamp dimensions first (safe even if work area is smaller than 400x300)
+    if wa_w > 0:
+        w = max(min(400, wa_w), min(w, wa_w))
+    if wa_h > 0:
+        h = max(min(300, wa_h), min(h, wa_h))
+
+    # Full-containment clamp with wa_top / wa_left enforced last
+    if wa_w > 0:
+        x = max(wa_left, min(x, max(wa_left, wa_right - w)))
+    if wa_h > 0:
+        y = max(wa_top, min(y, max(wa_top, wa_bottom - h)))
 
     return f"{w}x{h}+{x}+{y}"
 
@@ -1383,119 +1465,4 @@ def safe_grab_release(dialog: Optional[tk.Toplevel]) -> None:
 
 class ProjectDiffDialog(tk.Toplevel):
     """Modal U-B18 Project Difference Mapping dialog before opening a .misora workspace."""
-
-    def __init__(
-        self,
-        parent: "MisoraApp",
-        diff_entries: List[WorkspaceDiffEntry],
-        target_name: str = "",
-    ) -> None:
-        super().__init__(parent)
-        self.parent = parent
-        self.result: str = "cancel"
-        self.title("Open Project — Review Open Files")
-        self.geometry("620x380")
-        self.minsize(480, 280)
-        apply_window_icon(self)
-
-        t = dict(getattr(parent, "theme", None) or THEME)
-        t.setdefault("bg_main", t.get("bg_dark", THEME["bg_dark"]))
-        self.configure(bg=t["bg_main"])
-        fg_main = best_contrast_fg(t["bg_main"], t["fg_text"], "#ffffff")
-        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-
-        header_frame = tk.Frame(self, bg=t["bg_panel"], padx=12, pady=10)
-        header_frame.pack(fill="x")
-        proj_label = f"'{target_name}'" if target_name else "this project"
-        tk.Label(
-            header_frame,
-            text=f"Opening {proj_label} will replace your currently open files.",
-            bg=t["bg_panel"],
-            fg=t.get("misora_pink", fg_panel),
-            font=("Segoe UI", 10, "bold"),
-            anchor="w",
-        ).pack(fill="x")
-        tk.Label(
-            header_frame,
-            text="Review the file changes below. Unsaved edits will be lost unless you save first.",
-            bg=t["bg_panel"],
-            fg=fg_panel,
-            font=("Segoe UI", 9),
-            anchor="w",
-        ).pack(fill="x", pady=(2, 0))
-
-        table_frame = tk.Frame(self, bg=t["bg_main"], padx=12, pady=8)
-        table_frame.pack(fill="both", expand=True)
-
-        cols = ("file", "status", "dirty")
-        tree = ttk.Treeview(table_frame, columns=cols, show="headings", height=10)
-        tree.heading("file", text="File")
-        tree.heading("status", text="Change")
-        tree.heading("dirty", text="State")
-        tree.column("file", width=340, anchor="w")
-        tree.column("status", width=110, anchor="center")
-        tree.column("dirty", width=110, anchor="center")
-
-        vsb = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=vsb.set)
-        tree.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
-
-        status_labels = {"added": "Added", "removed": "Removed", "kept": "Kept"}
-        for entry in diff_entries:
-            tree.insert(
-                "",
-                "end",
-                values=(
-                    entry.display_name,
-                    status_labels.get(entry.status, entry.status.title()),
-                    "* Unsaved" if entry.is_dirty else "Clean",
-                ),
-            )
-
-        btn_bar = tk.Frame(self, bg=t["bg_main"], padx=12, pady=10)
-        btn_bar.pack(fill="x")
-
-        def _finish(choice: str) -> None:
-            self.result = choice
-            safe_grab_release(self)
-            try:
-                if self.winfo_exists():
-                    self.destroy()
-            except Exception:
-                pass
-
-        has_dirty = any(e.is_dirty for e in diff_entries)
-        btn_save = ttk.Button(
-            btn_bar,
-            text="Save Current",
-            style="Accent.TButton" if has_dirty else "TButton",
-            command=lambda: _finish("save"),
-        )
-        btn_save.pack(side="right", padx=(6, 0))
-        if not has_dirty:
-            btn_save.state(["disabled"])
-
-        ttk.Button(
-            btn_bar,
-            text="Discard & Open",
-            style="TButton" if has_dirty else "Accent.TButton",
-            command=lambda: _finish("discard"),
-        ).pack(side="right", padx=(6, 0))
-        ttk.Button(
-            btn_bar,
-            text="Cancel",
-            style="TButton",
-            command=lambda: _finish("cancel"),
-        ).pack(side="right")
-
-        self.protocol("WM_DELETE_WINDOW", lambda: _finish("cancel"))
-        self.bind("<Escape>", lambda _e: _finish("cancel"))
-        self.transient(parent)
-        try:
-            self.grab_set()
-        except Exception:
-            pass
-        parent.wait_window(self)
-
 

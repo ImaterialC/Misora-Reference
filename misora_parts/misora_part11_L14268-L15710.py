@@ -1,5 +1,323 @@
-# misora.py PART 11/19 | ORIG L14419-L15917/26021 | SHA:0024fa1c3c60
-# SYMS: L14419:MisoraApp._clearable_xuat_sets, L14441:MisoraApp._sync_modified_boxes_to_xuat, L14534:MisoraApp._box_structural_signature, L14552:MisoraApp._build_doc_structural_signatures, L14567:MisoraApp._snapshot_and_remap_doc_metadata, L14677:MisoraApp._reload_diverged_entry_from_disk, L14795:MisoraApp._handle_stale_disk_diverged_before_save, L14835:MisoraApp.on_save, L15020:MisoraApp._save_active_document_state, L15059:MisoraApp._find_open_doc_key, L15076:MisoraApp._save_document_entry, L15178:MisoraApp.on_reload, L15185:MisoraApp.on_start_search, L15331:MisoraApp._reset_search_results_state, L15343:MisoraApp.on_cancel_search, L15355:MisoraApp._run_background_search, L15447:MisoraApp._process_search_queue, L15559:MisoraApp._render_search_results, L15622:MisoraApp._on_results_click, L15641:MisoraApp._on_results_step, L15654:MisoraApp._select_result_index, L15742:MisoraApp.on_clear_search, L15755:MisoraApp._sync_recent_files_menu, L15776:MisoraApp._clear_recent_files, L15781:MisoraApp.on_open_file, L15819:MisoraApp.on_open_folder, L15828:MisoraApp._get_project_display_path, L15844:MisoraApp._on_folder_path_var_trace, L15861:MisoraApp._sync_scope_widgets, L15895:MisoraApp.on_browse_scope_path, L15903:MisoraApp.on_browse_project_folder
+# misora.py PART 11/19 | ORIG L14268-L15710/26392 | SHA:a00dc33fc7cd
+# SYMS: L14268:MisoraApp._measure_dialogue_metrics, L14337:MisoraApp._update_char_overflow_indicator, L14364:MisoraApp._apply_overflow_highlights, L14397:MisoraApp._apply_gutter_overflow_tag, L14422:MisoraApp._draw_single_pixel_ruler, L14475:MisoraApp._redraw_pixel_rulers, L14504:MisoraApp.on_revert_box, L14508:MisoraApp.on_insert_playername, L14511:MisoraApp._build_xuat_batch_targets, L14586:MisoraApp._clearable_xuat_sets, L14608:MisoraApp._sync_modified_boxes_to_xuat, L14701:MisoraApp._box_structural_signature, L14719:MisoraApp._build_doc_structural_signatures, L14734:MisoraApp._snapshot_and_remap_doc_metadata, L14844:MisoraApp._reload_diverged_entry_from_disk, L14964:MisoraApp._prompt_external_bundle_conflict, L15030:MisoraApp._check_external_bundle_conflict_before_save, L15091:MisoraApp._handle_stale_disk_diverged_before_save, L15131:MisoraApp.on_save, L15345:MisoraApp._save_active_document_state, L15384:MisoraApp._find_open_doc_key, L15401:MisoraApp._save_document_entry, L15534:MisoraApp.on_reload, L15541:MisoraApp.on_start_search, L15687:MisoraApp._reset_search_results_state, L15699:MisoraApp.on_cancel_search
+
+    def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
+        """Shared pixel-calibrated dialogue measurement helper (S17 / S02 / S09 U-07).
+
+        Uses constant Nunito Bold ruler font for `safe_w` (54 digit-widths)
+        and active editor font for rendered line widths, with O(1) fast-path
+        for non-overflowing lines and O(log L) binary search when overflowing.
+        """
+        f = self._get_dialogue_measure_font()
+        safe_w = self._get_54d_reference_safe_w()
+        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
+        placeholder_sample = "PlayerName"
+
+        raw_lines = text.split("\n") if text else [""]
+        line_metrics: List[Dict[str, Any]] = []
+
+        for line_no, raw_line in enumerate(raw_lines, start=1):
+            units: List[Tuple[int, str]] = []
+            pos = 0
+            for m in NGUI_TOKEN_RE.finditer(raw_line):
+                if m.start() > pos:
+                    for j in range(pos, m.start()):
+                        units.append((j, raw_line[j]))
+                tok = m.group(0)
+                ruby_m = RUBY_RE.fullmatch(tok)
+                if ruby_m:
+                    base_start = m.start(3)
+                    base_end = m.end(3)
+                    if base_start >= 0 and base_end >= base_start:
+                        for j in range(base_start, base_end):
+                            units.append((j, raw_line[j]))
+                elif PLACEHOLDER_RE.fullmatch(tok):
+                    units.append((m.start(), placeholder_sample))
+                pos = m.end()
+            if pos < len(raw_line):
+                for j in range(pos, len(raw_line)):
+                    units.append((j, raw_line[j]))
+
+            full_rendered = "".join(piece for _, piece in units)
+            pixel_width = int(f.measure(full_rendered)) if full_rendered else 0
+            overflow_raw_start: Optional[int] = None
+
+            if pixel_width > safe_w and units:
+                lo, hi = 1, len(units)
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
+                    if w_mid > safe_w:
+                        hi = mid
+                    else:
+                        lo = mid + 1
+                overflow_raw_start = units[lo - 1][0]
+
+            line_metrics.append({
+                "line_no": line_no,
+                "pixel_width": pixel_width,
+                "overflow_raw_start": overflow_raw_start,
+                "raw_len": len(raw_line),
+            })
+
+        line_count = len(raw_lines)
+        return {
+            "safe_w": safe_w,
+            "digit_w": digit_w,
+            "line_count": line_count,
+            "has_line_overflow": line_count >= 4,
+            "has_width_overflow": any(l["overflow_raw_start"] is not None for l in line_metrics),
+            "lines": line_metrics,
+        }
+
+    def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
+        """Update pixel-calibrated 54d x 3L indicator in dialogue header (U06, DEF-04)."""
+        lbl = getattr(self, "lbl_char_overflow", None)
+        if not lbl or not lbl.winfo_exists():
+            return
+        t = self.theme
+        if getattr(self, "is_box0_active", False):
+            lbl.config(text="Metadata (unmeasured)", fg=t["fg_muted"])
+            return
+        if text is None:
+            if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+                text = self.txt_dialogue.get("1.0", "end-1c")
+            else:
+                text = ""
+        metrics = self._measure_dialogue_metrics(text)
+        digit_w = max(1e-6, float(metrics["digit_w"]))
+        max_px = max((l["pixel_width"] for l in metrics["lines"]), default=0)
+        d_equiv = int(round(max_px / digit_w))
+        line_count = metrics["line_count"]
+        is_ov = bool(metrics["has_width_overflow"] or metrics["has_line_overflow"])
+        ov_fg = "#c9184a" if self._is_light_theme() else "#ff5c7c"
+        d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= DIALOGUE_MAX_DIGITS) else ""
+        lbl.config(
+            text=f"{d_prefix}{d_equiv}/{DIALOGUE_MAX_DIGITS}d · {line_count}/{DIALOGUE_MAX_LINES}L",
+            fg=ov_fg if is_ov else t["fg_muted"],
+        )
+
+    def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
+        """Apply inline horizontal (>54d) and full-line vertical (>= 4 lines) overflow highlights (Box 0 & Preview immune)."""
+        if not widget or not widget.winfo_exists():
+            return
+        if widget is getattr(self, "txt_dialogue_preview", None):
+            try:
+                widget.tag_remove("line_overflow", "1.0", tk.END)
+            except Exception:
+                pass
+            return
+        if getattr(self, "is_box0_active", False) and widget in (
+            getattr(self, "txt_dialogue", None),
+            getattr(self, "txt_dialogue_preview", None),
+        ):
+            try:
+                widget.tag_remove("line_overflow", "1.0", tk.END)
+            except Exception:
+                pass
+            return
+        try:
+            widget.tag_remove("line_overflow", "1.0", tk.END)
+            text = widget.get("1.0", "end-1c")
+            metrics = self._measure_dialogue_metrics(text)
+            for info in metrics["lines"]:
+                ln = info["line_no"]
+                ov_start = info["overflow_raw_start"]
+                if ln >= 4:
+                    widget.tag_add("line_overflow", f"{ln}.0", f"{ln}.end")
+                elif ov_start is not None:
+                    widget.tag_add("line_overflow", f"{ln}.{ov_start}", f"{ln}.end")
+        except Exception:
+            pass
+
+    def _apply_gutter_overflow_tag(self, gutter_widget: Optional[tk.Text]) -> None:
+        """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
+        if not gutter_widget or not gutter_widget.winfo_exists():
+            return
+        if getattr(self, "is_box0_active", False) and gutter_widget == getattr(self, "gutter_clean", None):
+            try:
+                gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
+            except Exception:
+                pass
+            return
+        try:
+            ov_fg = "#ff5c7c" if not self._is_light_theme() else "#c9184a"
+            d_sz = self.dialogue_font_size
+            gutter_widget.tag_configure(
+                "gutter_overflow",
+                foreground=ov_fg,
+                font=self._get_dialogue_font_tuple(d_sz, "bold"),
+            )
+            gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
+            total_lines = int(gutter_widget.index("end-1c").split(".")[0])
+            if total_lines >= 4:
+                gutter_widget.tag_add("gutter_overflow", "4.0", tk.END)
+        except Exception:
+            pass
+
+    def _draw_single_pixel_ruler(self, canvas: tk.Canvas, x0: int) -> None:
+        """Render tick marks and constant 54 digit-width overflow zone on a Canvas ruler (U19)."""
+        if not canvas or not canvas.winfo_exists():
+            return
+        t = self.theme
+        light = self._is_light_theme()
+        gutter_bg = "#e8e8e8" if light else "#2d2d30"
+        gutter_fg = "#707070" if light else "#858585"
+        red_zone_bg = "#ffd6dc" if light else "#4a1c24"
+        red_fg = "#c9184a" if light else "#ff5c7c"
+        marker_fg = t["misora_pink"]
+
+        canvas.configure(bg=gutter_bg)
+        canvas.delete("all")
+
+        safe_w = self._get_54d_reference_safe_w()
+        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
+        ch = max(20, int(canvas.winfo_height() or 20))
+        cw = max(int(canvas.winfo_width() or 0), int(x0 + safe_w + 180))
+
+        # Red overflow zone past 54 digit-widths
+        ov_x = x0 + safe_w
+        canvas.create_rectangle(ov_x, 0, cw, ch, fill=red_zone_bg, outline="")
+        canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
+
+        col = 0
+        while True:
+            tx = x0 + int(round(col * digit_w))
+            if tx > cw - 8:
+                break
+            is_major = (col % 10 == 0) or (col == DIALOGUE_MAX_DIGITS)
+            tick_h = 8 if is_major else 4
+            tick_col = red_fg if col > DIALOGUE_MAX_DIGITS else (marker_fg if col == DIALOGUE_MAX_DIGITS else gutter_fg)
+            canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=tick_col, width=2 if col == DIALOGUE_MAX_DIGITS else 1)
+            if is_major:
+                if col == DIALOGUE_MAX_DIGITS:
+                    canvas.create_text(
+                        ov_x - 3, 2, text=f"{DIALOGUE_MAX_DIGITS}d", anchor="ne", fill=tick_col, font=("Segoe UI", 7, "bold")
+                    )
+                elif col != 50:
+                    canvas.create_text(
+                        tx + 2, 2, text=str(col), anchor="nw", fill=tick_col, font=("Segoe UI", 7, "normal")
+                    )
+            if col == 50:
+                col = DIALOGUE_MAX_DIGITS
+            elif col == DIALOGUE_MAX_DIGITS:
+                col = 55
+            else:
+                col += 5
+
+        canvas.create_line(ov_x, 0, ov_x, ch, fill=marker_fg, width=2)
+        canvas.create_text(ov_x + 5, 2, text=f">{DIALOGUE_MAX_DIGITS}d", anchor="nw", fill=red_fg, font=("Segoe UI", 7, "bold"))
+
+    def _redraw_pixel_rulers(self) -> None:
+        """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
+        if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
+            x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
+            try:
+                if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
+                    x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
+            except Exception:
+                pass
+            self._draw_single_pixel_ruler(self.ruler_clean, max(0, x0_clean))
+
+        if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
+            x0_cont = 33
+            try:
+                vis_cards = getattr(self, "_as_visible_cards", {})
+                first_txt = next(
+                    (c.txt_body for c in vis_cards.values() if c and c.winfo_exists() and c.txt_body.winfo_ismapped()),
+                    None,
+                )
+                if first_txt is not None and self.ruler_cont.winfo_ismapped():
+                    x0_cont = (
+                        (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx())
+                        + int(first_txt.cget("bd") or 1)
+                        + int(first_txt.cget("padx") or 8)
+                    )
+            except Exception:
+                pass
+            self._draw_single_pixel_ruler(self.ruler_cont, max(0, x0_cont))
+
+    def on_revert_box(self) -> None:
+        if self.current_file_path:
+            self.open_file(self.current_file_path, reload_from_disk=True)
+
+    def on_insert_playername(self) -> None:
+        self.apply_ngui_wrapper("{playername}", "")
+
+    def _build_xuat_batch_targets(
+        self,
+        doc: Any,
+        boxes_or_indices: Iterable[Any],
+        orig_jp_map: Dict[int, str],
+    ) -> Tuple[List[BatchSyncTarget], Dict[str, Any]]:
+        """Resolve modified boxes/indices to deterministic BatchSyncTargets and caller metadata."""
+        targets: List[BatchSyncTarget] = []
+        meta: Dict[str, Any] = {
+            "uid_to_indices": {},
+            "index_to_uid": {},
+            "token_to_indices": {},
+            "token_to_uid": {},
+            "ineligible_indices": set(),
+            "ineligible_uids": set(),
+            "ineligible_box_count": 0,
+        }
+        ineligible_tokens: Set[str] = set()
+        boxes = getattr(doc, "boxes", None) if doc else None
+        for seq, item in enumerate(boxes_or_indices):
+            if isinstance(item, int):
+                b_idx = item
+                if not boxes or not (0 <= b_idx < len(boxes)):
+                    meta["ineligible_indices"].add(b_idx)
+                    ineligible_tokens.add(f"idx:{b_idx}")
+                    continue
+                box_obj = boxes[b_idx]
+            else:
+                box_obj = item
+                if box_obj is None:
+                    continue
+                b_idx = getattr(box_obj, "index", -1)
+
+            b_uid = _get_box_uid(box_obj)
+            if b_idx >= 0:
+                meta["index_to_uid"][b_idx] = b_uid
+                if b_uid is not None:
+                    meta["uid_to_indices"].setdefault(b_uid, set()).add(b_idx)
+
+            orig_key = ""
+            if b_uid is not None:
+                # Prefer document's orig_jp_map before global sync_manager cache; no positional fallback
+                orig_key = orig_jp_map.get(b_uid, "") or self.sync_manager.get_jp_key(b_uid, "")
+            elif boxes and hasattr(self, "_original_box_texts") and 0 <= b_idx < len(boxes):
+                orig_key = self._original_box_texts.get(b_idx, "")
+
+            if not orig_key:
+                if b_idx >= 0:
+                    meta["ineligible_indices"].add(b_idx)
+                if b_uid is not None:
+                    meta["ineligible_uids"].add(b_uid)
+                ineligible_tokens.add(f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}"))
+                continue
+
+            token = f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}")
+            meta["token_to_uid"][token] = b_uid
+            if b_idx >= 0:
+                meta["token_to_indices"].setdefault(token, set()).add(b_idx)
+
+            norm_exact = normalize_xuat_key(orig_key, strip_ngui=False)
+            norm_stripped = normalize_xuat_key(orig_key, strip_ngui=True)
+            targets.append(
+                BatchSyncTarget(
+                    target_token=token,
+                    box_uid=b_uid,
+                    jp_key=orig_key,
+                    norm_key=norm_exact,
+                    new_english=box_obj.clean_text,
+                    box_index=b_idx,
+                    norm_key_stripped=norm_stripped,
+                )
+            )
+        meta["ineligible_box_count"] = len(ineligible_tokens)
+        return targets, meta
 
     @staticmethod
     def _clearable_xuat_sets(result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]] = None) -> Tuple[Set[int], Set[int], Set[str]]:
@@ -271,6 +589,7 @@
 
             if entry.get("is_bundle", False):
                 b_doc, new_env, b_obj, _ = load_bundle_story(file_path)
+                new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, file_path)
                 new_jp = {
                     _get_box_uid(b): b.clean_text
                     for b in (getattr(b_doc, "boxes", None) or [])
@@ -300,6 +619,7 @@
                 entry["plain_text"] = ""
                 entry["dirty"] = False
                 entry["stale_disk_diverged"] = False
+                entry["source_fingerprint"] = new_fp
                 entry["boxes_count"] = len(b_doc.boxes)
                 entry["locked_box_uids"] = set()
                 entry["modified_box_uids"] = set()
@@ -377,6 +697,133 @@
             messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
         return False
 
+    def _prompt_external_bundle_conflict(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+        is_missing: bool = False,
+    ) -> bool:
+        """Prompt user on external .unity3d modification/deletion before save (DEC-18).
+
+        Returns True ONLY when user explicitly chooses Overwrite Anyway (No).
+        Returns False on Reload (Yes) or Cancel (None).
+        """
+        if is_missing:
+            title = "Bundle Missing on Disk"
+            prompt_msg = (
+                f"'{file_path.name}' no longer exists on disk (deleted or moved externally).\n\n"
+                "Yes = Reload from Disk (unavailable while missing; keeps edits in memory)\n"
+                "No = Overwrite Anyway (recreates bundle from current in-memory edits)\n"
+                "Cancel = Cancel Save"
+            )
+        else:
+            title = "External Bundle Modified"
+            prompt_msg = (
+                f"'{file_path.name}' was modified externally on disk since it was loaded.\n\n"
+                "Yes = Reload from Disk (discards unsaved edits)\n"
+                "No = Overwrite Anyway (overwrites external changes on disk)\n"
+                "Cancel = Cancel Save"
+            )
+        ans = messagebox.askyesnocancel(
+            title,
+            prompt_msg,
+            default=messagebox.CANCEL,
+            icon=messagebox.WARNING,
+            parent=self,
+        )
+        if ans is None:
+            return False
+        if ans:
+            if is_missing or not Path(file_path).is_file():
+                if isinstance(entry, dict):
+                    entry["dirty"] = True
+                    entry["stale_disk_diverged"] = True
+                if is_active:
+                    self.is_dirty = True
+                err_msg = (
+                    f"Cannot reload '{file_path.name}' because the file is missing on disk. "
+                    "Unsaved edits in memory have been preserved."
+                )
+                if getattr(self, "logger", None):
+                    self.logger.warning("File I/O", err_msg)
+                messagebox.showerror("Reload Failed", err_msg, parent=self)
+                return False
+            if is_active:
+                old_doc = entry.get("doc") if isinstance(entry, dict) else None
+                reloaded = self.open_file(file_path, reload_from_disk=True)
+                if reloaded:
+                    matched_k = self._find_open_doc_key(file_path) if hasattr(self, "_find_open_doc_key") else None
+                    if matched_k and matched_k in self.open_documents:
+                        reloaded_entry = self.open_documents[matched_k]
+                        if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                            reloaded_entry["stale_disk_diverged"] = False
+            elif isinstance(entry, dict):
+                self._reload_diverged_entry_from_disk(file_path, entry)
+            return False
+        return True
+
+    def _check_external_bundle_conflict_before_save(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+    ) -> Tuple[bool, Optional[str]]:
+        """Run Layer 1 DEC-18 external modification preflight for .unity3d bundles.
+
+        Returns (proceed_with_save, expected_source_sha256).
+        """
+        stored = entry.get("source_fingerprint") if isinstance(entry, dict) else None
+        if not isinstance(stored, FileFingerprint):
+            return True, None
+
+        try:
+            st = file_path.stat()
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed inspecting bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot inspect bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if (st.st_size, st.st_mtime_ns) == (stored.size, stored.mtime_ns):
+            return True, stored.sha256
+
+        try:
+            live = compute_file_fingerprint(file_path)
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except (OSError, BundleIOError) as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed hashing bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot read bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if live.sha256 == stored.sha256:
+            if isinstance(entry, dict):
+                entry["source_fingerprint"] = live
+            return True, live.sha256
+
+        overwrite = self._prompt_external_bundle_conflict(
+            file_path, entry, is_active=is_active, is_missing=False
+        )
+        return (True, None) if overwrite else (False, None)
+
     def _handle_stale_disk_diverged_before_save(
         self,
         file_path: Path,
@@ -436,6 +883,15 @@
         )
         if not proceed_save:
             return False
+
+        bypass_dec18 = bool(restore_stale_on_fail)
+        expected_bundle_sha256: Optional[str] = None
+        if self.is_bundle_file and not bypass_dec18:
+            proceed_dec18, expected_bundle_sha256 = self._check_external_bundle_conflict_before_save(
+                cur_p, active_entry, is_active=True
+            )
+            if not proceed_dec18:
+                return False
 
         try:
             backup_dir = self._get_backup_dir()
@@ -502,14 +958,34 @@
                 if self.current_file_path.is_file() and backup_dir:
                     bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
                     shutil.copy2(self.current_file_path, bak_path)
-                written_size = save_bundle_story(
-                    self.current_unity_env,
-                    self.current_text_obj,
-                    self.current_doc,
-                    self.current_file_path,
-                    backup_dir=None
-                )
-                if cur_p in self.open_documents:
+                try:
+                    written_size = save_bundle_story(
+                        self.current_unity_env,
+                        self.current_text_obj,
+                        self.current_doc,
+                        self.current_file_path,
+                        backup_dir=None,
+                        expected_source_sha256=expected_bundle_sha256,
+                    )
+                except ExternalBundleModifiedError:
+                    if not self._prompt_external_bundle_conflict(
+                        cur_p, active_entry, is_active=True, is_missing=not cur_p.is_file()
+                    ):
+                        if restore_stale_on_fail and isinstance(active_entry, dict):
+                            active_entry["stale_disk_diverged"] = True
+                        return False
+                    written_size = save_bundle_story(
+                        self.current_unity_env,
+                        self.current_text_obj,
+                        self.current_doc,
+                        self.current_file_path,
+                        backup_dir=None,
+                        expected_source_sha256=None,
+                    )
+                self._refresh_entry_source_fingerprint(active_entry, cur_p)
+                if isinstance(active_entry, dict):
+                    active_entry["dirty"] = False
+                elif cur_p in self.open_documents:
                     self.open_documents[cur_p]["dirty"] = False
                 self.is_dirty = False
                 self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
@@ -676,6 +1152,15 @@
         if not proceed_save:
             return False
 
+        bypass_dec18 = bool(restore_stale_on_fail)
+        expected_bundle_sha256: Optional[str] = None
+        if entry.get("is_bundle", False) and not bypass_dec18:
+            proceed_dec18, expected_bundle_sha256 = self._check_external_bundle_conflict_before_save(
+                cur_p, entry, is_active=False
+            )
+            if not proceed_dec18:
+                return False
+
         backup_dir = self._get_backup_dir()
         modified_uids = set(entry.get("modified_box_uids", set()))
 
@@ -691,9 +1176,31 @@
                 if cur_p.is_file() and backup_dir:
                     bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
                     shutil.copy2(cur_p, bak_path)
-                written_size = save_bundle_story(
-                    env, obj, doc, cur_p, backup_dir=None
-                )
+                try:
+                    written_size = save_bundle_story(
+                        env,
+                        obj,
+                        doc,
+                        cur_p,
+                        backup_dir=None,
+                        expected_source_sha256=expected_bundle_sha256,
+                    )
+                except ExternalBundleModifiedError:
+                    if not self._prompt_external_bundle_conflict(
+                        cur_p, entry, is_active=False, is_missing=not cur_p.is_file()
+                    ):
+                        if restore_stale_on_fail and isinstance(entry, dict):
+                            entry["stale_disk_diverged"] = True
+                        return False
+                    written_size = save_bundle_story(
+                        env,
+                        obj,
+                        doc,
+                        cur_p,
+                        backup_dir=None,
+                        expected_source_sha256=None,
+                    )
+                self._refresh_entry_source_fingerprint(entry, cur_p)
                 entry["dirty"] = False
                 self._record_saved_checkpoint(cur_p, doc, "")
                 self.undo_journal.mark_saved(str(cur_p))
@@ -937,566 +1444,3 @@
             self.lbl_status.config(text="Cancelling search...")
         self.logger.info("Search", "Search cancelled by user.")
 
-    def _run_background_search(
-        self,
-        paths: List[Path],
-        options: SearchOptions,
-        mem_docs: Optional[Dict[Path, Any]] = None,
-        search_seq: int = 1,
-        skip_paths: Optional[set] = None,
-        initial_skipped: Optional[List[Tuple[Path, str]]] = None,
-        cancel_event: Optional[threading.Event] = None,
-    ) -> None:
-        """Executed inside a background daemon thread (Rule 15, Part B.8, BUG-01)."""
-        total_found = 0
-        skipped_entries: List[Tuple[Path, str]] = list(initial_skipped or [])
-
-        if cancel_event is not None:
-            def _is_cancelled() -> bool:
-                return cancel_event.is_set() or bool(getattr(self, "_destroyed", False))
-        else:
-            def _is_cancelled() -> bool:
-                ev = getattr(self, "_search_cancel_event", None)
-                return (
-                    (ev is not None and ev.is_set())
-                    or bool(getattr(self, "search_cancel_flag", False))
-                    or bool(getattr(self, "_destroyed", False))
-                )
-
-        def on_prog(cur, tot, filename):
-            if _is_cancelled():
-                return
-            if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
-                frac = (cur / tot) if tot > 0 else -1.0
-                self._progress_mgr.post_progress("search", search_seq, frac, f"Searching ({cur}/{tot}): {filename}")
-                return
-            _put_queue_cancellable(
-                self.search_queue,
-                ("progress", cur, tot, filename, search_seq),
-                cancel_event=cancel_event,
-                legacy_flag_getter=_is_cancelled if cancel_event is None else None,
-            )
-
-        def on_err(fp, reason):
-            skipped_entries.append((Path(fp), str(reason)))
-
-        try:
-            for target in paths:
-                if _is_cancelled():
-                    break
-                try:
-                    if not target.exists():
-                        skipped_entries.append((Path(target), "Path not found"))
-                        continue
-                    if target.is_file():
-                        resolved_target = target.resolve()
-                        if skip_paths and (target in skip_paths or resolved_target in skip_paths):
-                            continue
-                        mem_doc = None
-                        if mem_docs:
-                            mem_doc = mem_docs.get(target) or mem_docs.get(resolved_target)
-                        results = self.search_engine.search_file(
-                            target,
-                            options,
-                            doc=mem_doc,
-                            on_error=on_err,
-                            should_cancel=_is_cancelled,
-                        )
-                    else:
-                        results = self.search_engine.search_directory(
-                            target, options, recursive=True,
-                            on_progress=on_prog,
-                            should_cancel=_is_cancelled,
-                            in_memory_docs=mem_docs,
-                            on_error=on_err,
-                            skip_paths=skip_paths,
-                        )
-                    total_found += len(results)
-                    if not _put_queue_cancellable(
-                        self.search_queue,
-                        ("batch", results, search_seq),
-                        cancel_event=cancel_event,
-                        legacy_flag_getter=_is_cancelled if cancel_event is None else None,
-                    ):
-                        break
-                except Exception as ex:
-                    skipped_entries.append((Path(target), str(ex)))
-        finally:
-            _put_queue_cancellable(
-                self.search_queue,
-                ("finished", total_found, skipped_entries, search_seq),
-                cancel_event=cancel_event,
-                legacy_flag_getter=_is_cancelled if cancel_event is None else None,
-            )
-
-    def _process_search_queue(self) -> None:
-        """Polls results from background worker thread and renders highlighted hits."""
-        try:
-            while True:
-                msg = self.search_queue.get_nowait()
-                kind = msg[0]
-
-                # Drop stale search messages (BUG-22)
-                seq = None
-                if kind == "batch" and len(msg) >= 3:
-                    seq = msg[2]
-                elif kind == "progress" and len(msg) >= 5:
-                    seq = msg[4]
-                elif kind == "finished" and len(msg) >= 4:
-                    seq = msg[3]
-
-                if seq is not None and hasattr(self, "_search_seq") and seq != self._search_seq:
-                    continue
-
-                if kind == "progress":
-                    _, cur, tot, fname, *_ = msg
-                    if tot > 0 and hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
-                        self._progress_mgr.update("search", seq or getattr(self, "_search_seq", 0), cur / tot, f"Searching ({cur}/{tot}): {fname}")
-
-                elif kind == "batch":
-                    batch_results: List[SearchResult] = msg[1]
-                    if batch_results:
-                        for r in batch_results:
-                            res_idx = len(self.active_search_results)
-                            self.active_search_results.append(r)
-                            fkey = str(r.file_path)
-                            grp = self._file_group_lookup.get(fkey)
-                            if grp is None:
-                                grp = {
-                                    "key": fkey,
-                                    "path": r.file_path,
-                                    "collapsed": False,
-                                    "indices": [],
-                                }
-                                self._file_group_lookup[fkey] = grp
-                                self.search_file_groups.append(grp)
-                            grp["indices"].append(res_idx)
-                        self._render_search_results()
-
-                elif kind == "finished":
-                    self._is_searching = False
-                    total = len(self.active_search_results)
-                    skipped = msg[2] if len(msg) > 2 else []
-                    skip_count = len(skipped)
-                    cancel_ev = getattr(self, "_search_cancel_event", None)
-                    is_cancelled = (cancel_ev is not None and cancel_ev.is_set()) or bool(getattr(self, "search_cancel_flag", False))
-
-                    if is_cancelled:
-                        skip_info = f" ({skip_count} skipped)" if skip_count else ""
-                        self.lbl_results_title.config(text=f"Search Cancelled ({total} matches{skip_info})")
-                        status_msg = f"Search cancelled. Found {total} matches{skip_info}."
-                    elif total == 0:
-                        if skip_count:
-                            self.lbl_results_title.config(text=f"Search Results (0 matches, {skip_count} skipped)")
-                            status_msg = f"Search complete. 0 matches ({skip_count} skipped)."
-                        else:
-                            self.lbl_results_title.config(text="Search Results (0 matches)")
-                            status_msg = "Search complete. No matches found."
-                    else:
-                        skip_info = f" ({skip_count} skipped)" if skip_count else ""
-                        self.lbl_results_title.config(text=f"Search Results ({total} matches{skip_info})")
-                        status_msg = f"Search complete. Found {total} matches{skip_info}."
-
-                    self.btn_find.config(state="normal")
-                    self.btn_cancel.config(state="disabled")
-                    if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
-                        msg_seq = seq if seq is not None else getattr(self, "_search_seq", 0)
-                        if is_cancelled:
-                            self._progress_mgr.cancel("search", msg_seq, status_msg)
-                        else:
-                            self._progress_mgr.complete("search", msg_seq, status_msg)
-                    else:
-                        self.progress_bar.pack_forget()
-                        self.lbl_status.config(text=status_msg)
-                    if skipped:
-                        formatted_skipped = [
-                            f"{p.name if isinstance(p, Path) else p} ({reason})"
-                            if isinstance(item, tuple) and len(item) == 2 and (p := item[0], reason := item[1])
-                            else str(item)
-                            for item in skipped
-                        ]
-                        self.logger.warning("Search", f"Skipped inaccessible paths: {', '.join(formatted_skipped)}")
-                    self.logger.info("Search", f"Search finished. Total matches={total}, skipped={skip_count}")
-                    if not self.var_preview_compiled.get():
-                        if self.var_continuous_view.get():
-                            self._highlight_continuous_matches()
-                        else:
-                            self._highlight_dialogue_matches()
-
-        except queue.Empty:
-            pass
-
-        self._search_poll_job = None
-        try:
-            if getattr(self, "_destroyed", False) or not self.winfo_exists():
-                return
-            search_th = getattr(self, "_search_thread", None)
-            keep_polling = (
-                bool(getattr(self, "_is_searching", False))
-                or (search_th is not None and search_th.is_alive())
-                or (not self.search_queue.empty())
-            )
-            if keep_polling:
-                self._search_poll_job = self.after(100, self._process_search_queue)
-        except Exception:
-            pass
-
-    def _render_search_results(self) -> None:
-        """Render grouped search hits with WCAG contrast-safe inline keyword highlighting."""
-        y_frac = self.txt_results.yview()[0]
-        self._result_line_map.clear()
-        self._result_idx_to_line.clear()
-
-        self.txt_results.config(state="normal")
-        self.txt_results.delete("1.0", tk.END)
-
-        line_no = 1
-        for grp in self.search_file_groups:
-            fp: Path = grp["path"]
-            indices: List[int] = grp["indices"]
-            collapsed: bool = grp["collapsed"]
-            arrow = "▶" if collapsed else "▼"
-            count_word = "match" if len(indices) == 1 else "matches"
-            header_text = f"{arrow} {fp.name} ({len(indices)} {count_word})\n"
-
-            self.txt_results.insert(f"{line_no}.0", header_text, ("file_header",))
-            self._result_line_map[line_no] = ("header", grp["key"])
-            line_no += 1
-
-            if collapsed:
-                continue
-
-            for res_idx in indices:
-                r = self.active_search_results[res_idx]
-                box_str = f"[Box #{r.box_index + 1}]" if r.box_index is not None else f"[Line {r.line_number}]"
-                prefix_indent = "  "
-                speaker_prefix = f" {r.speaker}: " if r.speaker else " "
-                snippet = r.match_snippet
-
-                row_tags = ("selected_row",) if res_idx == self._selected_result_idx else ()
-
-                self.txt_results.insert(f"{line_no}.0", prefix_indent, row_tags)
-                self.txt_results.insert(f"{line_no}.end", box_str, ("box_badge",) + row_tags)
-                if r.speaker:
-                    self.txt_results.insert(f"{line_no}.end", speaker_prefix, ("speaker_tag",) + row_tags)
-                else:
-                    self.txt_results.insert(f"{line_no}.end", speaker_prefix, row_tags)
-
-                snip_col_start = len(prefix_indent) + len(box_str) + len(speaker_prefix)
-                self.txt_results.insert(f"{line_no}.end", snippet + "\n", row_tags)
-
-                if r.match_in_speaker and r.speaker:
-                    sp_offset = len(prefix_indent) + len(box_str) + 1
-                    hs = sp_offset + max(0, r.snippet_start)
-                    he = sp_offset + max(r.snippet_start, r.snippet_end)
-                    if he > hs:
-                        self.txt_results.tag_add("match_hl", f"{line_no}.{hs}", f"{line_no}.{he}")
-                else:
-                    hs = snip_col_start + max(0, r.snippet_start)
-                    he = snip_col_start + max(r.snippet_start, r.snippet_end)
-                    if he > hs:
-                        self.txt_results.tag_add("match_hl", f"{line_no}.{hs}", f"{line_no}.{he}")
-
-                self._result_line_map[line_no] = ("item", res_idx)
-                self._result_idx_to_line[res_idx] = line_no
-                line_no += 1
-
-        self.txt_results.config(state="disabled")
-        self.txt_results.yview_moveto(y_frac)
-
-    def _on_results_click(self, event: tk.Event) -> str:
-        """Handle clicking a file header (collapse/expand) or a match row (jump & highlight)."""
-        self.txt_results.focus_set()
-        idx_str = self.txt_results.index(f"@{event.x},{event.y}")
-        line_no = int(idx_str.split(".")[0])
-        entry = self._result_line_map.get(line_no)
-        if not entry:
-            return "break"
-
-        kind, payload = entry
-        if kind == "header":
-            grp = self._file_group_lookup.get(payload)
-            if grp is not None:
-                grp["collapsed"] = not grp["collapsed"]
-                self._render_search_results()
-        elif kind == "item":
-            self._select_result_index(int(payload), jump=True)
-        return "break"
-
-    def _on_results_step(self, delta: int) -> str:
-        """Navigate up/down through visible search hits using keyboard arrow keys."""
-        if not self.active_search_results:
-            return "break"
-
-        if self._selected_result_idx is None:
-            next_idx = 0
-        else:
-            next_idx = max(0, min(len(self.active_search_results) - 1, self._selected_result_idx + delta))
-
-        self._select_result_index(next_idx, jump=True)
-        return "break"
-
-    def _select_result_index(self, idx: int, jump: bool = True) -> None:
-        """Highlight selected search row and jump to the matching file/box."""
-        if not (0 <= idx < len(self.active_search_results)):
-            return
-
-        self._selected_result_idx = idx
-        res = self.active_search_results[idx]
-
-        grp = self._file_group_lookup.get(str(res.file_path))
-        if grp and grp["collapsed"]:
-            grp["collapsed"] = False
-            self._render_search_results()
-        else:
-            self.txt_results.config(state="normal")
-            self.txt_results.tag_remove("selected_row", "1.0", tk.END)
-            target_line = self._result_idx_to_line.get(idx)
-            if target_line is not None:
-                self.txt_results.tag_add("selected_row", f"{target_line}.0", f"{target_line}.end")
-                self.txt_results.see(f"{target_line}.0")
-            self.txt_results.config(state="disabled")
-
-        if not jump:
-            return
-
-        self._flush_quick_edit_session()
-        if self.var_preview_compiled.get():
-            self.var_preview_compiled.set(False)
-
-        if not self.current_file_path or self.current_file_path != res.file_path:
-            self.open_file(res.file_path)
-
-        if (res.box_index == -1 or res.line_number == 0) and self.current_doc and self.current_doc.has_metadata():
-            self.is_box0_active = True
-            if self.var_continuous_view.get():
-                self._update_views()
-                self._focus_continuous_box(-1, move_cursor=True, char_offset=res.start_pos)
-            else:
-                self._update_views()
-                if "Title" in res.speaker:
-                    self.entry_box0_title.focus_set()
-                    self.entry_box0_title.selection_range(res.start_pos, res.end_pos)
-                elif "Subtitle" in res.speaker:
-                    self.entry_box0_subtitle.focus_set()
-                    self.entry_box0_subtitle.selection_range(res.start_pos, res.end_pos)
-                else:
-                    self.txt_box0_summary.focus_set()
-                    self.txt_box0_summary.tag_remove("search_hit", "1.0", tk.END)
-                    self.txt_box0_summary.tag_add(
-                        "search_hit",
-                        f"1.0 + {res.start_pos}c",
-                        f"1.0 + {res.end_pos}c"
-                    )
-            return
-
-        self.is_box0_active = False
-        if res.box_index is not None and self.current_doc:
-            self.current_box_idx = res.box_index
-            if self.var_continuous_view.get():
-                self._update_views()
-                if res.match_in_speaker:
-                    self._focus_continuous_box(res.box_index, move_cursor=True)
-                    self.entry_speaker.focus_set()
-                    self.entry_speaker.selection_range(res.start_pos, res.end_pos)
-                else:
-                    self._focus_continuous_box(
-                        res.box_index,
-                        move_cursor=True,
-                        char_offset=res.start_pos,
-                        explicit_span=(res.start_pos, res.end_pos),
-                    )
-            else:
-                self._update_views()
-                if res.match_in_speaker:
-                    self.entry_speaker.focus_set()
-                    self.entry_speaker.selection_range(res.start_pos, res.end_pos)
-                else:
-                    self._highlight_dialogue_matches((res.start_pos, res.end_pos))
-                    self.txt_dialogue.focus_set()
-        elif not self.current_doc and res.line_number > 0:
-            self._update_views()
-            target_widget = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
-            target_widget.tag_remove("search_hit", "1.0", tk.END)
-            s_idx = f"{res.line_number}.{res.start_pos}"
-            e_idx = f"{res.line_number}.{res.end_pos}"
-            target_widget.tag_add("search_hit", s_idx, e_idx)
-            target_widget.see(s_idx)
-            target_widget.focus_set()
-
-    def on_clear_search(self) -> None:
-        self._is_searching = False
-        self.active_search_options = None
-        self._reset_search_results_state()
-        self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
-        self.txt_continuous.tag_remove("search_hit", "1.0", tk.END)
-        if hasattr(self, "_highlight_continuous_matches"):
-            self._highlight_continuous_matches()
-        self.lbl_results_title.config(text="Search Results (0 matches)")
-
-    # -------------------------------------------------------------------------
-    # Dialogs & Helpers
-    # -------------------------------------------------------------------------
-    def _sync_recent_files_menu(self) -> None:
-        """Dynamically populate Recent Files submenu."""
-        if not hasattr(self, "recent_menu"):
-            return
-        self.recent_menu.delete(0, tk.END)
-        recents = getattr(self, "recent_files", [])
-        valid_recents = [p for p in recents if isinstance(p, Path) and p.exists()]
-        if not valid_recents:
-            self.recent_menu.add_command(label="(No recent files)", state="disabled")
-            return
-        for fp in valid_recents[:12]:
-            self.recent_menu.add_command(
-                label=f"{fp.name}  ({fp.parent})",
-                command=lambda p=fp: self.open_file(p),
-            )
-        self.recent_menu.add_separator()
-        self.recent_menu.add_command(
-            label="Clear Recent Files",
-            command=self._clear_recent_files,
-        )
-
-    def _clear_recent_files(self) -> None:
-        self.recent_files = []
-        self._save_user_prefs(silent=True)
-        self.show_toast("Cleared recent files history")
-
-    def on_open_file(self) -> None:
-        init_dir = str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
-        raw_files = filedialog.askopenfilenames(
-            initialdir=init_dir,
-            title="Open Story Asset or Script",
-            filetypes=[
-                ("Priconne Assets & Scripts", "*.unity3d;*.asset;*.txt;*.json"),
-                ("Unity3D Bundles", "*.unity3d;*.asset"),
-                ("Text Scripts", "*.txt;*.json"),
-                ("All Files", "*.*")
-            ]
-        )
-        if not raw_files:
-            return
-        if isinstance(raw_files, str):
-            files = [raw_files] if raw_files else []
-        else:
-            files = [f for f in raw_files if f]
-        if not files:
-            return
-
-        opened_any = False
-        last_success: Optional[Path] = None
-        for f in files:
-            try:
-                p = Path(f).resolve()
-                self.open_file(p, refresh_ui=False)
-                if p in self.open_documents:
-                    opened_any = True
-                    last_success = p
-            except Exception as e:
-                self.logger.exception(f"Failed to open '{f}':", e)
-
-        if opened_any and last_success is not None:
-            self.last_opened_dir = last_success.parent
-            self.open_file(last_success, refresh_ui=True)
-            self._save_user_prefs(silent=True)
-
-    def on_open_folder(self) -> None:
-        """Open a folder from menu; prompts user to open all files or set search scope."""
-        init_dir = str(self.selected_search_folder) if getattr(self, "selected_search_folder", None) and self.selected_search_folder.exists() else (
-            str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
-        )
-        f = filedialog.askdirectory(initialdir=init_dir, title="Open Folder (Story Files or Search Scope)")
-        if f:
-            self._process_opened_folder(Path(f), source_label="Open Folder")
-
-    def _get_project_display_path(self) -> str:
-        """Return the effective project directory path (BepInEx, MelonLoader, XUAT, etc.)."""
-        p = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if p and Path(p).exists():
-            return str(p)
-        if getattr(self, "xuat_search_roots", None) and self.xuat_search_roots:
-            first_root = self.xuat_search_roots[0]
-            if first_root.exists():
-                self.project_folder = first_root
-                self.bepinex_project_folder = first_root
-                return str(first_root)
-        parent_dir = SCRIPT_DIR.parent
-        self.project_folder = parent_dir
-        self.bepinex_project_folder = parent_dir
-        return str(parent_dir)
-
-    def _on_folder_path_var_trace(self) -> None:
-        """Synchronize project_folder or selected_search_folder when user edits folder_path_var."""
-        if getattr(self, "_syncing_folder_path_var", False):
-            return
-        scope_v = getattr(self, "scope_var", None)
-        if not scope_v:
-            return
-        s = scope_v.get()
-        val = self.folder_path_var.get().strip()
-        if s == "project":
-            if val:
-                p = Path(val)
-                self._set_project_folder(p)
-        elif s == "folder":
-            if val:
-                self.selected_search_folder = Path(val)
-
-    def _sync_scope_widgets(self) -> None:
-        """Update folder/project path entry and browse button based on scope selection."""
-        if not (hasattr(self, "folder_path_entry") and hasattr(self, "btn_browse_search_folder")):
-            return
-        scope = self.scope_var.get()
-        self._syncing_folder_path_var = True
-        try:
-            if scope == "folder":
-                if not self.btn_browse_search_folder.winfo_manager():
-                    self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
-                if not self.folder_path_entry.winfo_manager():
-                    self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
-                self.folder_path_entry.config(state="normal")
-                self.btn_browse_search_folder.config(state="normal")
-                if getattr(self, "selected_search_folder", None):
-                    self.folder_path_var.set(str(self.selected_search_folder))
-                else:
-                    self.folder_path_var.set("")
-            elif scope == "project":
-                if not self.btn_browse_search_folder.winfo_manager():
-                    self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
-                if not self.folder_path_entry.winfo_manager():
-                    self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
-                self.folder_path_entry.config(state="normal")
-                self.btn_browse_search_folder.config(state="normal")
-                self.folder_path_var.set(self._get_project_display_path())
-            else:  # "current"
-                self.btn_browse_search_folder.pack_forget()
-                self.folder_path_entry.pack_forget()
-                self.folder_path_entry.config(state="readonly")
-                self.btn_browse_search_folder.config(state="disabled")
-        finally:
-            self._syncing_folder_path_var = False
-
-    def on_browse_scope_path(self) -> None:
-        """Browse button handler for the active search scope ([...] on left of directory entry)."""
-        scope = self.scope_var.get()
-        if scope == "project":
-            self.on_browse_project_folder()
-        elif scope == "folder":
-            self.on_open_folder()
-
-    def on_browse_project_folder(self) -> None:
-        """Browse and configure the Project Root / Mod Translation Folder."""
-        init_dir = self._get_project_display_path()
-        d = filedialog.askdirectory(initialdir=init_dir, title="Select Project Root / Mod Folder (BepInEx, MelonLoader, etc.)")
-        if d:
-            p = Path(d)
-            self._set_project_folder(p)
-            self.folder_path_var.set(str(p))
-            self._save_user_prefs(silent=True)
-            self.lbl_status.config(text=f"Project folder set to: {p}")
-            self.show_toast(f"Project folder set to: {p.name}")
-
-    # -------------------------------------------------------------------------
-    # Search & Replace Actions (Find, Replace, Replace All, Multi-File Confirmation)
-    # -------------------------------------------------------------------------

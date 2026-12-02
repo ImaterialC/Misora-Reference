@@ -1,5 +1,308 @@
-# misora.py PART 10/19 | ORIG L12940-L14418/26021 | SHA:0024fa1c3c60
-# SYMS: L12940:MisoraApp._on_continuous_copy, L12943:MisoraApp._on_continuous_paste_guard, L12946:MisoraApp._on_continuous_cut_guard, L12949:MisoraApp._on_continuous_key_release, L12952:MisoraApp._sync_continuous_box_from_widget, L12955:MisoraApp._highlight_dialogue_matches, L12989:MisoraApp._highlight_continuous_matches, L13000:MisoraApp._update_bottom_tab_styles, L13029:MisoraApp._switch_bottom_tab, L13051:MisoraApp._rebuild_quick_edit_widgets, L13122:MisoraApp._refresh_quick_edit_pane, L13184:MisoraApp._on_quick_edit_focus_out, L13201:MisoraApp._on_quick_edit_changed, L13297:MisoraApp._flush_quick_edit_session, L13365:MisoraApp._commit_speaker_edit, L13603:MisoraApp._on_speaker_edited, L13607:MisoraApp._refresh_continuous_box_header, L13622:MisoraApp._on_dialogue_key_up, L13632:MisoraApp._on_dialogue_key_down, L13642:MisoraApp._commit_widget_edit, L13750:MisoraApp._on_dialogue_edited, L13839:MisoraApp._update_box0_char_counter, L13849:MisoraApp._on_box0_metadata_edited, L13888:MisoraApp._navigate_pinned_speaker, L13926:MisoraApp.on_prev_box, L13951:MisoraApp.on_next_box, L13973:MisoraApp.is_box_locked, L13981:MisoraApp._on_toggle_card_lock, L13991:MisoraApp.on_toggle_lock_current_box, L14032:MisoraApp._resync_box_indices_from_uids, L14046:MisoraApp._get_dialogue_measure_font, L14068:MisoraApp._get_ruler_measure_font, L14095:MisoraApp._get_54d_reference_safe_w, L14101:MisoraApp._measure_dialogue_metrics, L14170:MisoraApp._update_char_overflow_indicator, L14197:MisoraApp._apply_overflow_highlights, L14230:MisoraApp._apply_gutter_overflow_tag, L14255:MisoraApp._draw_single_pixel_ruler, L14308:MisoraApp._redraw_pixel_rulers, L14337:MisoraApp.on_revert_box, L14341:MisoraApp.on_insert_playername, L14344:MisoraApp._build_xuat_batch_targets
+# misora.py PART 10/19 | ORIG L12802-L14267/26392 | SHA:a00dc33fc7cd
+# SYMS: L12802:MisoraApp._on_as_scrollbar, L12822:MisoraApp._on_as_mousewheel, L12838:MisoraApp._on_as_card_shift_mousewheel, L12846:MisoraApp._on_as_card_key_scroll, L12870:MisoraApp._on_as_card_sel_click, L12882:MisoraApp._on_as_card_lock_click, L12890:MisoraApp._on_as_box0_sel_click, L12901:MisoraApp._on_as_box0_click, L12914:MisoraApp._on_as_box0_double_click, L12922:MisoraApp._on_as_card_click, L12937:MisoraApp._on_as_card_double_click, L12947:MisoraApp._render_continuous_view, L13028:MisoraApp._focus_continuous_box, L13089:MisoraApp._find_continuous_box_at_index, L13095:MisoraApp._nearest_continuous_box_to_index, L13099:MisoraApp._on_continuous_cursor_moved, L13102:MisoraApp._on_continuous_key_guard, L13105:MisoraApp._on_continuous_copy, L13108:MisoraApp._on_continuous_paste_guard, L13111:MisoraApp._on_continuous_cut_guard, L13114:MisoraApp._on_continuous_key_release, L13117:MisoraApp._sync_continuous_box_from_widget, L13120:MisoraApp._highlight_dialogue_matches, L13154:MisoraApp._highlight_continuous_matches, L13165:MisoraApp._update_bottom_tab_styles, L13194:MisoraApp._switch_bottom_tab, L13216:MisoraApp._rebuild_quick_edit_widgets, L13287:MisoraApp._refresh_quick_edit_pane, L13349:MisoraApp._on_quick_edit_focus_out, L13366:MisoraApp._on_quick_edit_changed, L13462:MisoraApp._flush_quick_edit_session, L13530:MisoraApp._commit_speaker_edit, L13768:MisoraApp._on_speaker_edited, L13772:MisoraApp._refresh_continuous_box_header, L13787:MisoraApp._on_dialogue_key_up, L13797:MisoraApp._on_dialogue_key_down, L13807:MisoraApp._commit_widget_edit, L13915:MisoraApp._on_dialogue_edited, L14004:MisoraApp._update_box0_char_counter, L14014:MisoraApp._on_box0_metadata_edited, L14053:MisoraApp._navigate_pinned_speaker, L14091:MisoraApp.on_prev_box, L14116:MisoraApp.on_next_box, L14138:MisoraApp.is_box_locked, L14146:MisoraApp._on_toggle_card_lock, L14156:MisoraApp.on_toggle_lock_current_box, L14199:MisoraApp._resync_box_indices_from_uids, L14213:MisoraApp._get_dialogue_measure_font, L14235:MisoraApp._get_ruler_measure_font, L14262:MisoraApp._get_54d_reference_safe_w
+
+    def _on_as_scrollbar(self, *args: Any) -> None:
+        """Scrollbar command driving virtualized All Script scroll offset."""
+        if not args:
+            return
+        _vw, vh = self._get_as_viewport_size()
+        max_scroll = max(0.0, float(self._as_total_height - vh))
+        op = args[0]
+        if op == "moveto" and len(args) >= 2:
+            frac = float(args[1])
+            if frac >= 0.999 and max_scroll > 0:
+                self._as_scroll_y = max_scroll
+            else:
+                self._as_scroll_y = max(0.0, min(max_scroll, frac * max(1, self._as_total_height)))
+        elif op == "scroll" and len(args) >= 3:
+            count = int(float(args[1]))
+            what = args[2]
+            step = (vh * 0.85) if what == "pages" else 48.0
+            self._as_scroll_y = max(0.0, min(max_scroll, self._as_scroll_y + count * step))
+        self._layout_as_visible_cards()
+
+    def _on_as_mousewheel(self, event: tk.Event) -> str:
+        """Outer All Script list mousewheel (routes Shift+Wheel over card body internally per Guardrail #1)."""
+        if bool(getattr(event, "state", 0) & 0x0001):
+            w = getattr(event, "widget", None)
+            card = getattr(w, "_as_pool_card", None) if w is not None else None
+            if card is not None:
+                return self._on_as_card_shift_mousewheel(event, card)
+        delta = getattr(event, "delta", 0)
+        if delta:
+            step = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+            _vw, vh = self._get_as_viewport_size()
+            max_scroll = max(0.0, float(self._as_total_height - vh))
+            self._as_scroll_y = max(0.0, min(max_scroll, self._as_scroll_y + step * 48.0))
+            self._layout_as_visible_cards()
+        return "break"
+
+    def _on_as_card_shift_mousewheel(self, event: tk.Event, card: _AllScriptPoolCard) -> str:
+        """Scroll a card's internal text vertically on Shift+MouseWheel without moving outer list."""
+        delta = getattr(event, "delta", 0)
+        if delta and card.txt_body.winfo_exists():
+            step = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+            card.txt_body.yview_scroll(step, "units")
+        return "break"
+
+    def _on_as_card_key_scroll(self, card: _AllScriptPoolCard, direction: str) -> str:
+        """Focused card body <Up>/<Down>/<Prior>/<Next> scrolls internally when >3 lines (Guardrail #1)."""
+        if not card.txt_body.winfo_exists():
+            return "break"
+        try:
+            line_cnt = int(card.txt_body.index("end-1c").split(".")[0])
+        except Exception:
+            line_cnt = 1
+        if line_cnt > 3:
+            if direction == "up":
+                card.txt_body.yview_scroll(-1, "units")
+            elif direction == "down":
+                card.txt_body.yview_scroll(1, "units")
+            elif direction == "prior":
+                card.txt_body.yview_scroll(-3, "units")
+            elif direction == "next":
+                card.txt_body.yview_scroll(3, "units")
+            return "break"
+        if direction == "up":
+            self.on_prev_box()
+        elif direction == "down":
+            self.on_next_box()
+        return "break"
+
+    def _on_as_card_sel_click(self, card: _AllScriptPoolCard) -> str:
+        box_idx = card.bound_box_idx
+        if box_idx is None or not self.var_select_box_mode.get():
+            return "break"
+        if box_idx in self._selected_boxes:
+            self._selected_boxes.discard(box_idx)
+        else:
+            self._selected_boxes.add(box_idx)
+        self._patch_as_card_header(card, box_idx)
+        self._update_dialogue_select_box_ui()
+        return "break"
+
+    def _on_as_card_lock_click(self, card: _AllScriptPoolCard) -> str:
+        box_idx = card.bound_box_idx
+        if box_idx is None:
+            return "break"
+        self._flush_quick_edit_session()
+        self._on_toggle_card_lock(box_idx)
+        return "break"
+
+    def _on_as_box0_sel_click(self) -> str:
+        if not self.var_select_box_mode.get():
+            return "break"
+        if -1 in self._selected_boxes:
+            self._selected_boxes.discard(-1)
+        else:
+            self._selected_boxes.add(-1)
+        self._refresh_as_visible_selection_slots()
+        self._update_dialogue_select_box_ui()
+        return "break"
+
+    def _on_as_box0_click(self) -> None:
+        if not self.current_doc or not self.current_doc.has_metadata():
+            return
+        self._flush_quick_edit_session()
+        old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        self.is_box0_active = True
+        self._set_as_active_card(old_idx, -1)
+        self._sync_header_controls_for_card(-1)
+        self._update_raw_view()
+        self._update_char_overflow_indicator("")
+        self._refresh_quick_edit_pane()
+        self._refresh_mtl_drawer_box()
+
+    def _on_as_box0_double_click(self) -> None:
+        if not self.current_doc or not self.current_doc.has_metadata():
+            return
+        self._flush_quick_edit_session()
+        self.is_box0_active = True
+        self.var_continuous_view.set(False)
+        self._on_toggle_continuous_view()
+
+    def _on_as_card_click(self, card: _AllScriptPoolCard) -> None:
+        box_idx = card.bound_box_idx
+        if box_idx is None or not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
+            return
+        self._flush_quick_edit_session()
+        old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        self.is_box0_active = False
+        self.current_box_idx = box_idx
+        self._set_as_active_card(old_idx, box_idx)
+        self._sync_header_controls_for_card(box_idx)
+        self._update_raw_view()
+        self._update_char_overflow_indicator(self.current_doc.boxes[box_idx].clean_text)
+        self._refresh_quick_edit_pane()
+        self._refresh_mtl_drawer_box()
+
+    def _on_as_card_double_click(self, card: _AllScriptPoolCard) -> None:
+        box_idx = card.bound_box_idx
+        if box_idx is None or not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
+            return
+        self._flush_quick_edit_session()
+        self.is_box0_active = False
+        self.current_box_idx = box_idx
+        self.var_continuous_view.set(False)
+        self._on_toggle_continuous_view()
+
+    def _render_continuous_view(self) -> None:
+        """Render All Script via Virtualized Read-Only Card Pool or plain-text fallback (S10)."""
+        self._suppress_continuous_events = True
+        t = self.theme
+        d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
+        d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
+        editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        try:
+            self._as_highlighted_idx = None
+            self._card_widgets.clear()
+            self._all_script_block_ranges.clear()
+            self._all_script_line_to_box.clear()
+            self._all_script_sel_ranges.clear()
+            self._all_script_lock_ranges.clear()
+            self._all_script_body_starts.clear()
+            self._all_script_render_images.clear()
+            if not hasattr(self, "_all_script_body_ends"):
+                self._all_script_body_ends: Dict[int, str] = {}
+            self._all_script_body_ends.clear()
+
+            # Plain text file fallback: editable txt_continuous
+            if not self.is_bundle_file and not self.current_doc:
+                if hasattr(self, "txt_all_script") and self._is_widget_packed(self.txt_all_script):
+                    self.txt_all_script.pack_forget()
+                if hasattr(self, "cont_canvas") and self._is_widget_packed(self.cont_canvas):
+                    self.cont_canvas.pack_forget()
+                if hasattr(self, "cont_scroll_y"):
+                    self.cont_scroll_y.config(command=self._on_continuous_vscroll)
+                    if not self._is_widget_packed(self.cont_scroll_y):
+                        self.cont_scroll_y.pack(side="right", fill="y")
+                if hasattr(self, "txt_continuous") and not self._is_widget_packed(self.txt_continuous):
+                    self.txt_continuous.pack(side="left", fill="both", expand=True)
+                self.txt_continuous.config(state="normal", fg=editor_fg)
+                self.txt_continuous.delete("1.0", tk.END)
+                self.txt_continuous.insert("1.0", self._plain_text_content)
+                self._highlight_ngui_tags_for_widget(self.txt_continuous)
+                return
+
+            # Multi-Box Story Documents: Virtualized Read-Only Card Pool on cont_canvas
+            if hasattr(self, "txt_continuous") and self._is_widget_packed(self.txt_continuous):
+                self.txt_continuous.pack_forget()
+            if hasattr(self, "gutter_cont") and self._is_widget_packed(self.gutter_cont):
+                self.gutter_cont.pack_forget()
+            if hasattr(self, "txt_all_script") and self._is_widget_packed(self.txt_all_script):
+                self.txt_all_script.pack_forget()
+            if hasattr(self, "cont_stream_frame"):
+                for child in self.cont_stream_frame.winfo_children():
+                    child.destroy()
+
+            canvas = getattr(self, "cont_canvas", None)
+            if canvas is None or not canvas.winfo_exists():
+                return
+
+            canvas.configure(bg=t["bg_panel"])
+            if hasattr(self, "cont_scroll_y"):
+                self.cont_scroll_y.config(command=self._on_as_scrollbar)
+                if not self._is_widget_packed(self.cont_scroll_y):
+                    self.cont_scroll_y.pack(side="right", fill="y")
+            if not self._is_widget_packed(canvas):
+                canvas.pack(side="left", fill="both", expand=True)
+
+            if not self.current_doc or (not self.current_doc.boxes and not self.current_doc.has_metadata()):
+                self._as_slots = []
+                self._as_slot_offsets = []
+                self._as_slot_heights = []
+                self._as_total_height = 0
+                self._as_scroll_y = 0.0
+                self._layout_as_visible_cards()
+                return
+
+            self._compute_as_card_metrics()
+            vw, vh = self._get_as_viewport_size()
+            self._ensure_as_pool_capacity(vh)
+            card_w = max(self._as_body_w + 28, vw - 24)
+            self._rebuild_as_slots(card_w)
+            self._layout_as_visible_cards(viewport_w_override=vw, viewport_h_override=vh, force_rebind=True)
+            self._redraw_pixel_rulers()
+        finally:
+            self._suppress_continuous_events = False
+
+    def _focus_continuous_box(
+        self,
+        box_idx: int,
+        move_cursor: bool = True,
+        char_offset: int = 0,
+        explicit_span: Optional[Tuple[int, int]] = None
+    ) -> None:
+        """Scroll virtualized All Script to `box_idx`, highlight in-place, and sync metadata (Guardrail #3)."""
+        if not self.current_doc:
+            return
+
+        total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
+        old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        if box_idx == -1:
+            self.is_box0_active = True
+            target_idx = -1
+        else:
+            self.is_box0_active = False
+            self.current_box_idx = max(0, min(box_idx, total - 1)) if total > 0 else 0
+            target_idx = self.current_box_idx
+
+        # Scroll virtualized list to bring target slot into view
+        as_slots = getattr(self, "_as_slots", ())
+        as_offsets = getattr(self, "_as_slot_offsets", ())
+        as_heights = getattr(self, "_as_slot_heights", ())
+        slot_pos = next((si for si, sl in enumerate(as_slots) if sl.get("box_idx") == target_idx), None)
+        if slot_pos is not None and slot_pos < len(as_offsets):
+            s_top = as_offsets[slot_pos]
+            s_h = as_heights[slot_pos]
+            _vw, vh = self._get_as_viewport_size()
+            total_h = getattr(self, "_as_total_height", 0)
+            cur_y = float(getattr(self, "_as_scroll_y", 0.0))
+            max_scroll = max(0.0, float(total_h - vh))
+            if s_top < cur_y:
+                self._as_scroll_y = max(0.0, float(s_top - 8))
+            elif s_top + s_h > cur_y + vh:
+                self._as_scroll_y = max(0.0, min(max_scroll, float(s_top + s_h - vh + 8)))
+            self._layout_as_visible_cards()
+
+        self._set_as_active_card(old_idx, target_idx)
+        self._sync_header_controls_for_card(target_idx)
+        self._update_raw_view()
+        if target_idx >= 0 and 0 <= target_idx < total and hasattr(self, "_update_char_overflow_indicator"):
+            self._update_char_overflow_indicator(self.current_doc.boxes[target_idx].clean_text)
+        elif hasattr(self, "_update_char_overflow_indicator"):
+            self._update_char_overflow_indicator("")
+        if hasattr(self, "_refresh_quick_edit_pane"):
+            self._refresh_quick_edit_pane()
+
+        if explicit_span is not None and target_idx >= 0:
+            card = getattr(self, "_as_visible_cards", {}).get(target_idx)
+            if card is not None and card.txt_body.winfo_exists():
+                s, e = explicit_span
+                if e > s:
+                    try:
+                        card.txt_body.tag_remove("search_hit", "1.0", tk.END)
+                        card.txt_body.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
+                        card.txt_body.see(f"1.0 + {s}c")
+                    except Exception:
+                        pass
+
+    def _find_continuous_box_at_index(self, tk_index: str) -> Optional[int]:
+        """Return active box index (compatibility shim)."""
+        if getattr(self, "is_box0_active", False):
+            return -1
+        return self.current_box_idx
+
+    def _nearest_continuous_box_to_index(self, tk_index: str) -> int:
+        """Return active box index (compatibility shim)."""
+        return self.current_box_idx
+
+    def _on_continuous_cursor_moved(self, event: Optional[tk.Event] = None) -> None:
+        pass
+
+    def _on_continuous_key_guard(self, event: tk.Event) -> Optional[str]:
+        return None
 
     def _on_continuous_copy(self, _event: Optional[tk.Event] = None) -> Optional[str]:
         return None
@@ -1089,6 +1392,8 @@
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
             if hasattr(self, "_patch_as_visible_card_header"):
                 self._patch_as_visible_card_header(b_idx)
+            if hasattr(self, "_sync_as_active_highlight"):
+                self._sync_as_active_highlight()
             self._update_raw_view()
         else:
             self._update_views()
@@ -1161,322 +1466,4 @@
         rf = self._get_ruler_measure_font()
         sample = "1234567890" * (DIALOGUE_MAX_DIGITS // 10) + "1234567890"[: (DIALOGUE_MAX_DIGITS % 10)]
         return max(1, int(rf.measure(sample)))
-
-    def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
-        """Shared pixel-calibrated dialogue measurement helper (S17 / S02 / S09 U-07).
-
-        Uses constant Nunito Bold ruler font for `safe_w` (54 digit-widths)
-        and active editor font for rendered line widths, with O(1) fast-path
-        for non-overflowing lines and O(log L) binary search when overflowing.
-        """
-        f = self._get_dialogue_measure_font()
-        safe_w = self._get_54d_reference_safe_w()
-        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
-        placeholder_sample = "PlayerName"
-
-        raw_lines = text.split("\n") if text else [""]
-        line_metrics: List[Dict[str, Any]] = []
-
-        for line_no, raw_line in enumerate(raw_lines, start=1):
-            units: List[Tuple[int, str]] = []
-            pos = 0
-            for m in NGUI_TOKEN_RE.finditer(raw_line):
-                if m.start() > pos:
-                    for j in range(pos, m.start()):
-                        units.append((j, raw_line[j]))
-                tok = m.group(0)
-                ruby_m = RUBY_RE.fullmatch(tok)
-                if ruby_m:
-                    base_start = m.start(3)
-                    base_end = m.end(3)
-                    if base_start >= 0 and base_end >= base_start:
-                        for j in range(base_start, base_end):
-                            units.append((j, raw_line[j]))
-                elif PLACEHOLDER_RE.fullmatch(tok):
-                    units.append((m.start(), placeholder_sample))
-                pos = m.end()
-            if pos < len(raw_line):
-                for j in range(pos, len(raw_line)):
-                    units.append((j, raw_line[j]))
-
-            full_rendered = "".join(piece for _, piece in units)
-            pixel_width = int(f.measure(full_rendered)) if full_rendered else 0
-            overflow_raw_start: Optional[int] = None
-
-            if pixel_width > safe_w and units:
-                lo, hi = 1, len(units)
-                while lo < hi:
-                    mid = (lo + hi) // 2
-                    w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
-                    if w_mid > safe_w:
-                        hi = mid
-                    else:
-                        lo = mid + 1
-                overflow_raw_start = units[lo - 1][0]
-
-            line_metrics.append({
-                "line_no": line_no,
-                "pixel_width": pixel_width,
-                "overflow_raw_start": overflow_raw_start,
-                "raw_len": len(raw_line),
-            })
-
-        line_count = len(raw_lines)
-        return {
-            "safe_w": safe_w,
-            "digit_w": digit_w,
-            "line_count": line_count,
-            "has_line_overflow": line_count >= 4,
-            "has_width_overflow": any(l["overflow_raw_start"] is not None for l in line_metrics),
-            "lines": line_metrics,
-        }
-
-    def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
-        """Update pixel-calibrated 54d x 3L indicator in dialogue header (U06, DEF-04)."""
-        lbl = getattr(self, "lbl_char_overflow", None)
-        if not lbl or not lbl.winfo_exists():
-            return
-        t = self.theme
-        if getattr(self, "is_box0_active", False):
-            lbl.config(text="Metadata (unmeasured)", fg=t["fg_muted"])
-            return
-        if text is None:
-            if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
-                text = self.txt_dialogue.get("1.0", "end-1c")
-            else:
-                text = ""
-        metrics = self._measure_dialogue_metrics(text)
-        digit_w = max(1e-6, float(metrics["digit_w"]))
-        max_px = max((l["pixel_width"] for l in metrics["lines"]), default=0)
-        d_equiv = int(round(max_px / digit_w))
-        line_count = metrics["line_count"]
-        is_ov = bool(metrics["has_width_overflow"] or metrics["has_line_overflow"])
-        ov_fg = "#c9184a" if self._is_light_theme() else "#ff5c7c"
-        d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= DIALOGUE_MAX_DIGITS) else ""
-        lbl.config(
-            text=f"{d_prefix}{d_equiv}/{DIALOGUE_MAX_DIGITS}d · {line_count}/{DIALOGUE_MAX_LINES}L",
-            fg=ov_fg if is_ov else t["fg_muted"],
-        )
-
-    def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
-        """Apply inline horizontal (>54d) and full-line vertical (>= 4 lines) overflow highlights (Box 0 & Preview immune)."""
-        if not widget or not widget.winfo_exists():
-            return
-        if widget is getattr(self, "txt_dialogue_preview", None):
-            try:
-                widget.tag_remove("line_overflow", "1.0", tk.END)
-            except Exception:
-                pass
-            return
-        if getattr(self, "is_box0_active", False) and widget in (
-            getattr(self, "txt_dialogue", None),
-            getattr(self, "txt_dialogue_preview", None),
-        ):
-            try:
-                widget.tag_remove("line_overflow", "1.0", tk.END)
-            except Exception:
-                pass
-            return
-        try:
-            widget.tag_remove("line_overflow", "1.0", tk.END)
-            text = widget.get("1.0", "end-1c")
-            metrics = self._measure_dialogue_metrics(text)
-            for info in metrics["lines"]:
-                ln = info["line_no"]
-                ov_start = info["overflow_raw_start"]
-                if ln >= 4:
-                    widget.tag_add("line_overflow", f"{ln}.0", f"{ln}.end")
-                elif ov_start is not None:
-                    widget.tag_add("line_overflow", f"{ln}.{ov_start}", f"{ln}.end")
-        except Exception:
-            pass
-
-    def _apply_gutter_overflow_tag(self, gutter_widget: Optional[tk.Text]) -> None:
-        """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
-        if not gutter_widget or not gutter_widget.winfo_exists():
-            return
-        if getattr(self, "is_box0_active", False) and gutter_widget == getattr(self, "gutter_clean", None):
-            try:
-                gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
-            except Exception:
-                pass
-            return
-        try:
-            ov_fg = "#ff5c7c" if not self._is_light_theme() else "#c9184a"
-            d_sz = self.dialogue_font_size
-            gutter_widget.tag_configure(
-                "gutter_overflow",
-                foreground=ov_fg,
-                font=self._get_dialogue_font_tuple(d_sz, "bold"),
-            )
-            gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
-            total_lines = int(gutter_widget.index("end-1c").split(".")[0])
-            if total_lines >= 4:
-                gutter_widget.tag_add("gutter_overflow", "4.0", tk.END)
-        except Exception:
-            pass
-
-    def _draw_single_pixel_ruler(self, canvas: tk.Canvas, x0: int) -> None:
-        """Render tick marks and constant 54 digit-width overflow zone on a Canvas ruler (U19)."""
-        if not canvas or not canvas.winfo_exists():
-            return
-        t = self.theme
-        light = self._is_light_theme()
-        gutter_bg = "#e8e8e8" if light else "#2d2d30"
-        gutter_fg = "#707070" if light else "#858585"
-        red_zone_bg = "#ffd6dc" if light else "#4a1c24"
-        red_fg = "#c9184a" if light else "#ff5c7c"
-        marker_fg = t["misora_pink"]
-
-        canvas.configure(bg=gutter_bg)
-        canvas.delete("all")
-
-        safe_w = self._get_54d_reference_safe_w()
-        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
-        ch = max(20, int(canvas.winfo_height() or 20))
-        cw = max(int(canvas.winfo_width() or 0), int(x0 + safe_w + 180))
-
-        # Red overflow zone past 54 digit-widths
-        ov_x = x0 + safe_w
-        canvas.create_rectangle(ov_x, 0, cw, ch, fill=red_zone_bg, outline="")
-        canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
-
-        col = 0
-        while True:
-            tx = x0 + int(round(col * digit_w))
-            if tx > cw - 8:
-                break
-            is_major = (col % 10 == 0) or (col == DIALOGUE_MAX_DIGITS)
-            tick_h = 8 if is_major else 4
-            tick_col = red_fg if col > DIALOGUE_MAX_DIGITS else (marker_fg if col == DIALOGUE_MAX_DIGITS else gutter_fg)
-            canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=tick_col, width=2 if col == DIALOGUE_MAX_DIGITS else 1)
-            if is_major:
-                if col == DIALOGUE_MAX_DIGITS:
-                    canvas.create_text(
-                        ov_x - 3, 2, text=f"{DIALOGUE_MAX_DIGITS}d", anchor="ne", fill=tick_col, font=("Segoe UI", 7, "bold")
-                    )
-                elif col != 50:
-                    canvas.create_text(
-                        tx + 2, 2, text=str(col), anchor="nw", fill=tick_col, font=("Segoe UI", 7, "normal")
-                    )
-            if col == 50:
-                col = DIALOGUE_MAX_DIGITS
-            elif col == DIALOGUE_MAX_DIGITS:
-                col = 55
-            else:
-                col += 5
-
-        canvas.create_line(ov_x, 0, ov_x, ch, fill=marker_fg, width=2)
-        canvas.create_text(ov_x + 5, 2, text=f">{DIALOGUE_MAX_DIGITS}d", anchor="nw", fill=red_fg, font=("Segoe UI", 7, "bold"))
-
-    def _redraw_pixel_rulers(self) -> None:
-        """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
-        if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
-            x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
-            try:
-                if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
-                    x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
-            except Exception:
-                pass
-            self._draw_single_pixel_ruler(self.ruler_clean, max(0, x0_clean))
-
-        if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
-            x0_cont = 33
-            try:
-                vis_cards = getattr(self, "_as_visible_cards", {})
-                first_txt = next(
-                    (c.txt_body for c in vis_cards.values() if c and c.winfo_exists() and c.txt_body.winfo_ismapped()),
-                    None,
-                )
-                if first_txt is not None and self.ruler_cont.winfo_ismapped():
-                    x0_cont = (
-                        (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx())
-                        + int(first_txt.cget("bd") or 1)
-                        + int(first_txt.cget("padx") or 8)
-                    )
-            except Exception:
-                pass
-            self._draw_single_pixel_ruler(self.ruler_cont, max(0, x0_cont))
-
-    def on_revert_box(self) -> None:
-        if self.current_file_path:
-            self.open_file(self.current_file_path, reload_from_disk=True)
-
-    def on_insert_playername(self) -> None:
-        self.apply_ngui_wrapper("{playername}", "")
-
-    def _build_xuat_batch_targets(
-        self,
-        doc: Any,
-        boxes_or_indices: Iterable[Any],
-        orig_jp_map: Dict[int, str],
-    ) -> Tuple[List[BatchSyncTarget], Dict[str, Any]]:
-        """Resolve modified boxes/indices to deterministic BatchSyncTargets and caller metadata."""
-        targets: List[BatchSyncTarget] = []
-        meta: Dict[str, Any] = {
-            "uid_to_indices": {},
-            "index_to_uid": {},
-            "token_to_indices": {},
-            "token_to_uid": {},
-            "ineligible_indices": set(),
-            "ineligible_uids": set(),
-            "ineligible_box_count": 0,
-        }
-        ineligible_tokens: Set[str] = set()
-        boxes = getattr(doc, "boxes", None) if doc else None
-        for seq, item in enumerate(boxes_or_indices):
-            if isinstance(item, int):
-                b_idx = item
-                if not boxes or not (0 <= b_idx < len(boxes)):
-                    meta["ineligible_indices"].add(b_idx)
-                    ineligible_tokens.add(f"idx:{b_idx}")
-                    continue
-                box_obj = boxes[b_idx]
-            else:
-                box_obj = item
-                if box_obj is None:
-                    continue
-                b_idx = getattr(box_obj, "index", -1)
-
-            b_uid = _get_box_uid(box_obj)
-            if b_idx >= 0:
-                meta["index_to_uid"][b_idx] = b_uid
-                if b_uid is not None:
-                    meta["uid_to_indices"].setdefault(b_uid, set()).add(b_idx)
-
-            orig_key = ""
-            if b_uid is not None:
-                # Prefer document's orig_jp_map before global sync_manager cache; no positional fallback
-                orig_key = orig_jp_map.get(b_uid, "") or self.sync_manager.get_jp_key(b_uid, "")
-            elif boxes and hasattr(self, "_original_box_texts") and 0 <= b_idx < len(boxes):
-                orig_key = self._original_box_texts.get(b_idx, "")
-
-            if not orig_key:
-                if b_idx >= 0:
-                    meta["ineligible_indices"].add(b_idx)
-                if b_uid is not None:
-                    meta["ineligible_uids"].add(b_uid)
-                ineligible_tokens.add(f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}"))
-                continue
-
-            token = f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}")
-            meta["token_to_uid"][token] = b_uid
-            if b_idx >= 0:
-                meta["token_to_indices"].setdefault(token, set()).add(b_idx)
-
-            norm_exact = normalize_xuat_key(orig_key, strip_ngui=False)
-            norm_stripped = normalize_xuat_key(orig_key, strip_ngui=True)
-            targets.append(
-                BatchSyncTarget(
-                    target_token=token,
-                    box_uid=b_uid,
-                    jp_key=orig_key,
-                    norm_key=norm_exact,
-                    new_english=box_obj.clean_text,
-                    box_index=b_idx,
-                    norm_key_stripped=norm_stripped,
-                )
-            )
-        meta["ineligible_box_count"] = len(ineligible_tokens)
-        return targets, meta
 

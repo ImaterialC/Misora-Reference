@@ -1,5 +1,119 @@
-# misora.py PART 03/19 | ORIG L2946-L4431/26021 | SHA:0024fa1c3c60
-# SYMS: L2946:MisoraApp._load_user_prefs, L3099:MisoraApp._save_user_prefs, L3191:MisoraApp._detect_active_preset_name, L3198:MisoraApp._is_dark_color, L3203:MisoraApp._is_light_theme, L3207:MisoraApp._shift_hex, L3217:MisoraApp._tag_role, L3222:MisoraApp.dialogue_font_family, L3227:MisoraApp.dialogue_font_family, L3234:MisoraApp.dialogue_font_size, L3239:MisoraApp.dialogue_font_size, L3246:MisoraApp._get_available_font_families, L3252:MisoraApp._resolve_active_dialogue_font_parts, L3258:MisoraApp._get_dialogue_font_tuple, L3271:MisoraApp._apply_theme_and_fonts_live, L3636:MisoraApp.set_status, L3667:MisoraApp._reset_status, L3680:MisoraApp.show_toast, L3719:MisoraApp._display_toast, L3776:MisoraApp._dismiss_toast, L3799:MisoraApp._sweep_cstyle_tags, L3807:MisoraApp._configure_editor_rich_tags, L3859:MisoraApp._init_drag_and_drop, L3971:MisoraApp._cleanup_drag_and_drop, L3994:MisoraApp.on_force_open_file, L4004:MisoraApp._check_batch_safety, L4045:MisoraApp._on_dnd_settings_dialog, L4135:MisoraApp._handle_dropped_paths, L4225:MisoraApp._process_opened_folder, L4330:MisoraApp._set_project_folder, L4340:MisoraApp._resolve_xuat_text_root, L4355:MisoraApp._resolve_project_search_roots, L4392:MisoraApp._detect_environment, L4422:MisoraApp._get_backup_dir
+# misora.py PART 03/19 | ORIG L2961-L4458/26392 | SHA:a00dc33fc7cd
+# SYMS: L2961:MisoraApp.destroy, L3046:MisoraApp._cleanup_config_tmp_file, L3075:MisoraApp._load_user_prefs, L3228:MisoraApp._save_user_prefs, L3320:MisoraApp._detect_active_preset_name, L3327:MisoraApp._is_dark_color, L3332:MisoraApp._is_light_theme, L3336:MisoraApp._shift_hex, L3346:MisoraApp._tag_role, L3351:MisoraApp.dialogue_font_family, L3356:MisoraApp.dialogue_font_family, L3363:MisoraApp.dialogue_font_size, L3368:MisoraApp.dialogue_font_size, L3375:MisoraApp._get_available_font_families, L3381:MisoraApp._resolve_active_dialogue_font_parts, L3387:MisoraApp._get_dialogue_font_tuple, L3400:MisoraApp._apply_theme_and_fonts_live, L3765:MisoraApp.set_status, L3796:MisoraApp._reset_status, L3809:MisoraApp.show_toast, L3848:MisoraApp._display_toast, L3905:MisoraApp._dismiss_toast, L3928:MisoraApp._sweep_cstyle_tags, L3936:MisoraApp._configure_editor_rich_tags, L3988:MisoraApp._init_drag_and_drop, L4100:MisoraApp._cleanup_drag_and_drop, L4123:MisoraApp.on_force_open_file, L4133:MisoraApp._check_batch_safety, L4174:MisoraApp._on_dnd_settings_dialog, L4264:MisoraApp._handle_dropped_paths, L4354:MisoraApp._process_opened_folder
+
+    def destroy(self) -> None:
+        self._teardown_app_resources()
+
+        # S8b-2: Dispose all open document environments and prune icon cache
+        try:
+            for entry in list(getattr(self, "open_documents", {}).values()):
+                if isinstance(entry, dict) and entry.get("env"):
+                    dispose_unity_env(entry["env"])
+            if getattr(self, "current_unity_env", None):
+                dispose_unity_env(self.current_unity_env)
+                self.current_unity_env = None
+            prune_icon_cache(self)
+            prune_preview_cache(self)
+            if hasattr(self, "_all_script_render_images"):
+                self._all_script_render_images.clear()
+            if hasattr(self, "_dialogue_preview_images"):
+                self._dialogue_preview_images.clear()
+            if hasattr(self, "_clear_card_registry"):
+                self._clear_card_registry()
+            if hasattr(self, "_as_card_pool"):
+                self._as_card_pool.clear()
+            self._as_box0_card = None
+            if hasattr(self, "_qe_seg_widgets"):
+                self._qe_seg_widgets.clear()
+            self._qe_session = None
+        except Exception:
+            pass
+
+        if hasattr(self, "font_manager") and self.font_manager:
+            try:
+                self.font_manager.dispose()
+            except Exception:
+                pass
+
+        # Collect descendant widget refs before super().destroy() clears children dicts
+        _dead_widgets: List[Any] = []
+        _w_stack = list(getattr(self, "children", {}).values())
+        while _w_stack:
+            _w = _w_stack.pop()
+            _dead_widgets.append(_w)
+            _ch = getattr(_w, "children", None)
+            if isinstance(_ch, dict) and _ch:
+                _w_stack.extend(_ch.values())
+
+        # Collect detached Tk variables/images/fonts on the live Tcl main thread before super().destroy()
+        gc.collect()
+        try:
+            super().destroy()
+        except tk.TclError:
+            pass
+        finally:
+            # Break remaining widget/helper cycles so self.app = None frees _tkinter.tkapp synchronously on main thread
+            self._progress_mgr = None
+            if hasattr(self, "_all_menus") and isinstance(self._all_menus, list):
+                self._all_menus.clear()
+            for _w in _dead_widgets:
+                _ch = getattr(_w, "children", None)
+                if isinstance(_ch, dict):
+                    _ch.clear()
+                if hasattr(_w, "master"):
+                    _w.master = None
+                if hasattr(_w, "_tclCommands"):
+                    _w._tclCommands = None
+                if hasattr(_w, "tk"):
+                    _w.tk = None
+            _dead_widgets.clear()
+            if hasattr(self, "children") and isinstance(self.children, dict):
+                self.children.clear()
+            for attr, val in list(self.__dict__.items()):
+                if val is not self and (
+                    isinstance(val, tk.Misc)
+                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy")
+                ):
+                    setattr(self, attr, None)
+            gc.collect()
+            # Terminate background logger last inside safe try/except (BUG-32)
+            if hasattr(self, "logger") and self.logger:
+                try:
+                    self.logger.close()
+                except Exception:
+                    pass
+
+    # -------------------------------------------------------------------------
+    # Persistent Preferences & Contrast-Safe Theme Helpers (#2 & #13)
+    # -------------------------------------------------------------------------
+    def _cleanup_config_tmp_file(self, tmp_path: Path) -> bool:
+        """Remove an orphaned config .tmp file safely, clearing read-only bits on Windows (STAB-EXTRA-02)."""
+        try:
+            if not tmp_path.exists():
+                return True
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Could not stat config temp file '{tmp_path}': {exc}")
+            return False
+        try:
+            tmp_path.unlink(missing_ok=True)
+            return True
+        except PermissionError as first_err:
+            try:
+                os.chmod(tmp_path, 0o666)
+                tmp_path.unlink(missing_ok=True)
+                return True
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "UI / Theme / Config",
+                        f"Failed removing orphan config temp file '{tmp_path}': {exc or first_err}",
+                    )
+                return False
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Failed removing orphan config temp file '{tmp_path}': {exc}")
+            return False
 
     def _load_user_prefs(self) -> Dict[str, Any]:
         """Load saved font, theme & debug settings from misora_config.json."""
@@ -193,8 +307,8 @@
                 "dnd_batch_threshold": getattr(self, "dnd_batch_threshold", 10),
                 "dnd_size_threshold_mb": getattr(self, "dnd_size_threshold_mb", 25.0),
                 "dnd_filter_binary": getattr(self, "dnd_filter_binary", True),
-                # Window geometry & view toggles (Bug #2)
-                "window_geometry": self.geometry() if hasattr(self, "geometry") else "",
+                # Window geometry & view toggles (Bug #2 / MAP-042)
+                "window_geometry": _resolve_persistable_window_geometry(self),
                 "continuous_view": bool(self.var_continuous_view.get()) if hasattr(self, "var_continuous_view") else False,
                 "sync_xuat": bool(self.var_sync_xuat.get()) if hasattr(self, "var_sync_xuat") else True,
                 "show_ngui_ribbon": bool(self.var_show_ngui_ribbon.get()) if hasattr(self, "var_show_ngui_ribbon") else getattr(self, "_saved_show_ngui_ribbon", False),
@@ -1385,105 +1499,3 @@
     # -------------------------------------------------------------------------
     # Environment & WCAG Contrast-Safe ttk Styling (#13, #4, #7)
     # -------------------------------------------------------------------------
-    def _set_project_folder(self, folder: Union[str, Path]) -> None:
-        """Central setter for project_folder; replaces XUAT search roots cleanly (Rule 1)."""
-        p = Path(folder)
-        self.project_folder = p
-        self.bepinex_project_folder = p
-        xuat_dir = self._resolve_xuat_text_root(p)
-        self.xuat_search_roots = [xuat_dir] if (xuat_dir and xuat_dir.exists()) else []
-        if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
-            self._refresh_xuat_index_async()
-
-    def _resolve_xuat_text_root(self, proj_dir: Optional[Path]) -> Optional[Path]:
-        """Resolve XUAT text root strictly to Translation\\en\\Text (or Text)."""
-        if not proj_dir:
-            return None
-        candidates = [
-            proj_dir / "src" / "BepInEx" / "Translation" / "en" / "Text",
-            proj_dir / "BepInEx" / "Translation" / "en" / "Text",
-            proj_dir / "Translation" / "en" / "Text",
-            proj_dir / "Text",
-        ]
-        for c in candidates:
-            if c.is_dir():
-                return c
-        return proj_dir if proj_dir.is_dir() else None
-
-    def _resolve_project_search_roots(self, proj_dir: Optional[Path]) -> List[Path]:
-        """
-        Resolve Project Search cleanly into explicit bounded (Text, RedirectedResources) directories.
-        Uses OR condition so if only Text exists, it returns [Text] without falling through to [proj_dir].
-        CRITICAL INVARIANT: Strictly excludes BepInEx/plugins/ and BepInEx/config/.
-        """
-        if not proj_dir or not Path(proj_dir).exists():
-            return []
-        p = Path(proj_dir)
-
-        # Check candidate locations for Text and RedirectedResources (OR condition per Guard 1)
-        sub_bases = [
-            p / "BepInEx" / "Translation" / "en",
-            p / "Translation" / "en",
-            p,
-        ]
-        for base in sub_bases:
-            if base.is_dir():
-                t_dir = base / "Text"
-                r_dir = base / "RedirectedResources"
-                roots = []
-                if t_dir.is_dir():
-                    roots.append(t_dir)
-                if r_dir.is_dir():
-                    roots.append(r_dir)
-                if roots:
-                    return roots
-
-        # If base is itself Text or RedirectedResources
-        if p.name.lower() in ("text", "redirectedresources") and p.is_dir():
-            return [p]
-
-        # Plain directory without BepInEx structure: return p, but never plugins or config
-        if p.is_dir() and p.name.lower() not in ("plugins", "config"):
-            return [p]
-        return []
-
-    def _detect_environment(self) -> None:
-        """Auto-detect Priconne mod/translation project roots (BepInEx, MelonLoader, XUAT) and Notepad++."""
-        candidates = [
-            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx\Translation\en"),
-            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx"),
-        ]
-        active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if active_proj and active_proj.exists():
-            candidates.insert(0, active_proj)
-
-        found_proj = None
-        for c in candidates:
-            if c.exists():
-                found_proj = c
-                break
-
-        # If user has not explicitly configured project_folder, adopt the detected mod root
-        if not getattr(self, "project_folder", None) and found_proj:
-            self._set_project_folder(found_proj)
-        elif getattr(self, "project_folder", None):
-            self._set_project_folder(self.project_folder)
-
-        # Auto-detect Notepad++ if not already set
-        if not self.notepadpp_path or not Path(self.notepadpp_path).exists():
-            for npp_dir in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
-                candidate = Path(npp_dir) / "Notepad++" / "notepad++.exe"
-                if candidate.is_file():
-                    self.notepadpp_path = candidate
-                    break
-
-    def _get_backup_dir(self) -> Path:
-        """Return user-configured backup folder, defaulting to SCRIPT_DIR / 'backups'."""
-        if self.backup_folder:
-            p = Path(self.backup_folder)
-            p.mkdir(parents=True, exist_ok=True)
-            return p
-        default_bak = SCRIPT_DIR / "backups"
-        default_bak.mkdir(parents=True, exist_ok=True)
-        return default_bak
-

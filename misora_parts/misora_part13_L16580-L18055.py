@@ -1,311 +1,5 @@
-# misora.py PART 12/19 | ORIG L15918-L17198/26021 | SHA:0024fa1c3c60
-# SYMS: L15918:MisoraApp.on_show_find, L15929:MisoraApp.on_show_find_in_files, L15933:MisoraApp.on_show_replace, L15943:MisoraApp._hide_search_bar, L15950:MisoraApp._apply_compiled_replacement, L15997:MisoraApp._replace_box_preserving_segments, L16067:MisoraApp._confirm_closed_files_for_op, L16107:MisoraApp.on_replace_next, L16224:MisoraApp.on_replace_all, L16850:MisoraApp._restore_failed_undo_op, L16868:MisoraApp.on_undo, L16928:MisoraApp.on_redo, L16988:MisoraApp._restore_bundle_atomic, L17019:MisoraApp._ensure_delta_target_active, L17040:MisoraApp._sync_open_bundle_after_disk_restore, L17122:MisoraApp._sync_open_text_after_disk_restore
-
-    def on_show_find(self) -> None:
-        if not getattr(self, "_search_bar_visible", False):
-            # search_frame and h_paned are both direct children of self (root)
-            self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
-            self._search_bar_visible = True
-        self._sync_scope_widgets()
-        if getattr(self, "_replace_row_visible", False):
-            self._hide_replace_row()
-        self.search_entry.focus_set()
-        self.search_entry.select_range(0, tk.END)
-
-    def on_show_find_in_files(self) -> None:
-        self.scope_var.set("project")
-        self.on_show_find()
-
-    def on_show_replace(self) -> None:
-        if not getattr(self, "_search_bar_visible", False):
-            self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
-            self._search_bar_visible = True
-        self._sync_scope_widgets()
-        if not getattr(self, "_replace_row_visible", False):
-            self._show_replace_row()
-        self.search_entry.focus_set()
-        self.search_entry.select_range(0, tk.END)
-
-    def _hide_search_bar(self) -> None:
-        if hasattr(self, "search_frame"):
-            self.search_frame.pack_forget()
-            self._search_bar_visible = False
-            target = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
-            target.focus_set()
-
-    def _apply_compiled_replacement(
-        self,
-        text: str,
-        matcher: Callable[[str], List[Any]],
-        replacement: str,
-        is_regex: bool = False,
-        ignore_ws: bool = False,
-        count: int = 0,
-        regex_pattern: Optional[re.Pattern] = None,
-    ) -> Tuple[str, int]:
-        """Apply replacement across text honoring Match Case, Regex, and Ignore Whitespace (BUG-24 / QW-R06).
-
-        Replaces non-overlapping spans returned by matcher in reverse order to preserve indexing.
-        When is_regex is True, supports group backreferences via regex substitution.
-        Returns (new_text, occurrences_replaced).
-        """
-        if not text:
-            return text, 0
-
-        if is_regex:
-            rx = regex_pattern
-            if rx is None:
-                if hasattr(matcher, "__closure__") and matcher.__closure__:
-                    for cell in matcher.__closure__:
-                        if isinstance(cell.cell_contents, re.Pattern):
-                            rx = cell.cell_contents
-                            break
-            if rx is None:
-                q = getattr(self, "search_var", None).get() if getattr(self, "search_var", None) else ""
-                flags = 0 if getattr(self, "var_case", None) and self.var_case.get() else re.IGNORECASE
-                rx = re.compile(q, flags)
-            new_text, num = rx.subn(replacement, text, count=count)
-            return new_text, num
-
-        matches = matcher(text)
-        if not matches:
-            return text, 0
-
-        if count > 0:
-            matches = matches[:count]
-
-        res = text
-        for item in reversed(matches):
-            start, end = item[0], item[1]
-            res = res[:start] + replacement + res[end:]
-        return res, len(matches)
-
-    def _replace_box_preserving_segments(
-        self,
-        doc: Any,
-        box_index: int,
-        matcher: Callable[[str], List[Any]],
-        replace_text: str,
-        is_regex: bool = False,
-        ignore_ws: bool = False,
-        regex_pattern: Optional[re.Pattern] = None,
-    ) -> Tuple[bool, int, bool]:
-        """Replace matches in a box while preserving multi-segment pause boundaries (MAP-011 / STAB-W1-02).
-
-        When len(box.segs) > 1, applies replacement independently per segment and passes
-        uniform clean/XUAT seg_texts to doc.inject_box(). If matcher hits box.clean_text
-        across a segment boundary with 0 per-segment hits, skips that boundary-spanning
-        match so pause boundaries are never flattened.
-        Returns (modified, replacements_applied, skipped_cross_segment).
-        """
-        box = doc.boxes[box_index]
-        flat_matches = matcher(box.clean_text)
-        if not flat_matches:
-            return False, 0, False
-
-        segs = getattr(box, "segs", None) or []
-        if len(segs) <= 1:
-            new_tx, hits = self._apply_compiled_replacement(
-                box.clean_text,
-                matcher,
-                replace_text,
-                is_regex=is_regex,
-                ignore_ws=ignore_ws,
-                count=0,
-                regex_pattern=regex_pattern,
-            )
-            if hits <= 0 or new_tx == box.clean_text:
-                return False, 0, False
-            doc.inject_box(box_index, None, new_tx)
-            return True, hits, False
-
-        new_seg_texts: List[str] = []
-        orig_seg_cleans: List[str] = []
-        total_seg_hits = 0
-        for seg in segs:
-            seg_clean = game_to_xuat(seg.text)
-            orig_seg_cleans.append(seg_clean)
-            new_seg_tx, seg_hits = self._apply_compiled_replacement(
-                seg_clean,
-                matcher,
-                replace_text,
-                is_regex=is_regex,
-                ignore_ws=ignore_ws,
-                count=0,
-                regex_pattern=regex_pattern,
-            )
-            if seg_hits > 0:
-                new_seg_texts.append(new_seg_tx)
-                total_seg_hits += seg_hits
-            else:
-                new_seg_texts.append(seg_clean)
-
-        if total_seg_hits <= 0:
-            return False, 0, True
-
-        if new_seg_texts == orig_seg_cleans:
-            return False, 0, False
-
-        new_flat_text = "".join(new_seg_texts)
-        doc.inject_box(box_index, None, new_flat_text, seg_texts=new_seg_texts)
-        return True, total_seg_hits, False
-
-    def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
-        """Prompt before modifying closed files on disk during Undo/Redo (BUG-24 / AGENTS.md §16)."""
-        if not op or not hasattr(op, "deltas"):
-            return True
-
-        closed_paths: List[Path] = []
-        all_paths: List[Path] = []
-        for delta in op.deltas:
-            if isinstance(delta, BulkFileDelta):
-                for item in delta.per_file:
-                    fp = Path(item[0]).resolve()
-                    all_paths.append(fp)
-                    if self._find_open_doc_key(fp) is None:
-                        closed_paths.append(fp)
-
-        if not closed_paths:
-            return True
-
-        action = "Undo" if is_undo else "Redo"
-        file_lines = []
-        for p in all_paths:
-            status = " (closed - will touch disk)" if p in closed_paths else " (open tab)"
-            file_lines.append(f"  • {p.name}{status}")
-
-        msg = (
-            f"{action} across multiple files:\n\n"
-            f"Operation: {getattr(op, 'label', 'Bulk Operation')}\n\n"
-            f"The following {len(all_paths)} file(s) will be modified on disk,\n"
-            f"including {len(closed_paths)} file(s) not currently open:\n\n"
-            + "\n".join(file_lines)
-            + f"\n\nProceed with {action} across these files?"
-        )
-        ans = messagebox.askyesno(
-            f"Confirm Multi-File {action}",
-            msg,
-            default=messagebox.NO,
-            icon=messagebox.WARNING,
-        )
-        return bool(ans)
-
-    def on_replace_next(self) -> None:
-        """Find and replace the next occurrence in the active file."""
-        find_text = self.search_var.get()
-        replace_text = self.replace_var.get()
-        if not find_text:
-            return
-
-        if not self.current_file_path:
-            messagebox.showinfo("Replace", "No active file open to replace in.")
-            return
-
-        match_case = bool(getattr(self, "var_case", None) and self.var_case.get())
-        use_regex = bool(getattr(self, "var_regex", None) and self.var_regex.get())
-        ignore_ws = bool(getattr(self, "var_ignore_ws", None) and self.var_ignore_ws.get()) if getattr(self, "var_ignore_ws", None) is not None else False
-
-        try:
-            opts = SearchOptions(
-                query=find_text,
-                match_case=match_case,
-                use_regex=use_regex,
-                ignore_whitespace=ignore_ws,
-            )
-            search_engine = getattr(self, "search_engine", None)
-            compile_fn = search_engine._compile_matcher if search_engine else ProjectSearchEngine._compile_matcher
-            matcher = compile_fn(opts)
-        except Exception as e:
-            self.set_status(f"Invalid search pattern: {e}", is_error=True)
-            messagebox.showerror("Search Error", f"Invalid search pattern:\n{e}")
-            return
-
-        if self.current_doc and self.current_doc.boxes:
-            self._flush_quick_edit_session()
-            box = self.current_doc.boxes[self.current_box_idx]
-            matches = matcher(box.clean_text)
-            if matches:
-                if self.is_box_locked(self.current_box_idx):
-                    self.show_toast(f"🔒 Box {self.current_box_idx + 1} is locked against edits.")
-                else:
-                    old_sp = box.speaker
-                    old_tx = box.clean_text
-                    box_uid = box.uid
-                    old_segs = [s.text for s in box.segs] if len(box.segs) > 1 else None
-                    new_tx, _ = self._apply_compiled_replacement(
-                        box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=1
-                    )
-                    try:
-                        self.current_doc.inject_box(self.current_box_idx, None, new_tx)
-                    except Exception as e:
-                        self.logger.exception(f"Failed to replace in box {self.current_box_idx}:", e)
-                        self.set_status(f"Error replacing in box #{self.current_box_idx + 1}: {e}", is_error=True)
-                        return
-
-                    new_segs = None
-                    if old_segs is not None:
-                        refreshed_box = next((b for b in self.current_doc.boxes if b.segs and b.segs[0].record.uid == box_uid), None)
-                        if refreshed_box:
-                            new_segs = [s.text for s in refreshed_box.segs]
-
-                    self.undo_journal.record(
-                        BoxEditDelta(
-                            box_index=self.current_box_idx,
-                            old_speaker=old_sp,
-                            new_speaker=old_sp,
-                            old_text=old_tx,
-                            new_text=new_tx,
-                            file_path=str(self.current_file_path),
-                            box_uid=box.uid,
-                            source="replace",
-                            old_seg_texts=old_segs,
-                            new_seg_texts=new_segs,
-                        ),
-                        label=f"Replace in box #{self.current_box_idx + 1}"
-                    )
-                    self._modified_boxes.add(self.current_box_idx)
-                    self._mark_document_dirty(self.current_file_path)
-                    self._dirty_state_changed()
-                    self._update_views()
-                    self.lbl_status.config(text=f"Replaced 1 occurrence in Box #{self.current_box_idx + 1}")
-                    return
-
-            total = len(self.current_doc.boxes)
-            for i in range(1, total):
-                next_idx = (self.current_box_idx + i) % total
-                if self.is_box_locked(next_idx):
-                    continue
-                if matcher(self.current_doc.boxes[next_idx].clean_text):
-                    self.current_box_idx = next_idx
-                    self._update_views()
-                    self.lbl_status.config(text=f"Found match in Box #{next_idx + 1}. Press Replace again to replace.")
-                    return
-            messagebox.showinfo("Replace", f"No more occurrences of '{find_text}' found.")
-        elif not self.current_doc and self.current_file_path:
-            cur_tx = self._plain_text_content
-            matches = matcher(cur_tx)
-            if matches:
-                new_tx, _ = self._apply_compiled_replacement(
-                    cur_tx, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=1
-                )
-                self.undo_journal.record(
-                    PlainTextDelta(
-                        file_path=str(self.current_file_path),
-                        old_content=cur_tx,
-                        new_content=new_tx,
-                    ),
-                    label=f"Replace in {self.current_file_path.name}"
-                )
-                self._plain_text_content = new_tx
-                matched_k = self._find_open_doc_key(self.current_file_path)
-                if matched_k and matched_k in self.open_documents:
-                    self.open_documents[matched_k]["plain_text"] = new_tx
-                self._mark_document_dirty(self.current_file_path)
-                self._dirty_state_changed()
-                self._update_views()
-                self.lbl_status.config(text=f"Replaced 1 occurrence in {self.current_file_path.name}")
-            else:
-                messagebox.showinfo("Replace", f"'{find_text}' not found in current file.")
+# misora.py PART 13/19 | ORIG L16580-L18055/26392 | SHA:a00dc33fc7cd
+# SYMS: L16580:MisoraApp.on_replace_all, L17216:MisoraApp._restore_failed_undo_op, L17234:MisoraApp.on_undo, L17294:MisoraApp.on_redo, L17354:MisoraApp._restore_bundle_atomic, L17385:MisoraApp._ensure_delta_target_active, L17406:MisoraApp._sync_open_bundle_after_disk_restore, L17490:MisoraApp._sync_open_text_after_disk_restore, L17567:MisoraApp._apply_delta, L17920:MisoraApp._sync_edit_menu_states, L17938:MisoraApp._switch_dock_tab, L17957:MisoraApp._set_left_panel_visible, L17997:MisoraApp._on_toggle_left_panel, L18002:MisoraApp._toggle_dock_collapse, L18007:MisoraApp._refresh_opened_files_list, L18039:MisoraApp._on_opened_files_click
 
     def on_replace_all(self) -> None:
         """Replace all occurrences in current file or across project/folder (BUG-24)."""
@@ -687,6 +381,7 @@
                         bundle_env = None
                         try:
                             doc, bundle_env, obj, _ = load_bundle_story(fpath)
+                            rep_fp = self._extract_or_compute_bundle_fingerprint(doc, fpath)
                             open_k = self._find_open_doc_key(fpath)
                             locked_uids = set()
                             if open_k and open_k in self.open_documents:
@@ -743,7 +438,14 @@
                                 orig_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
                                 shutil.copy2(fpath, orig_bak_path)
 
-                                save_bundle_story(bundle_env, obj, doc, fpath, backup_dir=None)
+                                save_bundle_story(
+                                    bundle_env,
+                                    obj,
+                                    doc,
+                                    fpath,
+                                    backup_dir=None,
+                                    expected_source_sha256=(rep_fp.sha256 if rep_fp is not None else None),
+                                )
 
                                 mod_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
                                 shutil.copy2(fpath, mod_bak_path)
@@ -794,6 +496,7 @@
                     if is_bdl:
                         try:
                             b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+                            new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
                             snap = pre_replace_snapshots.get(open_k)
                             old_doc = snap["doc"] if snap else entry.get("doc")
                             old_env = entry.get("env")
@@ -854,6 +557,7 @@
                             entry["obj"] = b_obj
                             entry["dirty"] = False
                             entry["stale_disk_diverged"] = False
+                            entry["source_fingerprint"] = new_fp
                             entry["boxes_count"] = len(b_doc.boxes)
                             entry["locked_box_uids"] = set(new_locked_uids)
                             entry["original_jp_by_uid"] = dict(new_jp_by_uid)
@@ -1130,6 +834,7 @@
         entry = self.open_documents[open_k]
         try:
             b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+            new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
             old_doc = entry.get("doc")
             old_env = entry.get("env")
             old_jp_map = entry.get("original_jp_by_uid", {})
@@ -1167,6 +872,7 @@
             entry["obj"] = b_obj
             entry["dirty"] = False
             entry["stale_disk_diverged"] = False
+            entry["source_fingerprint"] = new_fp
             entry["boxes_count"] = len(b_doc.boxes)
             entry["locked_box_uids"] = set(new_locked_uids)
             entry["original_jp_by_uid"] = dict(new_jp_by_uid)
@@ -1281,4 +987,493 @@
             self.is_dirty = False
             return True, True
         return True, False
+
+    def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
+        """Apply a recorded delta forwards or backwards, preserving cursor position."""
+        prev_caret = None
+        try:
+            target_w = self._get_active_text_widget()
+            if target_w and target_w.winfo_exists():
+                prev_caret = target_w.index(tk.INSERT)
+        except Exception:
+            pass
+
+        if isinstance(delta, BoxEditDelta):
+            target_sp = delta.old_speaker if reverse else delta.new_speaker
+            target_tx = delta.old_text if reverse else delta.new_text
+            target_segs = delta.old_seg_texts if reverse else delta.new_seg_texts
+            target_file = Path(delta.file_path) if delta.file_path else None
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc:
+                return False
+            target_idx = delta.box_index
+            if delta.box_uid is not None:
+                found_idx = next(
+                    (i for i, b in enumerate(self.current_doc.boxes) if b.segs and b.segs[0].record.uid == delta.box_uid),
+                    None
+                )
+                if found_idx is not None:
+                    target_idx = found_idx
+            if not (0 <= target_idx < len(self.current_doc.boxes)):
+                if getattr(self, "logger", None):
+                    self.logger.warning("Undo", f"Undo/Redo skipped: box index {target_idx} out of range")
+                return False
+            target_box = self.current_doc.boxes[target_idx]
+            if target_segs is not None and len(target_segs) != len(target_box.segs):
+                msg = (
+                    f"Undo/Redo skipped for box #{target_idx + 1}: segment count mismatch "
+                    f"(delta={len(target_segs)}, box={len(target_box.segs)})"
+                )
+                if getattr(self, "logger", None):
+                    self.logger.warning("Undo", msg)
+                if hasattr(self, "set_status"):
+                    self.set_status(msg, is_error=True)
+                return False
+            try:
+                self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
+            except ValueError as exc:
+                msg = f"Undo/Redo aborted for box #{target_idx + 1}: {exc}"
+                if getattr(self, "logger", None):
+                    self.logger.warning("Undo", msg)
+                if hasattr(self, "set_status"):
+                    self.set_status(msg, is_error=True)
+                return False
+            self.current_box_idx = target_idx
+            self._modified_boxes.add(target_idx)
+            self._mark_document_dirty(target_file or self.current_file_path)
+            if refresh_ui:
+                self._update_views()
+        elif isinstance(delta, MetadataDelta):
+            target_title = delta.old_title if reverse else delta.new_title
+            target_sub = delta.old_subtitle if reverse else delta.new_subtitle
+            target_summary = delta.old_summary if reverse else delta.new_summary
+            target_file = Path(delta.file_path) if delta.file_path else None
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc:
+                return False
+            self.current_doc.set_metadata(title=target_title, subtitle=target_sub, summary=target_summary)
+            self.is_box0_active = True
+            self.current_box_idx = 0
+            self._mark_document_dirty(target_file or self.current_file_path)
+            if refresh_ui:
+                self._update_views()
+        elif isinstance(delta, DocumentRecordsDelta):
+            target_file = Path(delta.file_path) if delta.file_path else None
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            self._exit_raw_edit_mode(refresh=False)
+            if not self.current_doc:
+                return False
+            prev_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
+            prev_jp_uids = set(getattr(self, "_original_jp_by_uid", {}) or ())
+            target_recs = delta.old_records if reverse else delta.new_records
+            target_removed = delta.old_removed_records if reverse else delta.new_removed_records
+            self.current_doc.records = copy.deepcopy(target_recs)
+            self.current_doc.removed_records = set(target_removed)
+            self.current_doc._rebuild_boxes()
+
+            self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
+            self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
+            new_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
+            outgoing_uids = (prev_box_uids | prev_jp_uids) - (new_box_uids | set(self._original_jp_by_uid.keys()))
+            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                if outgoing_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
+                    self.sync_manager.unregister_jp_keys(outgoing_uids)
+                for b_uid, jp_txt in self._original_jp_by_uid.items():
+                    if jp_txt:
+                        self.sync_manager.register_jp_key(b_uid, jp_txt)
+            target_p = target_file or self.current_file_path
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            self._resync_box_indices_from_uids()
+
+            target_box_idx = delta.old_box_idx if reverse else delta.new_box_idx
+            if self.current_doc.boxes:
+                self.current_box_idx = max(0, min(target_box_idx, len(self.current_doc.boxes) - 1))
+            else:
+                self.current_box_idx = 0
+            target_is_box0 = delta.old_is_box0 if reverse else delta.new_is_box0
+            self.is_box0_active = bool(target_is_box0 and self.current_doc.has_metadata())
+            self._mark_document_dirty(target_p)
+            if refresh_ui:
+                self._update_views()
+        elif isinstance(delta, BoxSnapshotReplaceDelta):
+            target_snap = delta.old_snapshot if reverse else delta.new_snapshot
+            target_file = Path(delta.file_path) if delta.file_path else None
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc or not (0 <= delta.box_index < len(self.current_doc.boxes)):
+                return False
+            old_uid = self.current_doc.boxes[delta.box_index].uid
+            self.current_doc.replace_box(delta.box_index, target_snap)
+            new_uid = self.current_doc.boxes[delta.box_index].uid
+            target_p = target_file or self.current_file_path
+            open_k = None
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+            if hasattr(self, "_original_jp_by_uid") and old_uid in self._original_jp_by_uid:
+                jp_val = self._original_jp_by_uid.pop(old_uid)
+                self._original_jp_by_uid[new_uid] = jp_val
+                if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    if hasattr(self.sync_manager, "unregister_jp_keys"):
+                        self.sync_manager.unregister_jp_keys([old_uid])
+                    self.sync_manager.register_jp_key(new_uid, jp_val)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            if hasattr(self, "_locked_box_uids") and old_uid in self._locked_box_uids:
+                self._locked_box_uids.discard(old_uid)
+                self._locked_box_uids.add(new_uid)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+            if hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids.discard(old_uid)
+                self._modified_box_uids.add(new_uid)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+            self.is_box0_active = False
+            self.current_box_idx = delta.box_index
+            self._resync_box_indices_from_uids()
+            self._mark_document_dirty(target_p)
+            if refresh_ui:
+                self._update_views()
+        elif isinstance(delta, BoxStructuralDelta):
+            target_file = Path(delta.file_path) if delta.file_path else None
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc:
+                return False
+            is_insert = (delta.op_type == "insert") if not reverse else (delta.op_type != "insert")
+            indices = getattr(delta, "indices", None)
+            delta_jp_keys = getattr(delta, "jp_keys", None)
+            if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
+                self._original_jp_by_uid = {}
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            if is_insert:
+                if indices is not None and len(indices) == len(delta.snapshots):
+                    iter_pairs = list(zip(indices, delta.snapshots))
+                    self.current_box_idx = indices[0] if indices else delta.box_index
+                else:
+                    iter_pairs = [(delta.box_index + offset, snap) for offset, snap in enumerate(delta.snapshots)]
+                    self.current_box_idx = delta.box_index
+                for offset, (idx, snap) in enumerate(iter_pairs):
+                    inserted_box = self.current_doc.insert_box(idx, snap)
+                    new_uid = _get_box_uid(inserted_box)
+                    jp_val = (
+                        delta_jp_keys[offset]
+                        if isinstance(delta_jp_keys, list) and offset < len(delta_jp_keys)
+                        else None
+                    )
+                    if new_uid is not None:
+                        self._modified_box_uids.add(new_uid)
+                        if jp_val:
+                            self._original_jp_by_uid[new_uid] = jp_val
+                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                                self.sync_manager.register_jp_key(new_uid, jp_val)
+            else:
+                if indices is not None:
+                    delete_indices = list(indices)
+                else:
+                    delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
+                deleted_uids = [
+                    _get_box_uid(self.current_doc.boxes[i])
+                    for i in delete_indices
+                    if 0 <= i < len(self.current_doc.boxes)
+                ]
+                self.current_doc.delete_boxes(delete_indices)
+                for duid in deleted_uids:
+                    if duid is not None:
+                        self._original_jp_by_uid.pop(duid, None)
+                        self._modified_box_uids.discard(duid)
+                        if hasattr(self, "_locked_box_uids"):
+                            self._locked_box_uids.discard(duid)
+                if deleted_uids and hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    if hasattr(self.sync_manager, "unregister_jp_keys"):
+                        self.sync_manager.unregister_jp_keys(deleted_uids)
+                target_box = indices[0] if indices else delta.box_index
+                self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1))
+            target_p = target_file or self.current_file_path
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+                    if hasattr(self, "_locked_box_uids"):
+                        self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+            self._resync_box_indices_from_uids()
+            self._mark_document_dirty(target_file or self.current_file_path)
+            if refresh_ui:
+                self._update_views()
+                self._sync_clean_view_to_current_box()
+                self._dirty_state_changed()
+        elif isinstance(delta, PlainTextDelta):
+            target_tx = delta.old_content if reverse else delta.new_content
+            target_file = Path(delta.file_path) if delta.file_path else None
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            self._plain_text_content = target_tx
+            target_p = target_file or self.current_file_path
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["plain_text"] = target_tx
+            self._mark_document_dirty(target_p)
+            if refresh_ui:
+                self._update_views()
+        elif isinstance(delta, BulkFileDelta):
+            applied_files: List[Tuple[Path, bool, Any, Optional[str], bool, Optional[str]]] = []
+            active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+            active_updated = False
+            try:
+                for item in delta.per_file:
+                    is_bundle = len(item) >= 4 and bool(item[3])
+                    fpath_str = item[0]
+                    fp = Path(fpath_str).resolve()
+                    if is_bundle:
+                        orig_bak_str = item[1]
+                        mod_bak_str = item[2]
+                        src_bak = orig_bak_str if reverse else mod_bak_str
+                        prev_bak = mod_bak_str if reverse else orig_bak_str
+                        self._restore_bundle_atomic(src_bak, fp)
+                        applied_files.append((fp, True, prev_bak, None, False, None))
+
+                        open_k = self._find_open_doc_key(fp)
+                        if open_k and open_k in self.open_documents:
+                            _ok, was_active = self._sync_open_bundle_after_disk_restore(open_k, fp, active_k)
+                            if was_active:
+                                active_updated = True
+                    else:
+                        old_tx = item[1]
+                        new_tx = item[2]
+                        text_to_set = old_tx if reverse else new_tx
+                        prev_text = new_tx if reverse else old_tx
+                        open_k = self._find_open_doc_key(fp)
+                        doc_entry = self.open_documents.get(open_k, {}) if open_k else {}
+                        enc = doc_entry.get("encoding")
+                        has_bom = doc_entry.get("has_bom")
+                        nl = doc_entry.get("newline")
+                        if enc is None and fp.is_file():
+                            try:
+                                det = read_text_file_strictly(fp)
+                                enc = det.encoding
+                                has_bom = det.has_bom if has_bom is None else has_bom
+                                nl = det.newline if nl is None else nl
+                            except Exception:
+                                enc = "utf-8"
+                        enc = enc or "utf-8"
+                        has_bom = bool(has_bom) if has_bom is not None else False
+                        if has_bom or (nl and nl != "\n"):
+                            write_atomic_utf8(fp, text_to_set, encoding=enc, has_bom=has_bom, newline=nl)
+                        else:
+                            write_atomic_utf8(fp, text_to_set, encoding=enc)
+                        applied_files.append((fp, False, prev_text, enc, has_bom, nl))
+
+                        if open_k and open_k in self.open_documents:
+                            _ok, was_active = self._sync_open_text_after_disk_restore(open_k, fp, text_to_set, active_k)
+                            if was_active:
+                                active_updated = True
+            except Exception as ex:
+                self.logger.error("File I/O", f"Failed applying bulk delta: {ex}")
+                rollback_disk_failures: List[Tuple[Path, str]] = []
+                rollback_reload_failures: List[Tuple[Path, str]] = []
+                # S5/S9b: Rollback applied files in reverse order to ensure all-or-nothing transaction safety
+                for rolled_fp, is_bdl, prev_val, r_enc, r_bom, r_nl in reversed(applied_files):
+                    try:
+                        open_k = self._find_open_doc_key(rolled_fp)
+                        if is_bdl:
+                            self._restore_bundle_atomic(prev_val, rolled_fp)
+                            if open_k and open_k in self.open_documents:
+                                rb_ok, _ = self._sync_open_bundle_after_disk_restore(open_k, rolled_fp, active_k)
+                                if not rb_ok:
+                                    rollback_reload_failures.append((rolled_fp, "bundle cache reload failed"))
+                        else:
+                            if r_bom or (r_nl and r_nl != "\n"):
+                                write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc, has_bom=r_bom, newline=r_nl)
+                            else:
+                                write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc)
+                            if open_k and open_k in self.open_documents:
+                                rb_ok, _ = self._sync_open_text_after_disk_restore(open_k, rolled_fp, prev_val, active_k)
+                                if not rb_ok:
+                                    rollback_reload_failures.append((rolled_fp, "v2 cache reload failed"))
+                    except Exception as rb_ex:
+                        self.logger.critical("File I/O", f"Rollback failed for '{rolled_fp}': {rb_ex}")
+                        rollback_disk_failures.append((rolled_fp, str(rb_ex)))
+                if rollback_disk_failures or rollback_reload_failures:
+                    detail_parts = []
+                    if rollback_disk_failures:
+                        detail_parts.append(
+                            f"Disk rollback failed for {len(rollback_disk_failures)} file(s): "
+                            + ", ".join(p.name for p, _ in rollback_disk_failures)
+                        )
+                    if rollback_reload_failures:
+                        detail_parts.append(
+                            f"Cache reload failed (stale_disk_diverged set) for {len(rollback_reload_failures)} file(s): "
+                            + ", ".join(p.name for p, _ in rollback_reload_failures)
+                        )
+                    err_text = f"Failed applying bulk file changes:\n{ex}\n\n" + "\n".join(detail_parts)
+                    if hasattr(self, "set_status"):
+                        self.set_status("Undo/Redo rollback incomplete — see error details.", is_error=True)
+                    messagebox.showerror("Undo/Redo Error", err_text)
+                else:
+                    messagebox.showerror(
+                        "Undo/Redo Error",
+                        f"Failed applying bulk file changes:\n{ex}\n\nOperation was safely rolled back."
+                    )
+                raise
+
+            if active_updated and refresh_ui:
+                self._update_views()
+                self._dirty_state_changed()
+                if hasattr(self, "_sync_edit_menu_states"):
+                    self._sync_edit_menu_states()
+
+        if prev_caret:
+            try:
+                target_w = self._get_active_text_widget()
+                if target_w and target_w.winfo_exists():
+                    target_w.mark_set(tk.INSERT, prev_caret)
+            except Exception:
+                pass
+        return True
+
+    def _sync_edit_menu_states(self) -> None:
+        """Dynamically update Undo/Redo labels and states in Edit menu."""
+        if not hasattr(self, "edit_menu"):
+            return
+        try:
+            cur_fp = str(self.current_file_path) if self.current_file_path else None
+            can_u = self.undo_journal.can_undo(cur_fp)
+            u_lbl = self.undo_journal.undo_label(cur_fp)
+            self.edit_menu.entryconfigure(0, label=f"Undo {u_lbl}" if u_lbl else "Undo", state="normal" if can_u else "disabled")
+            can_r = self.undo_journal.can_redo(cur_fp)
+            r_lbl = self.undo_journal.redo_label(cur_fp)
+            self.edit_menu.entryconfigure(1, label=f"Redo {r_lbl}" if r_lbl else "Redo", state="normal" if can_r else "disabled")
+        except Exception:
+            pass
+
+    # -------------------------------------------------------------------------
+    # Left Dock Tabs & Opened Files Cache Actions (#3B)
+    # -------------------------------------------------------------------------
+    def _switch_dock_tab(self, tab_name: str) -> None:
+        """Switch left dock between Search Results and Opened Files."""
+        self._left_dock_tab = tab_name
+        t = self.theme
+        active_fg = best_contrast_fg(t["misora_pink"])
+        normal_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+
+        if tab_name == "files":
+            self.tab_search_frame.pack_forget()
+            self.tab_files_frame.pack(fill="both", expand=True)
+            self.btn_tab_files.configure(bg=t["misora_pink"], fg=active_fg)
+            self.btn_tab_search.configure(bg=t["bg_panel"], fg=normal_fg)
+            self._refresh_opened_files_list()
+        else:
+            self.tab_files_frame.pack_forget()
+            self.tab_search_frame.pack(fill="both", expand=True)
+            self.btn_tab_search.configure(bg=t["misora_pink"], fg=active_fg)
+            self.btn_tab_files.configure(bg=t["bg_panel"], fg=normal_fg)
+
+    def _set_left_panel_visible(self, visible: bool) -> None:
+        """Show or hide left_frame via h_paned.forget/add without destroying child widgets or rebuilding views (U03)."""
+        if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
+            return
+        if not hasattr(self, "left_frame") or not self.left_frame.winfo_exists():
+            return
+        panes = [str(p) for p in self.h_paned.panes()]
+        if visible:
+            self._dock_collapsed = False
+            if hasattr(self, "var_show_left_panel"):
+                self.var_show_left_panel.set(True)
+            if hasattr(self, "btn_reopen_left") and self.btn_reopen_left.winfo_exists():
+                self.btn_reopen_left.pack_forget()
+            target_w = max(160, int(getattr(self, "_left_dock_width", 340) or 340))
+            if str(self.left_frame) not in panes:
+                if hasattr(self, "right_frame") and self.right_frame.winfo_exists() and str(self.right_frame) in panes:
+                    self.h_paned.add(self.left_frame, before=self.right_frame, minsize=160, width=target_w, stretch="never")
+                else:
+                    self.h_paned.add(self.left_frame, minsize=160, width=target_w, stretch="never")
+            self.h_paned.paneconfigure(self.left_frame, minsize=160, width=target_w)
+            try:
+                self.h_paned.sash_place(0, target_w, 0)
+            except Exception:
+                pass
+        else:
+            if str(self.left_frame) in panes:
+                current_w = self.left_frame.winfo_width()
+                if current_w >= 100:
+                    self._left_dock_width = current_w
+                self.h_paned.forget(self.left_frame)
+            self._dock_collapsed = True
+            if hasattr(self, "var_show_left_panel"):
+                self.var_show_left_panel.set(False)
+            if hasattr(self, "btn_reopen_left") and self.btn_reopen_left.winfo_exists():
+                if not self._is_widget_packed(self.btn_reopen_left):
+                    if hasattr(self, "v_paned") and self.v_paned.winfo_exists() and self._is_widget_packed(self.v_paned):
+                        self.btn_reopen_left.pack(side="left", anchor="n", padx=(2, 2), pady=(6, 2), before=self.v_paned)
+                    else:
+                        self.btn_reopen_left.pack(side="left", anchor="n", padx=(2, 2), pady=(6, 2))
+
+    def _on_toggle_left_panel(self) -> None:
+        """Toggle Left Panel visibility from View > Show Left Panel menu checkbutton (U03)."""
+        show = bool(self.var_show_left_panel.get()) if hasattr(self, "var_show_left_panel") else True
+        self._set_left_panel_visible(show)
+
+    def _toggle_dock_collapse(self) -> None:
+        """Toggle left dock between hidden (0px forgotten from h_paned) and expanded (U03)."""
+        is_collapsed = bool(getattr(self, "_dock_collapsed", False))
+        self._set_left_panel_visible(is_collapsed)
+
+    def _refresh_opened_files_list(self) -> None:
+        """Re-render the list of cached opened files in the Opened Files dock tab."""
+        if not hasattr(self, "txt_opened_files"):
+            return
+        self.txt_opened_files.config(state="normal")
+        self.txt_opened_files.delete("1.0", tk.END)
+        self._opened_files_line_map: Dict[int, Path] = {}
+
+        count = len(self.open_documents)
+        self.lbl_files_title.config(text=f"Opened Files ({count})")
+
+        for idx, (fpath, info) in enumerate(self.open_documents.items(), start=1):
+            line_no = idx
+            self._opened_files_line_map[line_no] = fpath
+            is_active = (fpath == self.current_file_path)
+            is_dirty = bool(info.get("dirty", False))
+
+            prefix = "● " if is_active else "  "
+            dirty_mark = "* " if is_dirty else "  "
+            tag_name = "file_active" if is_active else ("file_dirty" if is_dirty else "file_normal")
+
+            self.txt_opened_files.insert(tk.END, prefix, ("file_close",))
+            self.txt_opened_files.insert(tk.END, dirty_mark, ("file_dirty" if is_dirty else "file_dim",))
+            self.txt_opened_files.insert(tk.END, fpath.name, (tag_name,))
+
+            boxes = info.get("boxes_count", 0)
+            detail = f" ({boxes} boxes)" if boxes else f" ({fpath.suffix})"
+            self.txt_opened_files.insert(tk.END, detail, ("file_dim",))
+            self.txt_opened_files.insert(tk.END, "  [×]\n", ("file_close",))
+
+        self.txt_opened_files.config(state="disabled")
+
+    def _on_opened_files_click(self, event: tk.Event) -> str:
+        """Clicking an opened file switches to it; clicking [×] closes it."""
+        idx_str = self.txt_opened_files.index(f"@{event.x},{event.y}")
+        line_no = int(idx_str.split(".")[0])
+        col_no = int(idx_str.split(".")[1])
+        fpath = getattr(self, "_opened_files_line_map", {}).get(line_no)
+        if not fpath:
+            return "break"
+
+        line_text = self.txt_opened_files.get(f"{line_no}.0", f"{line_no}.end")
+        if "[×]" in line_text and col_no >= line_text.rfind("[×]"):
+            self.close_file(fpath)
+        else:
+            if fpath != self.current_file_path:
+                self.open_file(fpath)
+        return "break"
 

@@ -1,473 +1,5 @@
-# misora.py PART 15/19 | ORIG L19951-L21436/26021 | SHA:0024fa1c3c60
-# SYMS: L19951:MisoraApp._on_mtl_all_script_translate_all, L20144:MisoraApp._on_mtl_all_script_apply_all, L20223:MisoraApp.on_translate_current_box, L20271:MisoraApp._poll_mtl_queue, L20380:MisoraApp.on_batch_translate, L20387:MisoraApp.on_copy_ai_prompt, L20419:MisoraApp._show_paste_preview_and_apply, L20767:MisoraApp.on_paste_cross_box, L20781:MisoraApp.on_import_script, L20824:MisoraApp._get_xuat_index_roots, L20833:MisoraApp._refresh_xuat_index_async, L20892:MisoraApp._poll_xuat_index_queue, L20948:MisoraApp._get_or_build_xuat_index, L20959:MisoraApp.on_import_from_xuat, L20984:MisoraApp._get_xuat_archive_dir, L20991:MisoraApp._on_toggle_xuat_safety_backup, L21021:MisoraApp._on_xuat_cleanup_settings_dialog, L21036:MisoraApp._close_existing_xuat_cleanup_dialog, L21082:MisoraApp.on_clean_archive_xuat, L21112:MisoraApp.on_export_script, L21156:MisoraApp._get_word_wrap_params, L21162:MisoraApp.apply_auto_word_wrap, L21300:MisoraApp.on_open_auto_word_wrap, L21310:MisoraApp.on_clear_dialogue_skeleton, L21372:MisoraApp.on_register_unity3d_association
-
-    def _on_mtl_all_script_translate_all(self) -> None:
-        """Batch-translate all unlocked, non-empty boxes using bounded workers + finite pending backpressure (BUG-02)."""
-        doc = getattr(self, "current_doc", None)
-        if not doc or not doc.boxes:
-            self.show_toast("Open a story document to translate.")
-            return
-        eng = self.var_mtl_all_engine.get()
-
-        if eng in self._MTL_DRAWER_PAID_ENGINES:
-            uncached_count = 0
-            for idx, box in enumerate(doc.boxes):
-                if self.is_box_locked(idx) or self._is_mtl_empty_or_punct(box.clean_text):
-                    continue
-                if (eng, _hash_mtl_source(box.clean_text)) not in self._mtl_drawer_cache:
-                    uncached_count += 1
-            if uncached_count > 0:
-                ok = messagebox.askyesno(
-                    "Confirm Paid API Batch Call",
-                    f"Translate All will call paid API '{eng}' for {uncached_count} uncached box(es).\n\nContinue?",
-                    parent=self,
-                )
-                if not ok:
-                    return
-
-        self._cancel_mtl_all_batch()
-        batch_cancel = threading.Event()
-        self._mtl_all_batch_cancel = batch_cancel
-        batch_gen = self._mtl_all_batch_gen
-
-        file_p_str = str(self.current_file_path or "")
-        doc_id = id(doc)
-        xuat_cache = getattr(self, "xuat_entries", None)
-        base_cfg = MTLConfig.from_dict(self.mtl_config.to_dict())
-        base_cfg.active_engine = eng
-        base_cfg.protect_tags = True
-
-        tasks: List[Tuple[str, Tuple[Any, ...]]] = []
-        for idx, box in enumerate(doc.boxes):
-            b_uid = _get_box_uid(box)
-            ctx = self._mtl_all_ctx_key(b_uid, eng)
-            orig_text = box.clean_text
-            if self.is_box_locked(idx):
-                self._mtl_all_statuses[ctx] = "locked"
-                continue
-            if self._is_mtl_empty_or_punct(orig_text):
-                self._mtl_all_statuses[ctx] = "empty"
-                continue
-            src_hash = _hash_mtl_source(orig_text)
-            if (eng, src_hash) in self._mtl_drawer_cache:
-                self._mtl_drawer_cache.move_to_end((eng, src_hash))
-                self._mtl_all_results[ctx] = self._mtl_drawer_cache[(eng, src_hash)]
-                self._mtl_all_statuses[ctx] = "ready"
-                continue
-
-            self._mtl_all_statuses[ctx] = "translating"
-            self._mtl_drawer_req_seq += 1
-            req_seq = self._mtl_drawer_req_seq
-            self._mtl_all_req_seqs[(b_uid, eng)] = req_seq
-            req_meta = (file_p_str, doc_id, b_uid, src_hash, req_seq, eng, "all_script", batch_gen)
-            tasks.append((orig_text, req_meta))
-
-        if tasks:
-            self._mtl_batch_pending[batch_gen] = self._mtl_batch_pending.get(batch_gen, 0) + len(tasks)
-            out_q = self._mtl_drawer_queue
-            use_monkeypatched_async = translate_async is not _ORIG_TRANSLATE_ASYNC
-            pending_sem = threading.Semaphore(8)  # Finite pending-work bound (never 100s of queued Futures)
-            worker_local = threading.local()
-
-            def _run_one(orig_text: str, req_meta: Tuple[Any, ...]) -> None:
-                try:
-                    if batch_cancel.is_set():
-                        return
-                    count = getattr(worker_local, "count", 0)
-                    delay = float(getattr(base_cfg, "rate_limit_delay", 0.0) or 0.0)
-                    if count > 0 and delay > 0.0:
-                        if batch_cancel.wait(delay):
-                            return
-                    worker_local.count = count + 1
-                    if use_monkeypatched_async:
-                        t = translate_async(
-                            orig_text,
-                            base_cfg,
-                            out_queue=out_q,
-                            metadata=req_meta,
-                            xuat_cache=xuat_cache,
-                        )
-                        if isinstance(t, threading.Thread) and t.is_alive():
-                            t.join()
-                    else:
-                        try:
-                            engine = MTLEngine(base_cfg)
-                            res = engine.translate(orig_text, config=base_cfg, xuat_cache=xuat_cache)
-                            if not batch_cancel.is_set():
-                                out_q.put(("success", req_meta, res))
-                        except Exception as exc:
-                            if not batch_cancel.is_set():
-                                out_q.put(("error", req_meta, str(exc)))
-                finally:
-                    pending_sem.release()
-
-            class _DaemonMTLPool:
-                """Lightweight daemon-thread worker pool replacing ThreadPoolExecutor (MAP-004)."""
-
-                def __init__(self, max_workers: int, cancel_ev: threading.Event):
-                    self._q: queue.Queue = queue.Queue(maxsize=max_workers * 4)
-                    self._batch_cancel = cancel_ev
-                    self._shutdown_ev = threading.Event()
-                    self._cancel_ev = threading.Event()
-                    self._workers: List[threading.Thread] = []
-                    for i in range(max_workers):
-                        t = threading.Thread(
-                            target=self._worker_loop,
-                            name=f"MisoraMTLAll-{i}",
-                            daemon=True,
-                        )
-                        t.start()
-                        self._workers.append(t)
-
-                def _worker_loop(self) -> None:
-                    while not self._cancel_ev.is_set():
-                        if self._shutdown_ev.is_set() and self._q.empty():
-                            break
-                        try:
-                            fn, args = self._q.get(timeout=0.05)
-                        except queue.Empty:
-                            if self._shutdown_ev.is_set():
-                                break
-                            continue
-                        if self._cancel_ev.is_set():
-                            break
-                        try:
-                            fn(*args)
-                        except Exception:
-                            pass
-
-                def submit(self, fn: Any, *args: Any) -> None:
-                    if self._shutdown_ev.is_set() or self._cancel_ev.is_set():
-                        raise RuntimeError("Pool is shut down")
-                    while not self._shutdown_ev.is_set() and not self._cancel_ev.is_set():
-                        try:
-                            self._q.put((fn, args), timeout=0.05)
-                            return
-                        except queue.Full:
-                            continue
-                    raise RuntimeError("Pool is shut down")
-
-                def shutdown(self, wait: bool = False, cancel_futures: bool = False) -> None:
-                    self._shutdown_ev.set()
-                    if cancel_futures:
-                        self._cancel_ev.set()
-                        while not self._q.empty():
-                            try:
-                                self._q.get_nowait()
-                            except queue.Empty:
-                                break
-                    if wait:
-                        for t in self._workers:
-                            if t.is_alive():
-                                t.join(timeout=1.0)
-
-            executor = _DaemonMTLPool(max_workers=3, cancel_ev=batch_cancel)
-            self._mtl_all_executor = executor  # type: ignore[assignment]
-
-            def _dispatch_loop() -> None:
-                try:
-                    for orig_text, req_meta in tasks:
-                        if batch_cancel.is_set():
-                            break
-                        while not pending_sem.acquire(timeout=0.05):
-                            if batch_cancel.is_set():
-                                return
-                        if batch_cancel.is_set():
-                            pending_sem.release()
-                            break
-                        try:
-                            executor.submit(_run_one, orig_text, req_meta)
-                        except RuntimeError:
-                            pending_sem.release()
-                            break
-                finally:
-                    try:
-                        executor.shutdown(wait=False, cancel_futures=batch_cancel.is_set())
-                    except Exception:
-                        pass
-                    if getattr(self, "_mtl_all_executor", None) is executor:
-                        self._mtl_all_executor = None
-
-            threading.Thread(target=_dispatch_loop, name="MisoraMTLDispatcher", daemon=True).start()
-            if self._mtl_drawer_poll_id is None and self.winfo_exists():
-                self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
-
-        self._refresh_mtl_all_script_view(preserve_scroll=True)
-
-    def _on_mtl_all_script_apply_all(self) -> int:
-        """Apply all ready/edited translations to unlocked boxes in one Undo batch."""
-        self._flush_quick_edit_session(sync_from_widget=False)
-        self._flush_mtl_all_scratchpad()
-        doc = getattr(self, "current_doc", None)
-        if not doc or not doc.boxes:
-            self.show_toast("Open a story document first.")
-            return 0
-        eng = self.var_mtl_all_engine.get()
-
-        candidates: List[Tuple[Any, str]] = []
-        for idx, box in enumerate(doc.boxes):
-            if self.is_box_locked(idx):
-                continue
-            b_uid = _get_box_uid(box)
-            ctx = self._mtl_all_ctx_key(b_uid, eng)
-            st = self._mtl_all_statuses.get(ctx)
-            if st in ("locked", "translating", "error"):
-                continue
-            tr_text = self._mtl_all_results.get(ctx)
-            if tr_text is None:
-                src_hash = _hash_mtl_source(box.clean_text)
-                if (eng, src_hash) in self._mtl_drawer_cache:
-                    tr_text = self._mtl_drawer_cache[(eng, src_hash)]
-            if tr_text is None or tr_text == "":
-                continue
-            candidates.append((b_uid, tr_text))
-
-        if not candidates:
-            self.show_toast("No ready translations to apply.")
-            return 0
-
-        applied_count = 0
-        self.undo_journal.begin_batch("MTL Apply All")
-        try:
-            for b_uid, new_text in candidates:
-                found = self._find_box_index_by_uid(b_uid)
-                if found is None:
-                    continue
-                b_idx, old_box = found
-                if self.is_box_locked(b_idx):
-                    continue
-                old_sp = old_box.speaker
-                old_tx = old_box.clean_text
-                old_segs = [s.text for s in old_box.segs]
-                try:
-                    doc.inject_box(b_idx, old_sp, new_text)
-                except Exception as exc:
-                    self.logger.exception(f"MTL Apply All failed for box {b_idx}:", exc)
-                    continue
-                new_segs = [s.text for s in doc.boxes[b_idx].segs]
-                self.undo_journal.record(
-                    BoxEditDelta(
-                        box_index=b_idx,
-                        old_speaker=old_sp,
-                        new_speaker=old_sp,
-                        old_text=old_tx,
-                        new_text=new_text,
-                        file_path=str(self.current_file_path) if self.current_file_path else "",
-                        box_uid=b_uid,
-                        source="mtl",
-                        old_seg_texts=old_segs,
-                        new_seg_texts=new_segs,
-                    )
-                )
-                self._modified_boxes.add(b_idx)
-                applied_count += 1
-        finally:
-            self.undo_journal.end_batch()
-
-        if applied_count > 0:
-            self._mark_document_dirty(self.current_file_path)
-            self._dirty_state_changed()
-            self._update_views()
-            self.show_toast(f"✓ Applied {eng} translations to {applied_count} box(es)")
-        else:
-            self.show_toast("No translations were applied.")
-        return applied_count
-
-    def on_translate_current_box(self) -> None:
-        """Translate the dialogue in the active box using configured active engine (F8 / Rule 15 / BUG-27)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            self.show_toast("No story document loaded")
-            return
-        b_idx = self.current_box_idx
-        if b_idx < 0 or b_idx >= len(self.current_doc.boxes):
-            return
-        if self.is_box_locked(b_idx):
-            self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation edits.")
-            return
-        box = self.current_doc.boxes[b_idx]
-        orig_text = box.clean_text.strip()
-        if not orig_text:
-            self.show_toast("Current box has no text to translate")
-            return
-
-        engine_name = self.mtl_config.active_engine
-        self.show_toast(f"Translating Box {b_idx + 1} with {engine_name}...")
-        self.lbl_status.config(text=f"Translating Box {b_idx + 1} with {engine_name}...")
-
-        b_uid = _get_box_uid(box)
-        doc_id = id(self.current_doc)
-        file_path_str = str(self.current_file_path or "")
-        src_hash = _hash_mtl_source(orig_text)
-        self._mtl_request_seq += 1
-        req_seq = self._mtl_request_seq
-        req_meta = (file_path_str, doc_id, b_uid, src_hash, req_seq)
-
-        mtl_q = self._mtl_queue
-
-        def on_success(result: str):
-            mtl_q.put(("box_success", req_meta, result, engine_name))
-
-        def on_error(err: str):
-            mtl_q.put(("box_error", req_meta, str(err), engine_name))
-
-        self._mtl_pending = getattr(self, "_mtl_pending", 0) + 1
-        translate_async(
-            orig_text,
-            self.mtl_config,
-            on_success=on_success,
-            on_error=on_error,
-            xuat_cache=getattr(self, "xuat_entries", None),
-        )
-        if getattr(self, "_mtl_poll_job", None) is None and self.winfo_exists():
-            self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
-
-    def _poll_mtl_queue(self) -> None:
-        """Poll queued machine translation results on the main UI thread (Rule 15 / BUG-27 / BONUS-03)."""
-        self._mtl_poll_job = None
-        if not self.winfo_exists() or getattr(self, "_destroyed", False):
-            return
-
-        try:
-            while True:
-                msg = self._mtl_queue.get_nowait()
-                self._mtl_pending = max(0, getattr(self, "_mtl_pending", 0) - 1)
-                kind = msg[0]
-                if kind in ("box_success", "success"):
-                    if kind == "box_success":
-                        _, req_meta, result, engine_name = msg
-                    else:
-                        _, req_meta, result = msg
-                        engine_name = self.mtl_config.active_engine
-                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta
-
-                    # Identity guard 1: Verify active document has not changed
-                    if not self.current_doc or id(self.current_doc) != doc_id:
-                        self.logger.info("MTL", f"Discarded stale MTL result for doc_id {doc_id} (active doc switched)")
-                        continue
-                    if str(self.current_file_path or "") != file_path_str:
-                        self.logger.info("MTL", f"Discarded stale MTL result for path {file_path_str} (path changed)")
-                        continue
-
-                    # Identity guard 2: Re-resolve target box by box_uid
-                    found_idx = None
-                    if b_uid is not None:
-                        for idx, b in enumerate(self.current_doc.boxes):
-                            if _get_box_uid(b) == b_uid:
-                                found_idx = idx
-                                break
-                    if found_idx is None:
-                        self.logger.info("MTL", f"Discarded stale MTL result: box_uid {b_uid} not found in document")
-                        continue
-
-                    # Identity guard 3: Re-verify source text has not changed in flight
-                    target_box = self.current_doc.boxes[found_idx]
-                    curr_hash = _hash_mtl_source(target_box.clean_text)
-                    if curr_hash != src_hash:
-                        self.logger.info("MTL", f"Discarded stale MTL result: source text for box {found_idx + 1} changed in flight")
-                        continue
-
-                    # Identity guard 4: Re-verify box is not locked against edits
-                    if self.is_box_locked(found_idx):
-                        self.logger.info("MTL", f"Discarded MTL result: box {found_idx + 1} is locked")
-                        continue
-
-                    # Identity guard 5: Re-verify monotonic request sequence
-                    latest_seq = self._latest_applied_mtl_seq.get(b_uid, 0)
-                    if req_seq < latest_seq:
-                        self.logger.info("MTL", f"Discarded superseded MTL seq {req_seq} < {latest_seq} for box {b_uid}")
-                        continue
-                    self._latest_applied_mtl_seq[b_uid] = req_seq
-
-                    # Mutate AST first (S07 / BUG-13 mutate-before-undo)
-                    self._flush_quick_edit_session(sync_from_widget=False)
-                    old_speaker = target_box.speaker
-                    old_text = target_box.clean_text
-                    old_segs = [s.text for s in target_box.segs]
-                    self.current_doc.inject_box(found_idx, old_speaker, result)
-                    new_box = self.current_doc.boxes[found_idx]
-                    new_segs = [s.text for s in new_box.segs]
-
-                    self.undo_journal.record(
-                        BoxEditDelta(
-                            box_index=found_idx,
-                            old_speaker=old_speaker,
-                            new_speaker=old_speaker,
-                            old_text=old_text,
-                            new_text=result,
-                            file_path=str(self.current_file_path) if self.current_file_path else "",
-                            box_uid=b_uid,
-                            source="mtl",
-                            old_seg_texts=old_segs,
-                            new_seg_texts=new_segs,
-                        )
-                    )
-                    self._modified_boxes.add(found_idx)
-                    self._mark_document_dirty(self.current_file_path)
-                    self._dirty_state_changed()
-                    self._update_views()
-                    self.show_toast(f"✓ Translated Box {found_idx + 1} via {engine_name}")
-                    self.lbl_status.config(text=f"Box {found_idx + 1} translated via {engine_name}")
-
-                elif kind in ("box_error", "error"):
-                    if kind == "box_error":
-                        _, req_meta, err_str, engine_name = msg
-                    else:
-                        _, req_meta, err_str = msg
-                        engine_name = self.mtl_config.active_engine
-                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta
-                    if self.current_doc and id(self.current_doc) == doc_id:
-                        self.logger.error("MTL", f"Translation failed via {engine_name}: {err_str}")
-                        self.show_toast(f"❌ Translation failed: {err_str}")
-                        self.lbl_status.config(text=f"Translation failed: {err_str}")
-
-        except queue.Empty:
-            pass
-        finally:
-            if (
-                (getattr(self, "_mtl_pending", 0) > 0 or not self._mtl_queue.empty())
-                and self.winfo_exists()
-                and not getattr(self, "_destroyed", False)
-            ):
-                self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
-
-    def on_batch_translate(self) -> None:
-        """Open automated batch translation dialog."""
-        if not self.current_doc or not self.current_doc.boxes:
-            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
-            return
-        BatchTranslateDialog(self)
-
-    def on_copy_ai_prompt(self) -> None:
-        """Export active story in CSIF format with AI system rules and delimiters (Part C.5)."""
-        if not self.current_doc or not self.current_doc.boxes:
-            self.show_toast("No story document loaded")
-            return
-
-        self._commit_widget_edit()
-        lines: List[str] = []
-        if getattr(self.mtl_config, "ai_prompt_include_header", True):
-            hdr = getattr(self.mtl_config, "llm_system_prompt", "").strip()
-            if hdr:
-                lines.append(hdr)
-                lines.append("")
-            lines.append("=" * 60)
-            lines.append("TRANSLATION INSTRUCTIONS & RULES:")
-            lines.append("1. Maintain character personalities, tone, and visual novel style.")
-            lines.append("2. Strictly preserve all CSIF headers: @@Speaker and @@_ (narration).")
-            lines.append("3. Strictly preserve NGUI tags: [b], [i], [u], [s], [sub], [sup], [c]...[/c], [rub:ruby]base[/rub], [-]")
-            lines.append("4. Strictly preserve tokens: {playername}, {0}, and line breaks.")
-            lines.append("5. Output ONLY the translated story blocks in CSIF format.")
-            lines.append("=" * 60)
-            lines.append("")
-
-        csif_body = serialize(self.current_doc, scope="all", include_metadata="auto")
-        lines.append(csif_body)
-
-        full_prompt = "\n".join(lines)
-        self.safe_clipboard_set(full_prompt)
-        box_count = len(self.current_doc.boxes)
-        self.show_toast(f"📋 Copied AI prompt for {box_count} boxes (CSIF)")
-        self.lbl_status.config(text=f"Copied AI prompt ({box_count} boxes in CSIF) to clipboard")
+# misora.py PART 16/19 | ORIG L20790-L22261/26392 | SHA:a00dc33fc7cd
+# SYMS: L20790:MisoraApp._show_paste_preview_and_apply, L21138:MisoraApp.on_paste_cross_box, L21152:MisoraApp.on_import_script, L21195:MisoraApp._get_xuat_index_roots, L21204:MisoraApp._refresh_xuat_index_async, L21263:MisoraApp._poll_xuat_index_queue, L21319:MisoraApp._get_or_build_xuat_index, L21330:MisoraApp.on_import_from_xuat, L21355:MisoraApp._get_xuat_archive_dir, L21362:MisoraApp._on_toggle_xuat_safety_backup, L21392:MisoraApp._on_xuat_cleanup_settings_dialog, L21407:MisoraApp._close_existing_xuat_cleanup_dialog, L21453:MisoraApp.on_clean_archive_xuat, L21483:MisoraApp.on_export_script, L21527:MisoraApp._get_word_wrap_params, L21533:MisoraApp.apply_auto_word_wrap, L21671:MisoraApp.on_open_auto_word_wrap, L21681:MisoraApp.on_clear_dialogue_skeleton, L21743:MisoraApp.on_register_unity3d_association, L21808:MisoraApp.on_about, L21919:MisoraApp.on_support_me, L21936:class SupportMeDialog, L21939:SupportMeDialog.__init__, L22046:SupportMeDialog._hex_to_rgb, L22056:SupportMeDialog._open_external_url, L22060:SupportMeDialog._init_gif_player, L22075:SupportMeDialog._render_static_fallback, L22095:SupportMeDialog._render_gif_frame, L22136:SupportMeDialog._advance_gif_frame, L22148:SupportMeDialog._close_gif_handle, L22162:SupportMeDialog._cleanup_resources, L22176:SupportMeDialog.close, L22184:SupportMeDialog.destroy, L22192:class ScriptPastePreviewDialog, L22195:ScriptPastePreviewDialog.__init__
 
     def _show_paste_preview_and_apply(
         self,
@@ -1486,4 +1018,458 @@
         except Exception as exc:
             self.logger.exception("Failed to register .unity3d association:", exc)
             messagebox.showerror("Registration Failed", f"Could not write registry keys:\n{exc}")
+
+    def on_about(self) -> None:
+        """Show modal About dialog with Support Me launcher (U05, Rule 3)."""
+        existing = getattr(self, "_about_dialog", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    existing.focus_set()
+                    return
+            except Exception:
+                pass
+
+        t = self.theme
+        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_muted = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], fg_panel)
+
+        dlg = tk.Toplevel(self)
+        self._about_dialog = dlg
+        dlg.title("About Misora: Story Editor")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.configure(bg=t["bg_panel"])
+        apply_window_icon(dlg)
+
+        body = tk.Frame(dlg, bg=t["bg_panel"], padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(
+            body,
+            text="PriconneRe:TL",
+            font=("Segoe UI", 16, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="center")
+
+        tk.Label(
+            body,
+            text="Misora: Story Editor",
+            font=("Segoe UI", 13, "bold"),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+        ).pack(anchor="center", pady=(2, 0))
+
+        tk.Label(
+            body,
+            text=f"v{__version__}",
+            font=("Segoe UI", 10, "bold"),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+        ).pack(anchor="center", pady=(2, 10))
+
+        tk.Label(
+            body,
+            text=(
+                "A specialized GUI text editor for Princess Connect! Re:Dive\n"
+                "Unity3D story bundles (.unity3d) and XUAT translation files.\n\n"
+                "Created by Cornelia · PriconneRe:TL\n"
+                "MIT License — Built for the Princess Connect! Re:Dive Modding Community."
+            ),
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=fg_muted,
+            justify="center",
+        ).pack(anchor="center", pady=(0, 14))
+
+        def _close_about(_e: Optional[tk.Event] = None) -> None:
+            if self._about_dialog is dlg:
+                self._about_dialog = None
+            safe_grab_release(dlg)
+            try:
+                if dlg.winfo_exists():
+                    dlg.destroy()
+            except Exception:
+                pass
+
+        def _launch_support() -> None:
+            _close_about()
+            self.on_support_me()
+
+        btn_row = tk.Frame(body, bg=t["bg_panel"])
+        btn_row.pack(fill="x")
+
+        ttk.Button(
+            btn_row,
+            text="Support the Creator",
+            style="Pink.TButton",
+            command=_launch_support,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        ttk.Button(
+            btn_row,
+            text="Close",
+            style="TButton",
+            command=_close_about,
+        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
+
+        dlg.protocol("WM_DELETE_WINDOW", _close_about)
+        dlg.bind("<Escape>", _close_about)
+
+        dlg.update_idletasks()
+        try:
+            px = self.winfo_rootx() + (self.winfo_width() - dlg.winfo_width()) // 2
+            py = self.winfo_rooty() + (self.winfo_height() - dlg.winfo_height()) // 2
+            dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
+        except Exception:
+            pass
+        try:
+            dlg.grab_set()
+        except Exception:
+            pass
+
+    def on_support_me(self) -> None:
+        """Open the SupportMeDialog with sequential-frame GIF streaming (U05)."""
+        existing = getattr(self, "_support_me_dialog", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    existing.focus_set()
+                    return
+            except Exception:
+                pass
+        self._support_me_dialog = SupportMeDialog(self)
+
+
+# =============================================================================
+# Support Me Dialog (U05 — Sequential-Frame GIF Streaming)
+# =============================================================================
+class SupportMeDialog(tk.Toplevel):
+    """Modal Support Me dialog with memory-bounded sequential GIF playback (U05)."""
+
+    def __init__(self, parent: "MisoraApp", gif_path: Optional[Path] = None) -> None:
+        super().__init__(parent)
+        self.app = parent
+        self._gif_path: Path = (
+            Path(gif_path)
+            if gif_path is not None
+            else (SCRIPT_DIR / "assets" / "Service.gif")
+        )
+        self._gif_image: Optional[Any] = None
+        self._gif_frame_count: int = 0
+        self._gif_frame_idx: int = 0
+        self._gif_after_id: Optional[str] = None
+        self._current_frame_photo: Optional[Any] = None
+        self._fallback_photo: Optional[Any] = None
+        self._closed: bool = False
+        self.support_buttons: Dict[str, tk.Widget] = {}
+
+        self.title("Support the Creator — Misora: Story Editor")
+        self.resizable(False, False)
+        self.transient(parent)
+        apply_window_icon(self)
+
+        t = self.app.theme
+        self.configure(bg=t["bg_panel"])
+        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_muted = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], fg_panel)
+
+        container = tk.Frame(self, bg=t["bg_panel"], padx=20, pady=16)
+        container.pack(fill="both", expand=True)
+
+        self.lbl_gif = tk.Label(
+            container,
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+            bd=0,
+            highlightthickness=0,
+        )
+        self.lbl_gif.pack(pady=(0, 12))
+
+        tk.Label(
+            container,
+            text=SUPPORT_CAPTION_EN,
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            wraplength=580,
+            justify="center",
+        ).pack(pady=(0, 14))
+
+        btn_row = tk.Frame(container, bg=t["bg_panel"])
+        btn_row.pack(fill="x", pady=(0, 8))
+
+        providers: List[Tuple[str, str, str]] = [
+            ("Ko-fi", "kofi", SUPPORT_URL_KOFI),
+            ("Patreon", "patreon", SUPPORT_URL_PATREON),
+        ]
+        if SHOW_PAYPAL_BUTTON:
+            providers.append(("PayPal", "paypal", SUPPORT_URL_PAYPAL))
+
+        for label, icon_name, url in providers:
+            ico = get_icon(icon_name, (18, 18), master=self)
+            btn = ttk.Button(
+                btn_row,
+                text=f" {label}" if ico is not None else label,
+                image=ico if ico is not None else "",
+                compound="left" if ico is not None else "none",
+                style="TButton",
+                command=lambda u=url: self._open_external_url(u),
+            )
+            if ico is not None:
+                setattr(btn, "_support_icon_ref", ico)
+            btn.pack(side="left", expand=True, fill="x", padx=4)
+            self.support_buttons[label] = btn
+
+        tk.Label(
+            container,
+            text="Links open in your browser. Misora does not process payments.",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=fg_muted,
+            justify="center",
+        ).pack(pady=(2, 10))
+
+        ttk.Button(
+            container,
+            text="Close",
+            style="Pink.TButton",
+            command=self.close,
+        ).pack(anchor="center")
+
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda _e: self.close())
+
+        self._init_gif_player()
+
+        self.update_idletasks()
+        try:
+            px = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
+            py = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
+            self.geometry(f"+{max(0, px)}+{max(0, py)}")
+        except Exception:
+            pass
+        try:
+            self.grab_set()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
+        hx = (hex_color or "#ffffff").strip().lstrip("#")
+        if len(hx) != 6:
+            return (255, 255, 255)
+        try:
+            return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))
+        except Exception:
+            return (255, 255, 255)
+
+    @staticmethod
+    def _open_external_url(url: str) -> None:
+        webbrowser.open(url, new=2)
+
+    def _init_gif_player(self) -> None:
+        """Open Service.gif lazily and start sequential single-PhotoImage streaming."""
+        if Image is None or ImageTk is None or not self._gif_path.is_file():
+            self._render_static_fallback()
+            return
+        try:
+            img = Image.open(self._gif_path)
+            self._gif_image = img
+            self._gif_frame_count = max(1, int(getattr(img, "n_frames", 1)))
+            self._gif_frame_idx = 0
+            self._render_gif_frame(0)
+        except Exception:
+            self._close_gif_handle()
+            self._render_static_fallback()
+
+    def _render_static_fallback(self) -> None:
+        """Render a clean static placeholder when Service.gif is absent or unreadable."""
+        if not hasattr(self, "lbl_gif") or not self.lbl_gif.winfo_exists():
+            return
+        ico = get_icon("sparkle", (48, 48), master=self)
+        if ico is not None:
+            self._fallback_photo = ico
+            self.lbl_gif.configure(
+                image=ico,
+                text="  Misora: Story Editor",
+                compound="left",
+                font=("Segoe UI", 11, "bold"),
+            )
+        else:
+            self.lbl_gif.configure(
+                image="",
+                text="Misora: Story Editor",
+                font=("Segoe UI", 11, "bold"),
+            )
+
+    def _render_gif_frame(self, frame_idx: int) -> None:
+        """Seek a single GIF frame, composite onto bg_panel RGB, and paste into one PhotoImage."""
+        if self._closed or self._gif_image is None or Image is None or ImageTk is None:
+            return
+        try:
+            self._gif_image.seek(frame_idx)
+            rgba = self._gif_image.convert("RGBA")
+            w, h = rgba.size
+            sw = self.winfo_screenwidth()
+            sh = self.winfo_screenheight()
+            screen_max_w = max(320, sw - 80) if sw > 0 else 600
+            screen_max_h = max(220, sh - 260) if sh > 0 else 360
+            target_w = min(600, screen_max_w)
+            scale = min(float(target_w) / max(1, w), float(screen_max_h) / max(1, h))
+            tw = max(1, int(round(w * scale)))
+            th = max(1, int(round(h * scale)))
+            if (w, h) != (tw, th):
+                rgba = rgba.resize((tw, th), Image.Resampling.LANCZOS)
+
+            bg_rgb = self._hex_to_rgb(self.app.theme.get("bg_panel", "#ffffff"))
+            composite = Image.new("RGB", (tw, th), bg_rgb)
+            composite.paste(rgba, (0, 0), mask=rgba.split()[3])
+
+            if (
+                self._current_frame_photo is None
+                or self._current_frame_photo.width() != tw
+                or self._current_frame_photo.height() != th
+            ):
+                self._current_frame_photo = ImageTk.PhotoImage(composite, master=self)
+                if self.lbl_gif.winfo_exists():
+                    self.lbl_gif.configure(image=self._current_frame_photo, text="")
+            else:
+                self._current_frame_photo.paste(composite)
+
+            delay_ms = max(40, int(self._gif_image.info.get("duration", 80) or 80))
+            if self._gif_frame_count > 1 and not self._closed:
+                self._gif_after_id = self.after(delay_ms, self._advance_gif_frame)
+        except Exception:
+            self._close_gif_handle()
+            self._render_static_fallback()
+
+    def _advance_gif_frame(self) -> None:
+        self._gif_after_id = None
+        if self._closed or self._gif_image is None or self._gif_frame_count <= 1:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        self._gif_frame_idx = (self._gif_frame_idx + 1) % self._gif_frame_count
+        self._render_gif_frame(self._gif_frame_idx)
+
+    def _close_gif_handle(self) -> None:
+        if self._gif_after_id is not None:
+            try:
+                self.after_cancel(self._gif_after_id)
+            except Exception:
+                pass
+            self._gif_after_id = None
+        if self._gif_image is not None:
+            try:
+                self._gif_image.close()
+            except Exception:
+                pass
+            self._gif_image = None
+
+    def _cleanup_resources(self) -> None:
+        self._closed = True
+        self._close_gif_handle()
+        self._current_frame_photo = None
+        self._fallback_photo = None
+        try:
+            if hasattr(self, "lbl_gif") and self.lbl_gif.winfo_exists():
+                self.lbl_gif.configure(image="")
+        except Exception:
+            pass
+        if getattr(self.app, "_support_me_dialog", None) is self:
+            self.app._support_me_dialog = None
+        safe_grab_release(self)
+
+    def close(self) -> None:
+        self._cleanup_resources()
+        try:
+            if self.winfo_exists():
+                self.destroy()
+        except Exception:
+            pass
+
+    def destroy(self) -> None:
+        self._cleanup_resources()
+        super().destroy()
+
+
+# =============================================================================
+# Script Paste / Import Preview Dialog (Phase 4)
+# =============================================================================
+class ScriptPastePreviewDialog(tk.Toplevel):
+    """Interactive preview and confirmation dialog for script paste and import operations (Part C.5 / Phase 4)."""
+
+    def __init__(
+        self,
+        parent: "MisoraApp",
+        parsed_result,
+        start_idx: int,
+        source_label: str = "Script Paste",
+    ):
+        super().__init__(parent)
+        self.app = parent
+        self.result = parsed_result
+        self.start_idx = start_idx
+        self.source_label = source_label
+        self.confirmed = False
+
+        self.title("Paste / Import Script Preview")
+        self.geometry("860x640")
+        self.minsize(720, 480)
+        self.transient(parent)
+        self.grab_set()
+
+        t = self.app.theme
+        self.configure(bg=t["bg_panel"])
+        apply_window_icon(self)
+
+        fg_panel = best_contrast_fg(t["bg_panel"])
+        fg_editor = best_contrast_fg(t["bg_editor"])
+
+        total_doc_boxes = len(self.app.current_doc.boxes) if self.app.current_doc else 0
+        blocks = self.result.blocks
+        if self.result.is_sparse:
+            self.count = len(blocks)
+            has_speakers = any(
+                bool(b.speaker.strip())
+                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                for b in blocks
+            )
+        else:
+            self.count = min(len(blocks), max(0, total_doc_boxes - start_idx))
+            has_speakers = any(
+                bool(b.speaker.strip())
+                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                for b in blocks[:self.count]
+            )
+        has_meta = not self.result.metadata.is_empty()
+
+        self.var_apply_speakers = tk.BooleanVar(master=self, value=has_speakers)
+        self.var_apply_metadata = tk.BooleanVar(master=self, value=has_meta)
+        self.var_auto_word_wrap = tk.BooleanVar(master=self, value=False)
+
+        self.apply_speakers = has_speakers
+        self.apply_metadata = has_meta
+        self.auto_word_wrap = False
+
+        self._build_ui(t, fg_panel, fg_editor, total_doc_boxes, blocks, has_meta)
+
+        # Center on parent window
+        self.update_idletasks()
+        try:
+            px = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
+            py = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
+            self.geometry(f"+{max(0, px)}+{max(0, py)}")
+        except Exception:
+            pass
+
+        self.protocol("WM_DELETE_WINDOW", self.on_cancel)
+        self.bind("<Escape>", lambda _e=None: self.on_cancel())
 

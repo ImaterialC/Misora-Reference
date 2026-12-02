@@ -1,5 +1,281 @@
-# misora.py PART 09/19 | ORIG L11441-L12939/26021 | SHA:0024fa1c3c60
-# SYMS: L11441:MisoraApp.on_box_copy, L11474:MisoraApp.on_box_cut, L11540:MisoraApp._clone_box_snapshot, L11552:MisoraApp._show_box_paste_mode_dialog, L11712:MisoraApp.on_box_paste, L11959:MisoraApp._on_card_paste_caret, L12104:MisoraApp._on_size_dropdown_clicked, L12119:MisoraApp.on_insert_font_size, L12154:MisoraApp._get_as_viewport_size, L12175:MisoraApp._compute_as_card_metrics, L12191:MisoraApp._ensure_as_pool_capacity, L12222:MisoraApp._recompute_as_pool_for_height, L12228:MisoraApp._on_as_viewport_resized, L12252:MisoraApp._recompute_as_box0_height, L12276:MisoraApp._rebuild_as_slots, L12300:MisoraApp._ensure_as_box0_card, L12307:MisoraApp._bind_as_box0_card, L12356:MisoraApp._apply_as_card_visual_state, L12385:MisoraApp._patch_as_card_header, L12414:MisoraApp._populate_as_card_body, L12457:MisoraApp._bind_as_pool_card, L12478:MisoraApp._patch_as_visible_card_body, L12486:MisoraApp._patch_as_visible_card_header, L12493:MisoraApp._refresh_as_visible_selection_slots, L12503:MisoraApp._set_as_active_card, L12519:MisoraApp._update_as_scrollbar_thumb, L12530:MisoraApp._layout_as_visible_cards, L12638:MisoraApp._on_as_scrollbar, L12658:MisoraApp._on_as_mousewheel, L12674:MisoraApp._on_as_card_shift_mousewheel, L12682:MisoraApp._on_as_card_key_scroll, L12706:MisoraApp._on_as_card_sel_click, L12718:MisoraApp._on_as_card_lock_click, L12726:MisoraApp._on_as_box0_sel_click, L12737:MisoraApp._on_as_box0_click, L12750:MisoraApp._on_as_box0_double_click, L12758:MisoraApp._on_as_card_click, L12773:MisoraApp._on_as_card_double_click, L12783:MisoraApp._render_continuous_view, L12863:MisoraApp._focus_continuous_box, L12924:MisoraApp._find_continuous_box_at_index, L12930:MisoraApp._nearest_continuous_box_to_index, L12934:MisoraApp._on_continuous_cursor_moved, L12937:MisoraApp._on_continuous_key_guard
+# misora.py PART 09/19 | ORIG L11313-L12801/26392 | SHA:a00dc33fc7cd
+# SYMS: L11313:MisoraApp._build_window_title, L11341:MisoraApp._dirty_state_changed, L11365:MisoraApp._record_saved_checkpoint, L11389:MisoraApp._evaluate_checkpoints_for_op, L11486:MisoraApp._sync_clean_view_to_current_box, L11529:MisoraApp._sync_modified_uids_from_indices, L11541:MisoraApp.on_box_new, L11589:MisoraApp.on_box_copy, L11622:MisoraApp.on_box_cut, L11688:MisoraApp._clone_box_snapshot, L11700:MisoraApp._show_box_paste_mode_dialog, L11860:MisoraApp.on_box_paste, L12107:MisoraApp._on_card_paste_caret, L12252:MisoraApp._on_size_dropdown_clicked, L12267:MisoraApp.on_insert_font_size, L12302:MisoraApp._get_as_viewport_size, L12323:MisoraApp._compute_as_card_metrics, L12339:MisoraApp._ensure_as_pool_capacity, L12370:MisoraApp._recompute_as_pool_for_height, L12376:MisoraApp._on_as_viewport_resized, L12400:MisoraApp._recompute_as_box0_height, L12424:MisoraApp._rebuild_as_slots, L12448:MisoraApp._ensure_as_box0_card, L12455:MisoraApp._bind_as_box0_card, L12504:MisoraApp._apply_as_card_visual_state, L12533:MisoraApp._patch_as_card_header, L12562:MisoraApp._populate_as_card_body, L12605:MisoraApp._bind_as_pool_card, L12626:MisoraApp._patch_as_visible_card_body, L12634:MisoraApp._patch_as_visible_card_header, L12641:MisoraApp._refresh_as_visible_selection_slots, L12651:MisoraApp._sync_as_active_highlight, L12670:MisoraApp._set_as_active_card, L12674:MisoraApp._update_as_scrollbar_thumb, L12685:MisoraApp._layout_as_visible_cards
+
+    def _build_window_title(self) -> str:
+        """Build dynamic window title with filename, dirty *, and sanitized <=65-char Box 0 metadata (Q-12)."""
+        base = "Misora: Story Editor"
+        if not self.current_file_path:
+            return base
+        dirty_marker = "*" if self.is_dirty else ""
+        file_name = self.current_file_path.name
+        title = f"{base} - {file_name}{dirty_marker}"
+        doc = getattr(self, "current_doc", None)
+        if doc and callable(getattr(doc, "get_metadata", None)):
+            try:
+                meta = doc.get_metadata() or {}
+            except Exception:
+                meta = {}
+            ep_title = " ".join(str(meta.get("title", "") or "").split())
+            ep_sub = " ".join(str(meta.get("subtitle", "") or "").split())
+            if ep_title or ep_sub:
+                if ep_title and ep_sub:
+                    meta_str = f"{ep_title} ({ep_sub})"
+                elif ep_title:
+                    meta_str = ep_title
+                else:
+                    meta_str = ep_sub
+                if len(meta_str) > 65:
+                    meta_str = meta_str[:64] + "…"
+                title += f" — {meta_str}"
+        return title
+
+    def _dirty_state_changed(self) -> None:
+        """Pure UI synchronization: title *, Opened Files dock, undo/redo menu states (S2).
+
+        Mirrors self.is_dirty from open_documents[path]["dirty"] when the active document is cached.
+        When the active path is NOT in open_documents (e.g., test_34 synthetic tmp path), PRESERVES
+        the current self.is_dirty value unchanged.
+        Calls _refresh_opened_files_list() exactly once.
+        NEVER derives dirty state from undo_journal.is_clean() — that was the cross-file clobber bug.
+        """
+        if self.current_file_path:
+            p = Path(self.current_file_path).resolve()
+            if p in self.open_documents:
+                # Mirror from authoritative per-document entry
+                self.is_dirty = bool(self.open_documents[p].get("dirty", False))
+            # If NOT in open_documents: preserve self.is_dirty unchanged (do not reset to False)
+
+        try:
+            self.title(self._build_window_title())
+        except Exception:
+            pass
+
+        self._refresh_opened_files_list()
+        self._sync_edit_menu_states()
+
+    def _record_saved_checkpoint(self, file_path: Optional[Union[str, Path]],
+                                  doc: Optional[Any], plain_text: str = "") -> None:
+        """Record saved-state fingerprint for a document (S2 / Rule 13).
+
+        Story docs: SHA-256 of doc.to_v2_text(). Plain-text: SHA-256 of plain_text.
+        Called at: open_file() fresh load, open_file() reload_from_disk=True, on_save() primary success.
+        Never mutates dirty flags; purely stores a comparison baseline.
+        """
+        if not file_path:
+            return
+        key = str(Path(file_path).resolve())
+        try:
+            if doc is not None:
+                content = doc.to_v2_text()
+            else:
+                content = plain_text
+            self._saved_state_checkpoints[key] = hashlib.sha256(
+                content.encode("utf-8", errors="replace")
+            ).hexdigest()
+        except Exception as exc:
+            self._saved_state_checkpoints.pop(key, None)
+            if getattr(self, "logger", None):
+                self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
+
+    def _evaluate_checkpoints_for_op(self, op: Any) -> None:
+        """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
+
+        For each path touched by the op:
+        - If a checkpoint exists and the live fingerprint matches → mark clean.
+        - If no checkpoint exists → leave dirty as set by _mark_document_dirty (never clear speculatively).
+        """
+        touched: set = set()
+        for delta in op.deltas:
+            fp = getattr(delta, "file_path", None)
+            if fp:
+                try:
+                    touched.add(Path(fp).resolve())
+                except Exception:
+                    pass
+            elif hasattr(delta, "per_file"):
+                for item in delta.per_file:
+                    try:
+                        fpath_str = item[0]
+                        touched.add(Path(fpath_str).resolve())
+                    except Exception:
+                        pass
+        if self.current_file_path:
+            try:
+                touched.add(Path(self.current_file_path).resolve())
+            except Exception:
+                pass
+
+        for p in touched:
+            key = str(p)
+            entry = self.open_documents.get(p)
+            if entry is None and hasattr(self, "_find_open_doc_key"):
+                open_k = self._find_open_doc_key(p)
+                if open_k is not None:
+                    entry = self.open_documents.get(open_k)
+                    key = str(open_k)
+            if entry is not None:
+                if entry.get("stale_disk_diverged", False):
+                    entry["dirty"] = True
+                    if self.current_file_path:
+                        try:
+                            if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                self.is_dirty = True
+                        except Exception:
+                            pass
+                    continue
+                saved_fp = self._saved_state_checkpoints.get(key)
+                if not isinstance(saved_fp, str) or not saved_fp:
+                    # Baseline absent or invalidated (e.g. failed checkpoint snapshot):
+                    # consult undo_journal revision when file has recorded journal history.
+                    journal = getattr(self, "undo_journal", None)
+                    if journal is not None and hasattr(journal, "_lock"):
+                        try:
+                            with journal._lock:
+                                j_state = journal._get_state(p)
+                                has_history = bool(j_state.undo_stack or j_state.redo_stack or j_state.saved_revision != 0)
+                                is_clean = (j_state.revision == j_state.saved_revision)
+                            if has_history:
+                                entry["dirty"] = not is_clean
+                                if self.current_file_path:
+                                    try:
+                                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                            self.is_dirty = not is_clean
+                                    except Exception:
+                                        pass
+                        except Exception as exc:
+                            if getattr(self, "logger", None):
+                                self.logger.warning("Checkpoint", f"Fallback dirty evaluation failed for '{key}': {exc}")
+                    continue
+                try:
+                    doc = entry.get("doc")
+                    if doc is not None:
+                        live_content = doc.to_v2_text()
+                    else:
+                        live_content = entry.get("plain_text", "")
+                    live_fp = hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
+                except Exception as exc:
+                    if getattr(self, "logger", None):
+                        self.logger.warning("Checkpoint", f"Failed computing live checkpoint for '{key}': {exc}")
+                    continue
+
+                is_clean = (live_fp == saved_fp)
+                entry["dirty"] = not is_clean
+                if self.current_file_path:
+                    try:
+                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                            self.is_dirty = not is_clean
+                    except Exception:
+                        pass
+            elif self.current_file_path:
+                try:
+                    if Path(self.current_file_path).resolve() == p and hasattr(self, "undo_journal"):
+                        is_clean = self.undo_journal.is_clean(p)
+                        self.is_dirty = not is_clean
+                except Exception:
+                    pass
+
+    def _sync_clean_view_to_current_box(self) -> None:
+        """
+        Synchronize Page View dialogue and header controls to current_box_idx
+        without tearing down the entire Continuous View canvas.
+        """
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        total = len(self.current_doc.boxes)
+        self.current_box_idx = max(0, min(self.current_box_idx, total - 1))
+        box = self.current_doc.boxes[self.current_box_idx]
+
+        if hasattr(self, "speaker_var"):
+            self.speaker_var.set(box.speaker)
+        self._speaker_ac_user_typed = False
+        if hasattr(self, "lbl_box_counter"):
+            self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total}")
+        if hasattr(self, "lbl_voice_cue"):
+            self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+        if hasattr(self, "lbl_segs_badge"):
+            self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
+        self._update_dialogue_select_box_ui()
+
+        if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists() and not self.var_continuous_view.get():
+            self.txt_dialogue.config(state="normal")
+            self.txt_dialogue.delete("1.0", tk.END)
+            if self.var_preview_compiled.get():
+                self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", box.clean_text)
+                self.txt_dialogue.config(state="disabled")
+            else:
+                self.txt_dialogue.insert("1.0", box.clean_text)
+                self._highlight_ngui_tags()
+                self._highlight_dialogue_matches()
+            self._auto_resize_dialogue_box()
+        self._update_char_overflow_indicator()
+
+        if hasattr(self, "btn_prev"):
+            can_prev = (self.current_box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
+            self.btn_prev.config(state="normal" if can_prev else "disabled")
+        if hasattr(self, "btn_next"):
+            self.btn_next.config(state="normal" if self.current_box_idx < total - 1 else "disabled")
+
+        self._update_raw_view()
+
+    def _sync_modified_uids_from_indices(self) -> None:
+        """Lift valid _modified_boxes indices into _modified_box_uids before structural AST mutations."""
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if not self.current_doc or not getattr(self.current_doc, "boxes", None):
+            return
+        for idx in getattr(self, "_modified_boxes", set()):
+            if 0 <= idx < len(self.current_doc.boxes):
+                b_uid = _get_box_uid(self.current_doc.boxes[idx])
+                if b_uid is not None:
+                    self._modified_box_uids.add(b_uid)
+
+    def on_box_new(self) -> None:
+        """Create and insert a new dialogue box after current box."""
+        if not self.current_doc:
+            self.show_toast("No story document loaded")
+            return
+        self._flush_quick_edit_session()
+        self._sync_modified_uids_from_indices()
+
+        if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+            cur_sp = self._pinned_speaker_name
+        else:
+            cur_sp = ""
+        ins_idx = self.current_box_idx + 1 if self.current_doc.boxes else 0
+        new_snap = BoxSnapshot(
+            speaker=cur_sp,
+            voice_cue="",
+            kind="print" if cur_sp else "tag",
+            seg_texts=[""],
+        )
+        inserted_box = self.current_doc.insert_box(ins_idx, new_snap)
+        new_uid = _get_box_uid(inserted_box)
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if new_uid is not None:
+            self._modified_box_uids.add(new_uid)
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+        self.undo_journal.record(
+            BoxStructuralDelta(
+                op_type="insert",
+                box_index=ins_idx,
+                snapshots=[new_snap],
+                file_path=str(self.current_file_path or ""),
+                jp_keys=[None],
+            ),
+            label="New Box"
+        )
+        self.current_box_idx = ins_idx
+        self._mark_document_dirty(self.current_file_path)
+        self._modified_boxes.add(ins_idx)
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            self._render_continuous_view()
+        self._sync_clean_view_to_current_box()
+        self._dirty_state_changed()
+        self.show_toast(f"➕ Created new Box #{ins_idx + 1}")
 
     def on_box_copy(self) -> None:
         """Copy selected box(es) or current box to box clipboard using CSIF format (Part C.1)."""
@@ -1063,21 +1339,28 @@
             if card.winfo_exists() and card.bound_box_idx == b_idx:
                 self._patch_as_card_header(card, b_idx)
 
-    def _set_as_active_card(self, old_idx: Optional[int], new_idx: int) -> None:
-        """Update active box highlight in-place on only the old and new visible cards (U-04)."""
+    def _sync_as_active_highlight(self, force_box0: bool = False) -> None:
+        """Enforce the single-active-card visual invariant across all visible All Script cards (MAP-040/041)."""
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        cur_idx = getattr(self, "current_box_idx", 0)
+        target_idx: int = -1 if is_box0 else cur_idx
+
         box0 = getattr(self, "_as_box0_card", None)
         if box0 is not None and box0.winfo_exists() and self.current_doc and self.current_doc.has_metadata():
-            if old_idx == -1 or new_idx == -1:
+            if force_box0 or is_box0 or self._as_highlighted_idx in (None, -1):
                 self._bind_as_box0_card()
+
         vis_cards = getattr(self, "_as_visible_cards", {})
-        if old_idx is not None and old_idx >= 0 and old_idx != new_idx:
-            old_card = vis_cards.get(old_idx)
-            if old_card is not None and old_card.winfo_exists() and old_card.bound_box_idx == old_idx:
-                self._apply_as_card_visual_state(old_card, False)
-        if new_idx >= 0:
-            new_card = vis_cards.get(new_idx)
-            if new_card is not None and new_card.winfo_exists() and new_card.bound_box_idx == new_idx:
-                self._apply_as_card_visual_state(new_card, True)
+        for b_idx, card in list(vis_cards.items()):
+            if card is not None and card.winfo_exists() and card.bound_box_idx == b_idx:
+                is_active = (not is_box0) and (b_idx == cur_idx)
+                self._apply_as_card_visual_state(card, is_active)
+
+        self._as_highlighted_idx = target_idx
+
+    def _set_as_active_card(self, old_idx: Optional[int], new_idx: int) -> None:
+        """Update active box highlight in-place across visible cards via single data-driven sweep (MAP-040)."""
+        self._sync_as_active_highlight(force_box0=(old_idx == -1 or new_idx == -1))
 
     def _update_as_scrollbar_thumb(self, viewport_h: int) -> None:
         if not hasattr(self, "cont_scroll_y") or not self.cont_scroll_y.winfo_exists():
@@ -1101,6 +1384,7 @@
             return
         if not self.current_doc or not self._as_slots:
             self._as_visible_cards.clear()
+            self._as_highlighted_idx = None
             for card in self._as_card_pool:
                 card.bound_box_idx = None
                 card.bound_box_uid = None
@@ -1133,6 +1417,10 @@
             b0_top = self._as_slot_offsets[0]
             b0_h = self._as_slot_heights[0]
             box0 = self._ensure_as_box0_card()
+            was_box0 = (self._as_highlighted_idx == -1)
+            is_box0_now = bool(getattr(self, "is_box0_active", False))
+            if force_rebind or (is_box0_now != was_box0) or self._as_highlighted_idx is None:
+                self._bind_as_box0_card()
             if b0_top + b0_h >= top_edge and b0_top <= bot_edge:
                 self.cont_canvas.coords(box0.win_id, pad_x, int(round(b0_top - self._as_scroll_y)))
                 self.cont_canvas.itemconfigure(box0.win_id, state="normal", width=card_w, height=b0_h)
@@ -1186,6 +1474,9 @@
                 self._bind_as_pool_card(card, b_idx)
             elif force_rebind or card.bound_box_uid != _get_box_uid(self.current_doc.boxes[b_idx]):
                 self._bind_as_pool_card(card, b_idx)
+            else:
+                is_active = (not getattr(self, "is_box0_active", False)) and (b_idx == self.current_box_idx)
+                self._apply_as_card_visual_state(card, is_active)
             new_visible[b_idx] = card
             self.cont_canvas.coords(card.win_id, pad_x, int(round(s_top - self._as_scroll_y)))
             self.cont_canvas.itemconfigure(card.win_id, state="normal", width=card_w, height=s_h)
@@ -1197,306 +1488,5 @@
                 self.cont_canvas.itemconfigure(card.win_id, state="hidden")
 
         self._as_visible_cards = new_visible
-
-    def _on_as_scrollbar(self, *args: Any) -> None:
-        """Scrollbar command driving virtualized All Script scroll offset."""
-        if not args:
-            return
-        _vw, vh = self._get_as_viewport_size()
-        max_scroll = max(0.0, float(self._as_total_height - vh))
-        op = args[0]
-        if op == "moveto" and len(args) >= 2:
-            frac = float(args[1])
-            if frac >= 0.999 and max_scroll > 0:
-                self._as_scroll_y = max_scroll
-            else:
-                self._as_scroll_y = max(0.0, min(max_scroll, frac * max(1, self._as_total_height)))
-        elif op == "scroll" and len(args) >= 3:
-            count = int(float(args[1]))
-            what = args[2]
-            step = (vh * 0.85) if what == "pages" else 48.0
-            self._as_scroll_y = max(0.0, min(max_scroll, self._as_scroll_y + count * step))
-        self._layout_as_visible_cards()
-
-    def _on_as_mousewheel(self, event: tk.Event) -> str:
-        """Outer All Script list mousewheel (routes Shift+Wheel over card body internally per Guardrail #1)."""
-        if bool(getattr(event, "state", 0) & 0x0001):
-            w = getattr(event, "widget", None)
-            card = getattr(w, "_as_pool_card", None) if w is not None else None
-            if card is not None:
-                return self._on_as_card_shift_mousewheel(event, card)
-        delta = getattr(event, "delta", 0)
-        if delta:
-            step = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
-            _vw, vh = self._get_as_viewport_size()
-            max_scroll = max(0.0, float(self._as_total_height - vh))
-            self._as_scroll_y = max(0.0, min(max_scroll, self._as_scroll_y + step * 48.0))
-            self._layout_as_visible_cards()
-        return "break"
-
-    def _on_as_card_shift_mousewheel(self, event: tk.Event, card: _AllScriptPoolCard) -> str:
-        """Scroll a card's internal text vertically on Shift+MouseWheel without moving outer list."""
-        delta = getattr(event, "delta", 0)
-        if delta and card.txt_body.winfo_exists():
-            step = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
-            card.txt_body.yview_scroll(step, "units")
-        return "break"
-
-    def _on_as_card_key_scroll(self, card: _AllScriptPoolCard, direction: str) -> str:
-        """Focused card body <Up>/<Down>/<Prior>/<Next> scrolls internally when >3 lines (Guardrail #1)."""
-        if not card.txt_body.winfo_exists():
-            return "break"
-        try:
-            line_cnt = int(card.txt_body.index("end-1c").split(".")[0])
-        except Exception:
-            line_cnt = 1
-        if line_cnt > 3:
-            if direction == "up":
-                card.txt_body.yview_scroll(-1, "units")
-            elif direction == "down":
-                card.txt_body.yview_scroll(1, "units")
-            elif direction == "prior":
-                card.txt_body.yview_scroll(-3, "units")
-            elif direction == "next":
-                card.txt_body.yview_scroll(3, "units")
-            return "break"
-        if direction == "up":
-            self.on_prev_box()
-        elif direction == "down":
-            self.on_next_box()
-        return "break"
-
-    def _on_as_card_sel_click(self, card: _AllScriptPoolCard) -> str:
-        box_idx = card.bound_box_idx
-        if box_idx is None or not self.var_select_box_mode.get():
-            return "break"
-        if box_idx in self._selected_boxes:
-            self._selected_boxes.discard(box_idx)
-        else:
-            self._selected_boxes.add(box_idx)
-        self._patch_as_card_header(card, box_idx)
-        self._update_dialogue_select_box_ui()
-        return "break"
-
-    def _on_as_card_lock_click(self, card: _AllScriptPoolCard) -> str:
-        box_idx = card.bound_box_idx
-        if box_idx is None:
-            return "break"
-        self._flush_quick_edit_session()
-        self._on_toggle_card_lock(box_idx)
-        return "break"
-
-    def _on_as_box0_sel_click(self) -> str:
-        if not self.var_select_box_mode.get():
-            return "break"
-        if -1 in self._selected_boxes:
-            self._selected_boxes.discard(-1)
-        else:
-            self._selected_boxes.add(-1)
-        self._refresh_as_visible_selection_slots()
-        self._update_dialogue_select_box_ui()
-        return "break"
-
-    def _on_as_box0_click(self) -> None:
-        if not self.current_doc or not self.current_doc.has_metadata():
-            return
-        self._flush_quick_edit_session()
-        old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
-        self.is_box0_active = True
-        self._set_as_active_card(old_idx, -1)
-        self._sync_header_controls_for_card(-1)
-        self._update_raw_view()
-        self._update_char_overflow_indicator("")
-        self._refresh_quick_edit_pane()
-        self._refresh_mtl_drawer_box()
-
-    def _on_as_box0_double_click(self) -> None:
-        if not self.current_doc or not self.current_doc.has_metadata():
-            return
-        self._flush_quick_edit_session()
-        self.is_box0_active = True
-        self.var_continuous_view.set(False)
-        self._on_toggle_continuous_view()
-
-    def _on_as_card_click(self, card: _AllScriptPoolCard) -> None:
-        box_idx = card.bound_box_idx
-        if box_idx is None or not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
-            return
-        self._flush_quick_edit_session()
-        old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
-        self.is_box0_active = False
-        self.current_box_idx = box_idx
-        self._set_as_active_card(old_idx, box_idx)
-        self._sync_header_controls_for_card(box_idx)
-        self._update_raw_view()
-        self._update_char_overflow_indicator(self.current_doc.boxes[box_idx].clean_text)
-        self._refresh_quick_edit_pane()
-        self._refresh_mtl_drawer_box()
-
-    def _on_as_card_double_click(self, card: _AllScriptPoolCard) -> None:
-        box_idx = card.bound_box_idx
-        if box_idx is None or not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
-            return
-        self._flush_quick_edit_session()
-        self.is_box0_active = False
-        self.current_box_idx = box_idx
-        self.var_continuous_view.set(False)
-        self._on_toggle_continuous_view()
-
-    def _render_continuous_view(self) -> None:
-        """Render All Script via Virtualized Read-Only Card Pool or plain-text fallback (S10)."""
-        self._suppress_continuous_events = True
-        t = self.theme
-        d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
-        d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
-        editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
-
-        try:
-            self._card_widgets.clear()
-            self._all_script_block_ranges.clear()
-            self._all_script_line_to_box.clear()
-            self._all_script_sel_ranges.clear()
-            self._all_script_lock_ranges.clear()
-            self._all_script_body_starts.clear()
-            self._all_script_render_images.clear()
-            if not hasattr(self, "_all_script_body_ends"):
-                self._all_script_body_ends: Dict[int, str] = {}
-            self._all_script_body_ends.clear()
-
-            # Plain text file fallback: editable txt_continuous
-            if not self.is_bundle_file and not self.current_doc:
-                if hasattr(self, "txt_all_script") and self._is_widget_packed(self.txt_all_script):
-                    self.txt_all_script.pack_forget()
-                if hasattr(self, "cont_canvas") and self._is_widget_packed(self.cont_canvas):
-                    self.cont_canvas.pack_forget()
-                if hasattr(self, "cont_scroll_y"):
-                    self.cont_scroll_y.config(command=self._on_continuous_vscroll)
-                    if not self._is_widget_packed(self.cont_scroll_y):
-                        self.cont_scroll_y.pack(side="right", fill="y")
-                if hasattr(self, "txt_continuous") and not self._is_widget_packed(self.txt_continuous):
-                    self.txt_continuous.pack(side="left", fill="both", expand=True)
-                self.txt_continuous.config(state="normal", fg=editor_fg)
-                self.txt_continuous.delete("1.0", tk.END)
-                self.txt_continuous.insert("1.0", self._plain_text_content)
-                self._highlight_ngui_tags_for_widget(self.txt_continuous)
-                return
-
-            # Multi-Box Story Documents: Virtualized Read-Only Card Pool on cont_canvas
-            if hasattr(self, "txt_continuous") and self._is_widget_packed(self.txt_continuous):
-                self.txt_continuous.pack_forget()
-            if hasattr(self, "gutter_cont") and self._is_widget_packed(self.gutter_cont):
-                self.gutter_cont.pack_forget()
-            if hasattr(self, "txt_all_script") and self._is_widget_packed(self.txt_all_script):
-                self.txt_all_script.pack_forget()
-            if hasattr(self, "cont_stream_frame"):
-                for child in self.cont_stream_frame.winfo_children():
-                    child.destroy()
-
-            canvas = getattr(self, "cont_canvas", None)
-            if canvas is None or not canvas.winfo_exists():
-                return
-
-            canvas.configure(bg=t["bg_panel"])
-            if hasattr(self, "cont_scroll_y"):
-                self.cont_scroll_y.config(command=self._on_as_scrollbar)
-                if not self._is_widget_packed(self.cont_scroll_y):
-                    self.cont_scroll_y.pack(side="right", fill="y")
-            if not self._is_widget_packed(canvas):
-                canvas.pack(side="left", fill="both", expand=True)
-
-            if not self.current_doc or (not self.current_doc.boxes and not self.current_doc.has_metadata()):
-                self._as_slots = []
-                self._as_slot_offsets = []
-                self._as_slot_heights = []
-                self._as_total_height = 0
-                self._as_scroll_y = 0.0
-                self._layout_as_visible_cards()
-                return
-
-            self._compute_as_card_metrics()
-            vw, vh = self._get_as_viewport_size()
-            self._ensure_as_pool_capacity(vh)
-            card_w = max(self._as_body_w + 28, vw - 24)
-            self._rebuild_as_slots(card_w)
-            self._layout_as_visible_cards(viewport_w_override=vw, viewport_h_override=vh, force_rebind=True)
-            self._redraw_pixel_rulers()
-        finally:
-            self._suppress_continuous_events = False
-
-    def _focus_continuous_box(
-        self,
-        box_idx: int,
-        move_cursor: bool = True,
-        char_offset: int = 0,
-        explicit_span: Optional[Tuple[int, int]] = None
-    ) -> None:
-        """Scroll virtualized All Script to `box_idx`, highlight in-place, and sync metadata (Guardrail #3)."""
-        if not self.current_doc:
-            return
-
-        total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
-        old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
-        if box_idx == -1:
-            self.is_box0_active = True
-            target_idx = -1
-        else:
-            self.is_box0_active = False
-            self.current_box_idx = max(0, min(box_idx, total - 1)) if total > 0 else 0
-            target_idx = self.current_box_idx
-
-        # Scroll virtualized list to bring target slot into view
-        as_slots = getattr(self, "_as_slots", ())
-        as_offsets = getattr(self, "_as_slot_offsets", ())
-        as_heights = getattr(self, "_as_slot_heights", ())
-        slot_pos = next((si for si, sl in enumerate(as_slots) if sl.get("box_idx") == target_idx), None)
-        if slot_pos is not None and slot_pos < len(as_offsets):
-            s_top = as_offsets[slot_pos]
-            s_h = as_heights[slot_pos]
-            _vw, vh = self._get_as_viewport_size()
-            total_h = getattr(self, "_as_total_height", 0)
-            cur_y = float(getattr(self, "_as_scroll_y", 0.0))
-            max_scroll = max(0.0, float(total_h - vh))
-            if s_top < cur_y:
-                self._as_scroll_y = max(0.0, float(s_top - 8))
-            elif s_top + s_h > cur_y + vh:
-                self._as_scroll_y = max(0.0, min(max_scroll, float(s_top + s_h - vh + 8)))
-            self._layout_as_visible_cards()
-
-        self._set_as_active_card(old_idx, target_idx)
-        self._sync_header_controls_for_card(target_idx)
-        self._update_raw_view()
-        if target_idx >= 0 and 0 <= target_idx < total and hasattr(self, "_update_char_overflow_indicator"):
-            self._update_char_overflow_indicator(self.current_doc.boxes[target_idx].clean_text)
-        elif hasattr(self, "_update_char_overflow_indicator"):
-            self._update_char_overflow_indicator("")
-        if hasattr(self, "_refresh_quick_edit_pane"):
-            self._refresh_quick_edit_pane()
-
-        if explicit_span is not None and target_idx >= 0:
-            card = getattr(self, "_as_visible_cards", {}).get(target_idx)
-            if card is not None and card.txt_body.winfo_exists():
-                s, e = explicit_span
-                if e > s:
-                    try:
-                        card.txt_body.tag_remove("search_hit", "1.0", tk.END)
-                        card.txt_body.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
-                        card.txt_body.see(f"1.0 + {s}c")
-                    except Exception:
-                        pass
-
-    def _find_continuous_box_at_index(self, tk_index: str) -> Optional[int]:
-        """Return active box index (compatibility shim)."""
-        if getattr(self, "is_box0_active", False):
-            return -1
-        return self.current_box_idx
-
-    def _nearest_continuous_box_to_index(self, tk_index: str) -> int:
-        """Return active box index (compatibility shim)."""
-        return self.current_box_idx
-
-    def _on_continuous_cursor_moved(self, event: Optional[tk.Event] = None) -> None:
-        pass
-
-    def _on_continuous_key_guard(self, event: tk.Event) -> Optional[str]:
-        return None
+        self._as_highlighted_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
 

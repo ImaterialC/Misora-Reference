@@ -1,5 +1,5 @@
-# misora.py PART 07/19 | ORIG L8468-L9959/26021 | SHA:0024fa1c3c60
-# SYMS: L8468:MisoraApp._build_glossary_tab, L8543:MisoraApp._open_side_drawer, L8555:MisoraApp._close_side_drawer, L8566:MisoraApp._toggle_side_drawer, L8572:MisoraApp._switch_side_drawer_tab, L8600:MisoraApp._on_font_pref_changed, L8629:MisoraApp._on_custom_font_selected, L8639:MisoraApp._refresh_custom_fonts, L8652:MisoraApp._open_fonts_folder, L8664:MisoraApp._adjust_dialogue_font_size, L8672:MisoraApp._pick_theme_color, L8689:MisoraApp._commit_theme_hex, L8711:MisoraApp._apply_theme_preset, L8734:MisoraApp._reset_customization_defaults, L8758:MisoraApp._filter_glossary, L8773:MisoraApp._render_glossary_list, L8797:MisoraApp._on_glossary_click, L8806:MisoraApp._on_glossary_double_click, L8811:MisoraApp._insert_selected_glossary_tag, L8826:MisoraApp._insert_text_wrapper, L8890:MisoraApp.on_insert_ruby, L9034:MisoraApp._highlight_ngui_tags, L9067:MisoraApp._sync_gd_scroll_bounds, L9080:MisoraApp._on_gd_scrollbar, L9087:MisoraApp._on_gd_mousewheel, L9109:MisoraApp._auto_resize_dialogue_box, L9118:MisoraApp._on_toggle_continuous_view, L9177:MisoraApp._build_status_bar, L9219:MisoraApp._get_active_text_widget, L9241:MisoraApp._get_card_text_widget, L9257:MisoraApp._install_shortcuts_bindtag, L9266:MisoraApp._on_misora_shortcut, L9392:MisoraApp._show_csif_paste_chooser, L9533:MisoraApp._handle_editor_csif_paste, L9551:MisoraApp._bind_shortcuts, L9612:MisoraApp._toggle_continuous_shortcut, L9616:MisoraApp._on_ctrl_h, L9621:MisoraApp._on_ctrl_f, L9626:MisoraApp._on_ctrl_shift_f, L9634:MisoraApp._flush_active_widget, L9680:MisoraApp._norm_meta_path_key, L9690:MisoraApp.open_file
+# misora.py PART 07/19 | ORIG L8572-L9833/26392 | SHA:a00dc33fc7cd
+# SYMS: L8572:MisoraApp._build_glossary_tab, L8647:MisoraApp._open_side_drawer, L8659:MisoraApp._close_side_drawer, L8670:MisoraApp._toggle_side_drawer, L8676:MisoraApp._switch_side_drawer_tab, L8704:MisoraApp._on_font_pref_changed, L8733:MisoraApp._on_custom_font_selected, L8743:MisoraApp._refresh_custom_fonts, L8756:MisoraApp._open_fonts_folder, L8768:MisoraApp._adjust_dialogue_font_size, L8776:MisoraApp._pick_theme_color, L8793:MisoraApp._commit_theme_hex, L8815:MisoraApp._apply_theme_preset, L8838:MisoraApp._reset_customization_defaults, L8862:MisoraApp._filter_glossary, L8877:MisoraApp._render_glossary_list, L8901:MisoraApp._on_glossary_click, L8910:MisoraApp._on_glossary_double_click, L8915:MisoraApp._insert_selected_glossary_tag, L8930:MisoraApp._insert_text_wrapper, L8994:MisoraApp.on_insert_ruby, L9138:MisoraApp._highlight_ngui_tags, L9171:MisoraApp._sync_gd_scroll_bounds, L9184:MisoraApp._on_gd_scrollbar, L9191:MisoraApp._on_gd_mousewheel, L9213:MisoraApp._auto_resize_dialogue_box, L9222:MisoraApp._on_toggle_continuous_view, L9282:MisoraApp._build_status_bar, L9324:MisoraApp._get_active_text_widget, L9346:MisoraApp._get_card_text_widget, L9362:MisoraApp._install_shortcuts_bindtag, L9371:MisoraApp._on_misora_shortcut, L9497:MisoraApp._show_csif_paste_chooser, L9638:MisoraApp._handle_editor_csif_paste, L9656:MisoraApp._bind_shortcuts, L9717:MisoraApp._toggle_continuous_shortcut, L9721:MisoraApp._on_ctrl_h, L9726:MisoraApp._on_ctrl_f, L9731:MisoraApp._on_ctrl_shift_f, L9739:MisoraApp._flush_active_widget, L9785:MisoraApp._norm_meta_path_key, L9795:MisoraApp._extract_or_compute_bundle_fingerprint, L9814:MisoraApp._refresh_entry_source_fingerprint
 
     def _build_glossary_tab(self, parent: tk.Frame) -> None:
         """Populate interactive NGUI Glossary & Syntax Reference panel."""
@@ -654,6 +654,7 @@
     def _on_toggle_continuous_view(self) -> None:
         """Switch Game Display between Dialogue mode and Virtualized All Script mode (U-05 / S10)."""
         self._flush_quick_edit_session()
+        self._as_highlighted_idx = None
         if self.var_continuous_view.get():
             char_offset = 0
             try:
@@ -1223,273 +1224,42 @@
         except Exception:
             return os.path.normcase(os.path.abspath(str(fp)))
 
-    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
-        """Open and display a .unity3d bundle or plain-text script file."""
-        file_path = Path(file_path).resolve()
-        if not file_path.is_file():
-            self.logger.error("File I/O", f"Cannot find file: {file_path}")
-            messagebox.showerror("File Error", f"Cannot find file: {file_path}")
-            return False
-
-        staged = None
-        ext = file_path.suffix.lower()
-
-        # Cache-hit switches do not need a disk load, but still flush the old
-        # editor context after staging/target resolution succeeds.
-        cache_k = (
-            self._find_open_doc_key(file_path)
-            if hasattr(self, "_find_open_doc_key")
-            else (file_path if file_path in self.open_documents else None)
-        )
-        if not reload_from_disk and cache_k is not None and cache_k in self.open_documents:
-            entry = self.open_documents[cache_k]
-            staged = {
-                "kind": "cache",
-                "entry": entry,
-                "doc": entry.get("doc"),
-                "env": entry.get("env"),
-                "obj": entry.get("obj"),
-                "is_bundle": entry.get("is_bundle", False),
-                "dirty": entry.get("dirty", False),
-                "plain_text": entry.get("plain_text", ""),
-                "status": f"Switched to {file_path.name}",
-            }
-        elif ext in (".unity3d", ".asset"):
-            try:
-                doc, env, obj, asset_name = load_bundle_story(file_path)
-                staged = {
-                    "kind": "bundle",
-                    "doc": doc,
-                    "env": env,
-                    "obj": obj,
-                    "asset_name": asset_name,
-                    "is_bundle": True,
-                    "dirty": False,
-                    "plain_text": "",
-                    "status": (
-                        f"Loaded Bundle: {file_path.name} ({asset_name}) | "
-                        f"Size: {file_path.stat().st_size / 1024:.1f} KB | "
-                        f"{len(doc.boxes)} dialogue boxes"
-                    ),
-                    "cache": {
-                        "doc": doc,
-                        "env": env,
-                        "obj": obj,
-                        "is_bundle": True,
-                        "dirty": False,
-                        "plain_text": "",
-                        "boxes_count": len(doc.boxes),
-                    },
-                }
-            except Exception as e:
-                self.logger.exception(f"Failed to open bundle '{file_path.name}':", e)
-                messagebox.showerror("Bundle Load Error", f"Failed to open '{file_path.name}':\n{e}")
-                return False
-        else:
-            try:
-                decoded = read_text_file_strictly(file_path)
-                content = decoded.text
-                if content.startswith("#!priconne-story"):
-                    doc = StoryDocument.from_v2_text(content)
-                    staged = {
-                        "kind": "v2",
-                        "doc": doc,
-                        "env": None,
-                        "obj": None,
-                        "is_bundle": False,
-                        "dirty": False,
-                        "plain_text": "",
-                        "status": f"Loaded Script: {file_path.name} | {len(doc.boxes)} dialogue boxes",
-                        "cache": {
-                            "doc": doc,
-                            "env": None,
-                            "obj": None,
-                            "is_bundle": False,
-                            "dirty": False,
-                            "plain_text": "",
-                            "boxes_count": len(doc.boxes),
-                            "encoding": decoded.encoding,
-                            "has_bom": decoded.has_bom,
-                            "newline": decoded.newline,
-                        },
-                    }
-                else:
-                    staged = {
-                        "kind": "text",
-                        "doc": None,
-                        "env": None,
-                        "obj": None,
-                        "is_bundle": False,
-                        "dirty": False,
-                        "plain_text": content,
-                        "status": f"Opened Text File: {file_path.name}",
-                        "cache": {
-                            "doc": None,
-                            "env": None,
-                            "obj": None,
-                            "is_bundle": False,
-                            "dirty": False,
-                            "plain_text": content,
-                            "boxes_count": 0,
-                            "encoding": decoded.encoding,
-                            "has_bom": decoded.has_bom,
-                            "newline": decoded.newline,
-                        },
-                    }
-            except Exception as e:
-                self.logger.exception(f"Failed to read '{file_path.name}':", e)
-                messagebox.showerror("File Load Error", f"Failed to read '{file_path.name}':\n{e}")
-                return False
-
-        # Flush the previous context only after the target is ready. Resolve
-        # the actual editor widget explicitly; focus must not decide this switch.
-        if not self._flush_active_widget():
-            return False
-
-        self._save_active_document_state()
-        self._exit_raw_edit_mode(refresh=False)
-        if hasattr(self, "_cancel_mtl_all_batch"):
-            self._cancel_mtl_all_batch()
-
-        doc = staged["doc"]
-        is_bundle = staged["is_bundle"]
-        plain_text = staged["plain_text"]
-
-        self.current_file_path = file_path
-        if hasattr(self, "_reset_speaker_pin"):
-            self._reset_speaker_pin(notify=False)
-        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
-            self.undo_journal.set_active_file(str(file_path))
-        self.current_doc = doc
-        self.current_unity_env = staged["env"]
-        self.current_text_obj = staged["obj"]
-        self.is_bundle_file = is_bundle
-        self._plain_text_content = plain_text
-
-        if staged["kind"] == "cache":
-            entry = staged["entry"]
-            self.is_dirty = bool(entry.get("dirty", False))
-            self.current_box_idx = int(entry.get("current_box_idx", 0))
-            self.is_box0_active = bool(entry.get("is_box0_active", False))
-            self._locked_box_uids = set(entry.get("locked_box_uids", set()))
-            self._modified_box_uids = set(entry.get("modified_box_uids", set()))
-            self._original_jp_by_uid = dict(entry.get("original_jp_by_uid", {}))
-            meta_key = self._norm_meta_path_key(file_path)
-            if meta_key and meta_key not in self._original_metadata_by_path:
-                orig_m = entry.get("original_metadata")
-                if isinstance(orig_m, dict):
-                    self._original_metadata_by_path[meta_key] = dict(orig_m)
-        else:
-            self.current_box_idx = 0
-            self.is_box0_active = False
-            self.is_dirty = staged["dirty"]
-            self._locked_box_uids = set()
-            self._modified_box_uids = set()
-            self._original_jp_by_uid = (
-                {_get_box_uid(b): b.clean_text for b in doc.boxes if _get_box_uid(b) is not None}
-                if doc is not None and doc.boxes
-                else {}
-            )
-            staged_cache = staged.get("cache")
-            if staged_cache is not None:
-                staged_cache["current_box_idx"] = 0
-                staged_cache["is_box0_active"] = False
-                staged_cache["locked_box_uids"] = set()
-                staged_cache["modified_box_uids"] = set()
-                staged_cache["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-
-        if staged["kind"] != "cache":
-            # Dispose prior UnityPy environment and prune prior caches BEFORE registering new JP keys (MAP-028 / MAP-029)
-            prior_k = (
-                self._find_open_doc_key(file_path)
-                if hasattr(self, "_find_open_doc_key")
-                else (file_path if file_path in self.open_documents else None)
-            )
-            if reload_from_disk and prior_k is not None and prior_k in self.open_documents:
-                prior_entry = self.open_documents.pop(prior_k)
-                if isinstance(prior_entry, dict):
-                    prior_doc = prior_entry.get("doc")
-                    prior_jp_uids = (
-                        list(prior_entry.get("original_jp_by_uid", {}).keys())
-                        if isinstance(prior_entry.get("original_jp_by_uid"), dict)
-                        else ()
-                    )
-                    if hasattr(self, "_prune_document_caches"):
-                        self._prune_document_caches(prior_k, prior_doc, extra_uids=prior_jp_uids)
-                    if prior_entry.get("env"):
-                        dispose_unity_env(prior_entry["env"])
-                    prior_entry.clear()
-
-        if doc is not None and doc.boxes:
-            self.current_box_idx = max(0, min(self.current_box_idx, len(doc.boxes) - 1))
-            self._locked_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
-            self._modified_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
-            self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(doc.boxes)}
-            if staged["kind"] == "cache":
-                # Never backfill missing UIDs from b.clean_text on cache-hit tab switch (MAP-029)
-                if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                    for b in doc.boxes:
-                        b_uid = _get_box_uid(b)
-                        if b_uid is not None and b_uid in self._original_jp_by_uid:
-                            jp_txt = self._original_jp_by_uid[b_uid]
-                            if jp_txt:
-                                self.sync_manager.register_jp_key(b_uid, jp_txt)
-            else:
-                for b in doc.boxes:
-                    b_uid = _get_box_uid(b)
-                    if b_uid is not None:
-                        if b_uid not in self._original_jp_by_uid:
-                            self._original_jp_by_uid[b_uid] = b.clean_text
-                        if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                            self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
-        else:
-            self.current_box_idx = 0
-            self._locked_boxes = set()
-            self._modified_boxes = set()
-            self._original_box_texts = {}
-
-        if hasattr(self, "recent_files"):
-            if file_path in self.recent_files:
-                self.recent_files.remove(file_path)
-        else:
-            self.recent_files = []
-        self.recent_files.insert(0, file_path)
-        self.recent_files = self.recent_files[:15]
-        self.last_opened_dir = file_path.parent
-        self.title(self._build_window_title())
-
-        if staged["kind"] == "cache":
-            entry = staged["entry"]
-            self.is_dirty = bool(entry.get("dirty", False))
-        else:
-            self.open_documents[file_path] = staged["cache"]
-            # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
-            meta_key = self._norm_meta_path_key(file_path)
-            if meta_key and isinstance(staged.get("cache"), dict):
-                orig_m = (
-                    dict(doc.get_metadata() or {})
-                    if doc is not None and callable(getattr(doc, "get_metadata", None))
-                    else {}
+    def _extract_or_compute_bundle_fingerprint(
+        self, doc: Any, file_path: Path
+    ) -> Optional[FileFingerprint]:
+        """Return stamped FileFingerprint from doc or safely compute from disk if available."""
+        stamped = getattr(doc, "_source_fingerprint", None)
+        if isinstance(stamped, FileFingerprint):
+            return stamped
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                return compute_file_fingerprint(p)
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "File I/O",
+                    f"Could not compute bundle fingerprint for '{file_path}': {exc}",
                 )
-                staged["cache"]["original_metadata"] = dict(orig_m)
-                self._original_metadata_by_path[meta_key] = dict(orig_m)
-            # Record a fresh saved-state checkpoint for newly loaded documents
-            self._record_saved_checkpoint(file_path, staged.get("doc"), staged.get("plain_text", ""))
+        return None
 
-        if refresh_ui:
-            self._update_views()
-            self._dirty_state_changed()
-            self._sync_edit_menu_states()
-            self.lbl_status.config(text=staged["status"])
-
-        if staged["kind"] == "bundle":
-            self.logger.info(
-                "File I/O",
-                f"Opened bundle '{file_path}' (asset={staged['asset_name']}, boxes={len(doc.boxes)})",
-            )
-        elif staged["kind"] == "v2":
-            self.logger.info("File I/O", f"Opened v2 script '{file_path}' (boxes={len(doc.boxes)})")
-        elif staged["kind"] == "text":
-            self.logger.info("File I/O", f"Opened plain text file '{file_path}' ({len(plain_text)} chars)")
-        return True
+    def _refresh_entry_source_fingerprint(
+        self, entry: Optional[Dict[str, Any]], file_path: Path
+    ) -> Optional[FileFingerprint]:
+        """Refresh entry['source_fingerprint'] after bundle write/reload without failing save."""
+        fp: Optional[FileFingerprint] = None
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                fp = compute_file_fingerprint(p)
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "File I/O",
+                    f"Could not refresh bundle fingerprint for '{file_path}': {exc}",
+                )
+            fp = None
+        if isinstance(entry, dict):
+            entry["source_fingerprint"] = fp
+        return fp
 

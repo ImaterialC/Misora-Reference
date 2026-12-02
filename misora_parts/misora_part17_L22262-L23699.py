@@ -1,459 +1,5 @@
-# misora.py PART 16/19 | ORIG L21437-L22710/26021 | SHA:0024fa1c3c60
-# SYMS: L21437:MisoraApp.on_about, L21548:MisoraApp.on_support_me, L21565:class SupportMeDialog, L21568:SupportMeDialog.__init__, L21675:SupportMeDialog._hex_to_rgb, L21685:SupportMeDialog._open_external_url, L21689:SupportMeDialog._init_gif_player, L21704:SupportMeDialog._render_static_fallback, L21724:SupportMeDialog._render_gif_frame, L21765:SupportMeDialog._advance_gif_frame, L21777:SupportMeDialog._close_gif_handle, L21791:SupportMeDialog._cleanup_resources, L21805:SupportMeDialog.close, L21813:SupportMeDialog.destroy, L21821:class ScriptPastePreviewDialog, L21824:ScriptPastePreviewDialog.__init__, L21891:ScriptPastePreviewDialog._build_ui, L22035:ScriptPastePreviewDialog._populate_tree, L22089:ScriptPastePreviewDialog.on_apply, L22097:ScriptPastePreviewDialog.on_cancel, L22106:class AutoWordWrapDialog, L22109:AutoWordWrapDialog.__init__, L22146:AutoWordWrapDialog._build_ui, L22241:AutoWordWrapDialog._on_apply, L22250:AutoWordWrapDialog._on_close, L22261:class ImportFromXUATDialog, L22269:ImportFromXUATDialog.__init__, L22318:ImportFromXUATDialog._build_ui, L22459:ImportFromXUATDialog._refresh_archive_optout_warning, L22469:ImportFromXUATDialog._on_rows_configure, L22473:ImportFromXUATDialog._on_canvas_configure, L22477:ImportFromXUATDialog._on_outer_mousewheel, L22482:ImportFromXUATDialog._on_reload_index, L22510:ImportFromXUATDialog._get_immutable_jp_key, L22522:ImportFromXUATDialog._norm_file_str, L22531:ImportFromXUATDialog._get_current_doc_revision, L22538:ImportFromXUATDialog._capture_doc_identity, L22551:ImportFromXUATDialog._validate_document_identity, L22570:ImportFromXUATDialog._bind_mousewheel_recursive, L22582:ImportFromXUATDialog._build_section_header, L22596:ImportFromXUATDialog._get_group_rows, L22605:ImportFromXUATDialog._make_tristate_group_header, L22639:ImportFromXUATDialog._on_group_select_all, L22658:ImportFromXUATDialog._update_group_header_state
-
-    def on_about(self) -> None:
-        """Show modal About dialog with Support Me launcher (U05, Rule 3)."""
-        existing = getattr(self, "_about_dialog", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing.lift()
-                    existing.focus_set()
-                    return
-            except Exception:
-                pass
-
-        t = self.theme
-        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        fg_muted = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], fg_panel)
-
-        dlg = tk.Toplevel(self)
-        self._about_dialog = dlg
-        dlg.title("About Misora: Story Editor")
-        dlg.resizable(False, False)
-        dlg.transient(self)
-        dlg.configure(bg=t["bg_panel"])
-        apply_window_icon(dlg)
-
-        body = tk.Frame(dlg, bg=t["bg_panel"], padx=22, pady=18)
-        body.pack(fill="both", expand=True)
-
-        tk.Label(
-            body,
-            text="PriconneRe:TL",
-            font=("Segoe UI", 16, "bold"),
-            bg=t["bg_panel"],
-            fg=t["misora_pink"],
-        ).pack(anchor="center")
-
-        tk.Label(
-            body,
-            text="Misora: Story Editor",
-            font=("Segoe UI", 13, "bold"),
-            bg=t["bg_panel"],
-            fg=fg_panel,
-        ).pack(anchor="center", pady=(2, 0))
-
-        tk.Label(
-            body,
-            text=f"v{__version__}",
-            font=("Segoe UI", 10, "bold"),
-            bg=t["bg_panel"],
-            fg=fg_panel,
-        ).pack(anchor="center", pady=(2, 10))
-
-        tk.Label(
-            body,
-            text=(
-                "A specialized GUI text editor for Princess Connect! Re:Dive\n"
-                "Unity3D story bundles (.unity3d) and XUAT translation files.\n\n"
-                "Created by Cornelia · PriconneRe:TL\n"
-                "MIT License — Built for the Princess Connect! Re:Dive Modding Community."
-            ),
-            font=("Segoe UI", 9),
-            bg=t["bg_panel"],
-            fg=fg_muted,
-            justify="center",
-        ).pack(anchor="center", pady=(0, 14))
-
-        def _close_about(_e: Optional[tk.Event] = None) -> None:
-            if self._about_dialog is dlg:
-                self._about_dialog = None
-            safe_grab_release(dlg)
-            try:
-                if dlg.winfo_exists():
-                    dlg.destroy()
-            except Exception:
-                pass
-
-        def _launch_support() -> None:
-            _close_about()
-            self.on_support_me()
-
-        btn_row = tk.Frame(body, bg=t["bg_panel"])
-        btn_row.pack(fill="x")
-
-        ttk.Button(
-            btn_row,
-            text="Support the Creator",
-            style="Pink.TButton",
-            command=_launch_support,
-        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
-
-        ttk.Button(
-            btn_row,
-            text="Close",
-            style="TButton",
-            command=_close_about,
-        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
-
-        dlg.protocol("WM_DELETE_WINDOW", _close_about)
-        dlg.bind("<Escape>", _close_about)
-
-        dlg.update_idletasks()
-        try:
-            px = self.winfo_rootx() + (self.winfo_width() - dlg.winfo_width()) // 2
-            py = self.winfo_rooty() + (self.winfo_height() - dlg.winfo_height()) // 2
-            dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
-        except Exception:
-            pass
-        try:
-            dlg.grab_set()
-        except Exception:
-            pass
-
-    def on_support_me(self) -> None:
-        """Open the SupportMeDialog with sequential-frame GIF streaming (U05)."""
-        existing = getattr(self, "_support_me_dialog", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing.lift()
-                    existing.focus_set()
-                    return
-            except Exception:
-                pass
-        self._support_me_dialog = SupportMeDialog(self)
-
-
-# =============================================================================
-# Support Me Dialog (U05 — Sequential-Frame GIF Streaming)
-# =============================================================================
-class SupportMeDialog(tk.Toplevel):
-    """Modal Support Me dialog with memory-bounded sequential GIF playback (U05)."""
-
-    def __init__(self, parent: "MisoraApp", gif_path: Optional[Path] = None) -> None:
-        super().__init__(parent)
-        self.app = parent
-        self._gif_path: Path = (
-            Path(gif_path)
-            if gif_path is not None
-            else (SCRIPT_DIR / "assets" / "Service.gif")
-        )
-        self._gif_image: Optional[Any] = None
-        self._gif_frame_count: int = 0
-        self._gif_frame_idx: int = 0
-        self._gif_after_id: Optional[str] = None
-        self._current_frame_photo: Optional[Any] = None
-        self._fallback_photo: Optional[Any] = None
-        self._closed: bool = False
-        self.support_buttons: Dict[str, tk.Widget] = {}
-
-        self.title("Support the Creator — Misora: Story Editor")
-        self.resizable(False, False)
-        self.transient(parent)
-        apply_window_icon(self)
-
-        t = self.app.theme
-        self.configure(bg=t["bg_panel"])
-        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        fg_muted = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], fg_panel)
-
-        container = tk.Frame(self, bg=t["bg_panel"], padx=20, pady=16)
-        container.pack(fill="both", expand=True)
-
-        self.lbl_gif = tk.Label(
-            container,
-            bg=t["bg_panel"],
-            fg=t["misora_pink"],
-            bd=0,
-            highlightthickness=0,
-        )
-        self.lbl_gif.pack(pady=(0, 12))
-
-        tk.Label(
-            container,
-            text=SUPPORT_CAPTION_EN,
-            font=("Segoe UI", 9),
-            bg=t["bg_panel"],
-            fg=fg_panel,
-            wraplength=580,
-            justify="center",
-        ).pack(pady=(0, 14))
-
-        btn_row = tk.Frame(container, bg=t["bg_panel"])
-        btn_row.pack(fill="x", pady=(0, 8))
-
-        providers: List[Tuple[str, str, str]] = [
-            ("Ko-fi", "kofi", SUPPORT_URL_KOFI),
-            ("Patreon", "patreon", SUPPORT_URL_PATREON),
-        ]
-        if SHOW_PAYPAL_BUTTON:
-            providers.append(("PayPal", "paypal", SUPPORT_URL_PAYPAL))
-
-        for label, icon_name, url in providers:
-            ico = get_icon(icon_name, (18, 18), master=self)
-            btn = ttk.Button(
-                btn_row,
-                text=f" {label}" if ico is not None else label,
-                image=ico if ico is not None else "",
-                compound="left" if ico is not None else "none",
-                style="TButton",
-                command=lambda u=url: self._open_external_url(u),
-            )
-            if ico is not None:
-                setattr(btn, "_support_icon_ref", ico)
-            btn.pack(side="left", expand=True, fill="x", padx=4)
-            self.support_buttons[label] = btn
-
-        tk.Label(
-            container,
-            text="Links open in your browser. Misora does not process payments.",
-            font=("Segoe UI", 8),
-            bg=t["bg_panel"],
-            fg=fg_muted,
-            justify="center",
-        ).pack(pady=(2, 10))
-
-        ttk.Button(
-            container,
-            text="Close",
-            style="Pink.TButton",
-            command=self.close,
-        ).pack(anchor="center")
-
-        self.protocol("WM_DELETE_WINDOW", self.close)
-        self.bind("<Escape>", lambda _e: self.close())
-
-        self._init_gif_player()
-
-        self.update_idletasks()
-        try:
-            px = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
-            py = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
-            self.geometry(f"+{max(0, px)}+{max(0, py)}")
-        except Exception:
-            pass
-        try:
-            self.grab_set()
-        except Exception:
-            pass
-
-    @staticmethod
-    def _hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
-        hx = (hex_color or "#ffffff").strip().lstrip("#")
-        if len(hx) != 6:
-            return (255, 255, 255)
-        try:
-            return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))
-        except Exception:
-            return (255, 255, 255)
-
-    @staticmethod
-    def _open_external_url(url: str) -> None:
-        webbrowser.open(url, new=2)
-
-    def _init_gif_player(self) -> None:
-        """Open Service.gif lazily and start sequential single-PhotoImage streaming."""
-        if Image is None or ImageTk is None or not self._gif_path.is_file():
-            self._render_static_fallback()
-            return
-        try:
-            img = Image.open(self._gif_path)
-            self._gif_image = img
-            self._gif_frame_count = max(1, int(getattr(img, "n_frames", 1)))
-            self._gif_frame_idx = 0
-            self._render_gif_frame(0)
-        except Exception:
-            self._close_gif_handle()
-            self._render_static_fallback()
-
-    def _render_static_fallback(self) -> None:
-        """Render a clean static placeholder when Service.gif is absent or unreadable."""
-        if not hasattr(self, "lbl_gif") or not self.lbl_gif.winfo_exists():
-            return
-        ico = get_icon("sparkle", (48, 48), master=self)
-        if ico is not None:
-            self._fallback_photo = ico
-            self.lbl_gif.configure(
-                image=ico,
-                text="  Misora: Story Editor",
-                compound="left",
-                font=("Segoe UI", 11, "bold"),
-            )
-        else:
-            self.lbl_gif.configure(
-                image="",
-                text="Misora: Story Editor",
-                font=("Segoe UI", 11, "bold"),
-            )
-
-    def _render_gif_frame(self, frame_idx: int) -> None:
-        """Seek a single GIF frame, composite onto bg_panel RGB, and paste into one PhotoImage."""
-        if self._closed or self._gif_image is None or Image is None or ImageTk is None:
-            return
-        try:
-            self._gif_image.seek(frame_idx)
-            rgba = self._gif_image.convert("RGBA")
-            w, h = rgba.size
-            sw = self.winfo_screenwidth()
-            sh = self.winfo_screenheight()
-            screen_max_w = max(320, sw - 80) if sw > 0 else 600
-            screen_max_h = max(220, sh - 260) if sh > 0 else 360
-            target_w = min(600, screen_max_w)
-            scale = min(float(target_w) / max(1, w), float(screen_max_h) / max(1, h))
-            tw = max(1, int(round(w * scale)))
-            th = max(1, int(round(h * scale)))
-            if (w, h) != (tw, th):
-                rgba = rgba.resize((tw, th), Image.Resampling.LANCZOS)
-
-            bg_rgb = self._hex_to_rgb(self.app.theme.get("bg_panel", "#ffffff"))
-            composite = Image.new("RGB", (tw, th), bg_rgb)
-            composite.paste(rgba, (0, 0), mask=rgba.split()[3])
-
-            if (
-                self._current_frame_photo is None
-                or self._current_frame_photo.width() != tw
-                or self._current_frame_photo.height() != th
-            ):
-                self._current_frame_photo = ImageTk.PhotoImage(composite, master=self)
-                if self.lbl_gif.winfo_exists():
-                    self.lbl_gif.configure(image=self._current_frame_photo, text="")
-            else:
-                self._current_frame_photo.paste(composite)
-
-            delay_ms = max(40, int(self._gif_image.info.get("duration", 80) or 80))
-            if self._gif_frame_count > 1 and not self._closed:
-                self._gif_after_id = self.after(delay_ms, self._advance_gif_frame)
-        except Exception:
-            self._close_gif_handle()
-            self._render_static_fallback()
-
-    def _advance_gif_frame(self) -> None:
-        self._gif_after_id = None
-        if self._closed or self._gif_image is None or self._gif_frame_count <= 1:
-            return
-        try:
-            if not self.winfo_exists():
-                return
-        except Exception:
-            return
-        self._gif_frame_idx = (self._gif_frame_idx + 1) % self._gif_frame_count
-        self._render_gif_frame(self._gif_frame_idx)
-
-    def _close_gif_handle(self) -> None:
-        if self._gif_after_id is not None:
-            try:
-                self.after_cancel(self._gif_after_id)
-            except Exception:
-                pass
-            self._gif_after_id = None
-        if self._gif_image is not None:
-            try:
-                self._gif_image.close()
-            except Exception:
-                pass
-            self._gif_image = None
-
-    def _cleanup_resources(self) -> None:
-        self._closed = True
-        self._close_gif_handle()
-        self._current_frame_photo = None
-        self._fallback_photo = None
-        try:
-            if hasattr(self, "lbl_gif") and self.lbl_gif.winfo_exists():
-                self.lbl_gif.configure(image="")
-        except Exception:
-            pass
-        if getattr(self.app, "_support_me_dialog", None) is self:
-            self.app._support_me_dialog = None
-        safe_grab_release(self)
-
-    def close(self) -> None:
-        self._cleanup_resources()
-        try:
-            if self.winfo_exists():
-                self.destroy()
-        except Exception:
-            pass
-
-    def destroy(self) -> None:
-        self._cleanup_resources()
-        super().destroy()
-
-
-# =============================================================================
-# Script Paste / Import Preview Dialog (Phase 4)
-# =============================================================================
-class ScriptPastePreviewDialog(tk.Toplevel):
-    """Interactive preview and confirmation dialog for script paste and import operations (Part C.5 / Phase 4)."""
-
-    def __init__(
-        self,
-        parent: "MisoraApp",
-        parsed_result,
-        start_idx: int,
-        source_label: str = "Script Paste",
-    ):
-        super().__init__(parent)
-        self.app = parent
-        self.result = parsed_result
-        self.start_idx = start_idx
-        self.source_label = source_label
-        self.confirmed = False
-
-        self.title("Paste / Import Script Preview")
-        self.geometry("860x640")
-        self.minsize(720, 480)
-        self.transient(parent)
-        self.grab_set()
-
-        t = self.app.theme
-        self.configure(bg=t["bg_panel"])
-        apply_window_icon(self)
-
-        fg_panel = best_contrast_fg(t["bg_panel"])
-        fg_editor = best_contrast_fg(t["bg_editor"])
-
-        total_doc_boxes = len(self.app.current_doc.boxes) if self.app.current_doc else 0
-        blocks = self.result.blocks
-        if self.result.is_sparse:
-            self.count = len(blocks)
-            has_speakers = any(
-                bool(b.speaker.strip())
-                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
-                for b in blocks
-            )
-        else:
-            self.count = min(len(blocks), max(0, total_doc_boxes - start_idx))
-            has_speakers = any(
-                bool(b.speaker.strip())
-                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
-                for b in blocks[:self.count]
-            )
-        has_meta = not self.result.metadata.is_empty()
-
-        self.var_apply_speakers = tk.BooleanVar(master=self, value=has_speakers)
-        self.var_apply_metadata = tk.BooleanVar(master=self, value=has_meta)
-        self.var_auto_word_wrap = tk.BooleanVar(master=self, value=False)
-
-        self.apply_speakers = has_speakers
-        self.apply_metadata = has_meta
-        self.auto_word_wrap = False
-
-        self._build_ui(t, fg_panel, fg_editor, total_doc_boxes, blocks, has_meta)
-
-        # Center on parent window
-        self.update_idletasks()
-        try:
-            px = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
-            py = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
-            self.geometry(f"+{max(0, px)}+{max(0, py)}")
-        except Exception:
-            pass
-
-        self.protocol("WM_DELETE_WINDOW", self.on_cancel)
-        self.bind("<Escape>", lambda _e=None: self.on_cancel())
+# misora.py PART 17/19 | ORIG L22262-L23699/26392 | SHA:a00dc33fc7cd
+# SYMS: L22262:ScriptPastePreviewDialog._build_ui, L22406:ScriptPastePreviewDialog._populate_tree, L22460:ScriptPastePreviewDialog.on_apply, L22468:ScriptPastePreviewDialog.on_cancel, L22477:class AutoWordWrapDialog, L22480:AutoWordWrapDialog.__init__, L22517:AutoWordWrapDialog._build_ui, L22612:AutoWordWrapDialog._on_apply, L22621:AutoWordWrapDialog._on_close, L22632:class ImportFromXUATDialog, L22640:ImportFromXUATDialog.__init__, L22689:ImportFromXUATDialog._build_ui, L22830:ImportFromXUATDialog._refresh_archive_optout_warning, L22840:ImportFromXUATDialog._on_rows_configure, L22844:ImportFromXUATDialog._on_canvas_configure, L22848:ImportFromXUATDialog._on_outer_mousewheel, L22853:ImportFromXUATDialog._on_reload_index, L22881:ImportFromXUATDialog._get_immutable_jp_key, L22893:ImportFromXUATDialog._norm_file_str, L22902:ImportFromXUATDialog._get_current_doc_revision, L22909:ImportFromXUATDialog._capture_doc_identity, L22922:ImportFromXUATDialog._validate_document_identity, L22941:ImportFromXUATDialog._bind_mousewheel_recursive, L22953:ImportFromXUATDialog._build_section_header, L22967:ImportFromXUATDialog._get_group_rows, L22976:ImportFromXUATDialog._make_tristate_group_header, L23010:ImportFromXUATDialog._on_group_select_all, L23029:ImportFromXUATDialog._update_group_header_state, L23082:ImportFromXUATDialog._create_paired_box_row, L23348:ImportFromXUATDialog._populate_rows, L23541:ImportFromXUATDialog._bind_paired_box_events, L23587:ImportFromXUATDialog._step_candidate, L23591:ImportFromXUATDialog._step_section_candidate, L23609:ImportFromXUATDialog._select_candidate, L23612:ImportFromXUATDialog._select_section_candidate, L23642:ImportFromXUATDialog._apply_conflict_scope, L23664:ImportFromXUATDialog._set_filter, L23694:ImportFromXUATDialog._format_box_list
 
     def _build_ui(self, t: dict, fg_panel: str, fg_editor: str, total_doc_boxes: int, blocks: list, has_meta: bool) -> None:
         container = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=10)
@@ -1274,4 +820,622 @@ class ImportFromXUATDialog(tk.Toplevel):
             tip = getattr(btn, "_tooltip", None)
             if tip is not None and hasattr(tip, "set_text"):
                 tip.set_text(tip_text)
+
+    def _create_paired_box_row(
+        self,
+        *,
+        row_list: List[Dict[str, Any]],
+        header_text: str,
+        left_label: str,
+        right_label: str,
+        left_text: str,
+        lookup: XuatLookupResult,
+        cand_idx: int,
+        lines: int,
+        is_locked: bool,
+        lock_badge: str = "",
+        show_scope: bool = False,
+        norm_key: str = "",
+        wrap_mode: str = "none",
+        group_key: Optional[str] = None,
+        extra_data: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Shared builder for Metadata (1x54d / multi-line Synopsis), Unique Actor (1x54d), and Dialogue (3x54d) rows."""
+        t = self.app.theme
+        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_editor = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        fg_muted = t["fg_muted"]
+        is_synopsis = bool(extra_data and extra_data.get("field") == "summary")
+
+        measure_font = self.app._get_dialogue_measure_font()
+        safe_w = self.app._get_54d_reference_safe_w()
+        line_h = max(14, int(measure_font.metrics("linespace")))
+        box_px_w = safe_w + 10
+        box_px_h = line_h * lines + 8
+
+        row_bg = t["bg_dark"] if is_locked else t["bg_panel"]
+        card = tk.Frame(
+            self.rows_frame,
+            bg=row_bg,
+            bd=1,
+            relief="solid",
+            highlightbackground=t["border"],
+            highlightthickness=1,
+            padx=8,
+            pady=6,
+        )
+        card.pack(fill="x", padx=6, pady=4)
+
+        hdr = tk.Frame(card, bg=row_bg)
+        hdr.pack(fill="x", pady=(0, 4))
+
+        tk.Label(
+            hdr,
+            text=header_text,
+            font=("Segoe UI", 9, "bold"),
+            bg=row_bg,
+            fg=fg_muted if is_locked else t["misora_pink"],
+        ).pack(side="left")
+
+        if lock_badge:
+            tk.Label(
+                hdr,
+                text=lock_badge,
+                font=("Segoe UI", 8, "bold"),
+                bg=row_bg,
+                fg=fg_muted,
+            ).pack(side="left", padx=(8, 4))
+
+        var_skip = tk.BooleanVar(master=self, value=is_locked)
+        cb_skip = tk.Checkbutton(
+            hdr,
+            text="Skip",
+            variable=var_skip,
+            state="disabled" if is_locked else "normal",
+            bg=row_bg,
+            fg=fg_muted if is_locked else fg_panel,
+            disabledforeground=fg_muted,
+            selectcolor=t["bg_dark"],
+            activebackground=row_bg,
+            activeforeground=fg_panel,
+        )
+        cb_skip.pack(side="right")
+        create_tooltip(cb_skip, "Skip Row — Keep current story text instead of importing this row's XUAT value")
+
+        prov_text = lookup.candidates[cand_idx].provenance if lookup.candidates else "No XUAT match"
+        lbl_provenance = tk.Label(
+            hdr,
+            text=prov_text,
+            font=("Consolas", 8),
+            bg=row_bg,
+            fg=fg_muted,
+        )
+        lbl_provenance.pack(side="right", padx=(6, 8))
+
+        lbl_dup_counter = tk.Label(hdr, text="", font=("Segoe UI", 8, "bold"), bg=row_bg, fg=t["accent_blue"])
+        var_scope = tk.StringVar(master=self, value="This Box")
+        r_idx = len(row_list)
+        scope_cmb: Optional[ttk.Combobox] = None
+        btn_prev: Optional[ttk.Button] = None
+        btn_next: Optional[ttk.Button] = None
+
+        if len(lookup.candidates) > 1:
+            if show_scope:
+                scope_cmb = ttk.Combobox(
+                    hdr,
+                    textvariable=var_scope,
+                    values=("This Box", "This Story", "Global"),
+                    state="readonly",
+                    width=10,
+                )
+                scope_cmb.pack(side="right", padx=(4, 4))
+                scope_cmb.bind(
+                    "<<ComboboxSelected>>",
+                    lambda _e, idx_ref=r_idx: self._apply_conflict_scope(idx_ref),
+                )
+                create_tooltip(scope_cmb, "Duplicate Resolution Scope — Apply chosen candidate to This Box, This Story, or Global")
+            btn_next = ttk.Button(
+                hdr,
+                text="▶",
+                width=2,
+                style="Small.TButton",
+                command=lambda rl=row_list, idx_ref=r_idx, sc=show_scope: self._step_section_candidate(rl, idx_ref, 1, apply_scope=sc),
+            )
+            btn_next.pack(side="right", padx=(1, 2))
+            create_tooltip(btn_next, "Next Candidate — Cycle to the next matching XUAT translation")
+            lbl_dup_counter.config(text=f"{cand_idx + 1}/{len(lookup.candidates)}")
+            lbl_dup_counter.pack(side="right", padx=2)
+            btn_prev = ttk.Button(
+                hdr,
+                text="◀",
+                width=2,
+                style="Small.TButton",
+                command=lambda rl=row_list, idx_ref=r_idx, sc=show_scope: self._step_section_candidate(rl, idx_ref, -1, apply_scope=sc),
+            )
+            btn_prev.pack(side="right", padx=(2, 1))
+            create_tooltip(btn_prev, "Previous Candidate — Cycle to the previous matching XUAT translation")
+
+        pair_frame = tk.Frame(card, bg=row_bg)
+        pair_frame.pack(fill="x")
+
+        left_col = tk.Frame(pair_frame, bg=row_bg)
+        left_col.pack(side="left", padx=(0, 8))
+        left_hdr = tk.Frame(left_col, bg=row_bg)
+        left_hdr.pack(fill="x")
+        tk.Label(left_hdr, text=left_label, font=("Segoe UI", 8), bg=row_bg, fg=fg_muted).pack(side="left")
+        left_m = self.app._measure_dialogue_metrics(left_text)
+        left_ov_badge = (
+            ""
+            if is_synopsis
+            else (("▼" if (lines >= 3 and left_m["has_line_overflow"]) else "") + (
+                "▶" if left_m["has_width_overflow"] else ""
+            ))
+        )
+        lbl_left_overflow = tk.Label(
+            left_hdr, text=left_ov_badge, font=("Segoe UI", 8, "bold"), bg=row_bg, fg=t["accent_yellow"]
+        )
+        lbl_left_overflow.pack(side="right")
+
+        left_wrap = tk.Frame(left_col, width=box_px_w, height=box_px_h, bg=t["bg_editor"], bd=1, relief="solid")
+        left_wrap.pack_propagate(False)
+        left_wrap.pack()
+
+        txt_left = tk.Text(
+            left_wrap,
+            font=measure_font,
+            height=lines,
+            width=50,
+            wrap=wrap_mode,
+            bg=t["bg_dark"] if is_locked else t["bg_editor"],
+            fg=fg_muted if is_locked else fg_editor,
+            bd=0,
+            highlightthickness=0,
+            padx=3,
+            pady=2,
+        )
+        txt_left.insert("1.0", left_text)
+        txt_left.config(state="disabled")
+        txt_left.pack(fill="both", expand=True)
+
+        right_col = tk.Frame(pair_frame, bg=row_bg)
+        right_col.pack(side="left")
+        right_hdr = tk.Frame(right_col, bg=row_bg)
+        right_hdr.pack(fill="x")
+        tk.Label(right_hdr, text=right_label, font=("Segoe UI", 8), bg=row_bg, fg=fg_muted).pack(side="left")
+
+        right_text = lookup.candidates[cand_idx].value if lookup.candidates else ""
+        right_m = self.app._measure_dialogue_metrics(right_text)
+        right_ov_badge = (
+            ""
+            if is_synopsis
+            else (("▼" if (lines >= 3 and right_m["has_line_overflow"]) else "") + (
+                "▶" if right_m["has_width_overflow"] else ""
+            ))
+        )
+        lbl_right_overflow = tk.Label(
+            right_hdr, text=right_ov_badge, font=("Segoe UI", 8, "bold"), bg=row_bg, fg=t["accent_yellow"]
+        )
+        lbl_right_overflow.pack(side="right")
+
+        right_wrap = tk.Frame(right_col, width=box_px_w, height=box_px_h, bg=t["bg_editor"], bd=1, relief="solid")
+        right_wrap.pack_propagate(False)
+        right_wrap.pack()
+
+        txt_right = tk.Text(
+            right_wrap,
+            font=measure_font,
+            height=lines,
+            width=50,
+            wrap=wrap_mode,
+            bg=t["bg_dark"] if is_locked else t["bg_editor"],
+            fg=fg_muted if is_locked else fg_editor,
+            bd=0,
+            highlightthickness=0,
+            padx=3,
+            pady=2,
+        )
+        txt_right.insert("1.0", right_text)
+        txt_right.config(state="disabled")
+        txt_right.pack(fill="both", expand=True)
+
+        self._bind_paired_box_events(
+            txt_left,
+            is_synopsis or (lines >= 3 and left_m["has_line_overflow"]),
+            False if is_synopsis else left_m["has_width_overflow"],
+        )
+        self._bind_paired_box_events(
+            txt_right,
+            is_synopsis or (lines >= 3 and right_m["has_line_overflow"]),
+            False if is_synopsis else right_m["has_width_overflow"],
+        )
+        # Propagate MouseWheel across all non-Text descendants (tk.Text skipped intentionally)
+        self._bind_mousewheel_recursive(card)
+
+        if group_key:
+            def _on_skip_changed(*_args, gk: str = group_key) -> None:
+                if not self._bulk_updating_group:
+                    self._update_group_header_state(gk)
+
+            var_skip.trace_add("write", _on_skip_changed)
+
+        row_dict: Dict[str, Any] = {
+            "norm_key": norm_key,
+            "group_key": group_key,
+            "status": lookup.status,
+            "candidates": lookup.candidates,
+            "cand_idx": cand_idx,
+            "is_locked": is_locked,
+            "var_skip": var_skip,
+            "cb_skip": cb_skip,
+            "var_scope": var_scope,
+            "scope_cmb": scope_cmb,
+            "btn_prev": btn_prev,
+            "btn_next": btn_next,
+            "lines": lines,
+            "frame": card,
+            "left_wrap": left_wrap,
+            "right_wrap": right_wrap,
+            "txt_left": txt_left,
+            "txt_right": txt_right,
+            "lbl_left_overflow": lbl_left_overflow,
+            "lbl_right_overflow": lbl_right_overflow,
+            "lbl_provenance": lbl_provenance,
+            "lbl_dup_counter": lbl_dup_counter,
+        }
+        if extra_data:
+            row_dict.update(extra_data)
+        row_list.append(row_dict)
+        return row_dict
+
+    def _populate_rows(self) -> None:
+        for child in self.rows_frame.winfo_children():
+            child.destroy()
+        self._rows.clear()
+        self._metadata_rows.clear()
+        self._actor_rows.clear()
+        self._group_select_buttons.clear()
+        self._group_select_states.clear()
+        self._lbl_empty_state = None
+        self._focused_box_widget = None
+
+        doc = self.app.current_doc
+        t = self.app.theme
+        if not doc or not doc.boxes:
+            fg_muted = t.get("fg_muted", "#aaaaaa")
+            lbl_empty = tk.Label(
+                self.rows_frame,
+                text="No dialogue boxes found in the active document.",
+                font=("Segoe UI", 10),
+                bg=t["bg_dark"],
+                fg=fg_muted,
+                pady=24,
+            )
+            lbl_empty.pack(fill="x", padx=12, pady=12)
+            lbl_empty.bind("<MouseWheel>", self._on_outer_mousewheel)
+            self._lbl_empty_state = lbl_empty
+            self._on_rows_configure()
+            return
+
+        self._capture_doc_identity(doc)
+
+        orig_map = getattr(self.app, "_original_jp_by_uid", {})
+        stats = analyze_story_matches(doc, orig_map, self.xuat_index)
+        self.lbl_summary.config(
+            text=(
+                f"Dialogue: {stats['dialogue_matched']}/{stats['dialogue_total']} matched "
+                f"({stats['dialogue_duplicates']} duplicates, {stats['dialogue_missing']} missing)  |  "
+                f"Speakers: {stats['speaker_matched']}/{stats['speaker_total']} matched "
+                f"({stats['speaker_missing']} missing)  |  "
+                f"Scanned: {getattr(self.xuat_index, 'files_scanned', len(self.xuat_index.files_indexed))}  |  "
+                f"Indexed: {len(self.xuat_index.files_indexed)}"
+                + (f"  |  Skipped: {len(self.xuat_index.skipped_files)}" if getattr(self.xuat_index, "skipped_files", None) else "")
+                + f"  |  Entries: {getattr(self.xuat_index, 'entries_read', self.xuat_index.entry_count)} "
+                f"(Unique: {getattr(self.xuat_index, 'unique_keys', len(self.xuat_index._norm_stripped_map))}, "
+                f"Dup: {getattr(self.xuat_index, 'duplicate_entries', 0)})"
+            )
+        )
+
+        chip_counts = {
+            "all": stats["dialogue_total"],
+            "duplicates": stats["dialogue_duplicates"],
+            "missing": stats["dialogue_missing"],
+            "matched": stats["dialogue_matched"],
+        }
+        chip_names = {"all": "All", "duplicates": "Duplicates", "missing": "Missing", "matched": "Matched"}
+        for k, btn in self._filter_buttons.items():
+            btn.config(text=f"{chip_names[k]} ({chip_counts[k]})")
+
+        # Section 1: Metadata (Title & Subtitle 1x54d + Multi-line Synopsis using 4-tuple lookup; Q-08)
+        meta = doc.get_metadata() if callable(getattr(doc, "get_metadata", None)) else {}
+        orig_meta_map = getattr(self.app, "_original_metadata_by_path", {})
+        norm_fp = self._norm_file_str(self.app.current_file_path)
+        orig_meta = orig_meta_map.get(norm_fp, {})
+        meta_fields: List[Tuple[str, str, str, str]] = []
+        if meta.get("title"):
+            meta_fields.append(("title", "Title (Box 0 Metadata)", meta["title"], meta["title"]))
+        if meta.get("subtitle"):
+            meta_fields.append(("subtitle", "Subtitle / Outline (Box 0 Metadata)", meta["subtitle"], meta["subtitle"]))
+        current_summary = meta.get("summary", "") or ""
+        original_jp_summary = orig_meta.get("summary", "") or ""
+        synopsis_key = original_jp_summary or current_summary
+        if synopsis_key:
+            meta_fields.append(("summary", "Synopsis (Box 0 Metadata)", current_summary, synopsis_key))
+        if meta_fields:
+            self._make_tristate_group_header(
+                "Story Metadata (Title, Subtitle: 1-line × 54d; Synopsis: multi-line)",
+                "metadata",
+                t,
+            )
+            for m_field, m_label, m_display, m_lookup_key in meta_fields:
+                m_lookup = self.xuat_index.lookup_candidates(m_lookup_key)
+                is_syn = (m_field == "summary")
+                self._create_paired_box_row(
+                    row_list=self._metadata_rows,
+                    header_text=m_label,
+                    left_label="Current Metadata",
+                    right_label="XUAT Match",
+                    left_text=m_display,
+                    lookup=m_lookup,
+                    cand_idx=0,
+                    lines=5 if is_syn else 1,
+                    is_locked=False,
+                    norm_key=normalize_xuat_key(m_lookup_key, strip_ngui=True),
+                    wrap_mode="word" if is_syn else "none",
+                    group_key="metadata",
+                    extra_data={"field": m_field, "orig_value": m_display},
+                )
+            self._update_group_header_state("metadata")
+
+        # Section 2: Unique Actors / Speakers (1-line x 54d)
+        speaker_boxes: Dict[str, List[int]] = {}
+        for b_idx, box in enumerate(doc.boxes):
+            if box.speaker:
+                speaker_boxes.setdefault(box.speaker, []).append(b_idx)
+        if speaker_boxes:
+            self._make_tristate_group_header(
+                "Unique Actors / Speakers (1-line × 54d — Locked boxes skipped automatically)",
+                "actors",
+                t,
+            )
+            for sp_name, b_indices in speaker_boxes.items():
+                sp_lookup = self.xuat_index.lookup_candidates(sp_name)
+                locked_indices = [i for i in b_indices if self.app.is_box_locked(i)]
+                unlocked_indices = [i for i in b_indices if not self.app.is_box_locked(i)]
+                all_locked = len(unlocked_indices) == 0
+                lock_badge = ""
+                if all_locked:
+                    lock_badge = f"🔒 All {len(b_indices)} box(es) locked"
+                elif locked_indices:
+                    lock_badge = f"🔒 {len(locked_indices)}/{len(b_indices)} locked (will skip)"
+                self._create_paired_box_row(
+                    row_list=self._actor_rows,
+                    header_text=f"Actor: {sp_name} ({len(b_indices)} box{'es' if len(b_indices) != 1 else ''})",
+                    left_label="Story Speaker",
+                    right_label="XUAT Actor Match",
+                    left_text=sp_name,
+                    lookup=sp_lookup,
+                    cand_idx=0,
+                    lines=1,
+                    is_locked=all_locked,
+                    lock_badge=lock_badge,
+                    norm_key=normalize_xuat_key(sp_name, strip_ngui=True),
+                    group_key="actors",
+                    extra_data={
+                        "orig_speaker": sp_name,
+                        "box_indices": tuple(b_indices),
+                        "unlocked_indices": tuple(unlocked_indices),
+                        "locked_indices": tuple(locked_indices),
+                    },
+                )
+            self._update_group_header_state("actors")
+
+        # Section 3: Ordinary Dialogue (3-line x 54d; Box 0 excluded)
+        self._make_tristate_group_header("Dialogue Boxes (3-line × 54d)", "dialogue", t)
+        global_overrides = getattr(self.app, "_xuat_global_choice_overrides", {})
+
+        for idx, box in enumerate(doc.boxes):
+            b_uid = _get_box_uid(box)
+            jp_key = self._get_immutable_jp_key(idx, box)
+            norm_k = normalize_xuat_key(jp_key, strip_ngui=True)
+            lookup = self.xuat_index.lookup_candidates(jp_key)
+            is_locked = self.app.is_box_locked(idx)
+
+            cand_idx = 0
+            if lookup.candidates and norm_k in global_overrides:
+                pref_val = global_overrides[norm_k]
+                for ci, cand in enumerate(lookup.candidates):
+                    if cand.value == pref_val:
+                        cand_idx = ci
+                        break
+
+            spk_label = box.speaker if box.speaker else "(Narration)"
+            self._create_paired_box_row(
+                row_list=self._rows,
+                header_text=f"Box #{idx + 1:03d} — {spk_label}",
+                left_label="Story (JP / Current)",
+                right_label="XUAT Match",
+                left_text=jp_key,
+                lookup=lookup,
+                cand_idx=cand_idx,
+                lines=3,
+                is_locked=is_locked,
+                lock_badge="🔒 Locked (Auto-Skip)" if is_locked else "",
+                show_scope=True,
+                norm_key=norm_k,
+                group_key="dialogue",
+                extra_data={"box_idx": idx, "box_uid": b_uid},
+            )
+        self._update_group_header_state("dialogue")
+
+        # Filter zero-match placeholder label (bound explicitly to _on_outer_mousewheel)
+        self._lbl_empty_state = tk.Label(
+            self.rows_frame,
+            text="No dialogue rows match the selected filter.",
+            font=("Segoe UI", 9, "italic"),
+            bg=t["bg_dark"],
+            fg=t.get("fg_muted", "#aaaaaa"),
+            pady=12,
+        )
+        self._lbl_empty_state.bind("<MouseWheel>", self._on_outer_mousewheel)
+
+        self._set_filter(self._active_filter)
+
+    def _bind_paired_box_events(self, txt: tk.Text, has_v: bool, has_h: bool) -> None:
+        """Focus-gated inner vertical wheel & horizontal Shift+Wheel/drag; outer scroll otherwise."""
+        def _on_press(event: tk.Event) -> None:
+            self._focused_box_widget = txt
+            try:
+                txt.focus_set()
+                if has_h:
+                    txt.scan_mark(event.x, event.y)
+            except Exception:
+                pass
+
+        def _on_drag(event: tk.Event) -> None:
+            if self._focused_box_widget is txt and has_h:
+                try:
+                    txt.scan_dragto(event.x, event.y, gain=1)
+                except Exception:
+                    pass
+
+        def _on_focus_out(_event: tk.Event) -> None:
+            if self._focused_box_widget is txt:
+                self._focused_box_widget = None
+
+        def _on_wheel(event: tk.Event) -> str:
+            if self._focused_box_widget is txt and has_v and getattr(event, "delta", 0):
+                try:
+                    txt.yview_scroll(int(-1 * (event.delta / 120)), "units")
+                except Exception:
+                    pass
+                return "break"
+            return self._on_outer_mousewheel(event)
+
+        def _on_shift_wheel(event: tk.Event) -> str:
+            if self._focused_box_widget is txt and has_h and getattr(event, "delta", 0):
+                try:
+                    txt.xview_scroll(int(-1 * (event.delta / 120)), "units")
+                except Exception:
+                    pass
+                return "break"
+            return self._on_outer_mousewheel(event)
+
+        txt.bind("<ButtonPress-1>", _on_press)
+        txt.bind("<B1-Motion>", _on_drag)
+        txt.bind("<FocusOut>", _on_focus_out)
+        txt.bind("<MouseWheel>", _on_wheel)
+        txt.bind("<Shift-MouseWheel>", _on_shift_wheel)
+
+    def _step_candidate(self, row_idx: int, delta: int) -> None:
+        """Backward-compatible dialogue row candidate stepper."""
+        self._step_section_candidate(self._rows, row_idx, delta, apply_scope=True)
+
+    def _step_section_candidate(
+        self,
+        row_list: List[Dict[str, Any]],
+        row_idx: int,
+        delta: int,
+        apply_scope: bool = False,
+    ) -> None:
+        if not (0 <= row_idx < len(row_list)):
+            return
+        row = row_list[row_idx]
+        cands = row["candidates"]
+        if len(cands) <= 1:
+            return
+        new_ci = (row["cand_idx"] + delta) % len(cands)
+        self._select_section_candidate(row_list, row_idx, new_ci)
+        if apply_scope and row_list is self._rows:
+            self._apply_conflict_scope(row_idx)
+
+    def _select_candidate(self, row_idx: int, cand_idx: int) -> None:
+        self._select_section_candidate(self._rows, row_idx, cand_idx)
+
+    def _select_section_candidate(
+        self,
+        row_list: List[Dict[str, Any]],
+        row_idx: int,
+        cand_idx: int,
+    ) -> None:
+        row = row_list[row_idx]
+        cands = row["candidates"]
+        if not (0 <= cand_idx < len(cands)):
+            return
+        row["cand_idx"] = cand_idx
+        chosen = cands[cand_idx]
+        txt_r = row["txt_right"]
+        if txt_r.winfo_exists():
+            txt_r.config(state="normal")
+            txt_r.delete("1.0", tk.END)
+            txt_r.insert("1.0", chosen.value)
+            txt_r.config(state="disabled")
+        rm = self.app._measure_dialogue_metrics(chosen.value)
+        lines = int(row.get("lines", 3))
+        if row.get("field") == "summary":
+            ov_badge = ""
+        else:
+            ov_badge = ("▼" if (lines >= 3 and rm["has_line_overflow"]) else "") + (
+                "▶" if rm["has_width_overflow"] else ""
+            )
+        row["lbl_right_overflow"].config(text=ov_badge)
+        row["lbl_provenance"].config(text=chosen.provenance)
+        row["lbl_dup_counter"].config(text=f"{cand_idx + 1}/{len(cands)}")
+
+    def _apply_conflict_scope(self, row_idx: int) -> None:
+        """Apply 3-tier duplicate conflict scope (This Box / This Story / Global in-memory opt-in)."""
+        row = self._rows[row_idx]
+        cands = row["candidates"]
+        if not cands:
+            return
+        chosen = cands[row["cand_idx"]]
+        scope = row["var_scope"].get()
+        norm_k = row["norm_key"]
+        if scope in ("This Story", "Global"):
+            for other_idx, other in enumerate(self._rows):
+                if other_idx == row_idx or other["norm_key"] != norm_k:
+                    continue
+                for ci, c in enumerate(other["candidates"]):
+                    if c.value == chosen.value:
+                        self._select_section_candidate(self._rows, other_idx, ci)
+                        break
+        if scope == "Global" and norm_k:
+            if not hasattr(self.app, "_xuat_global_choice_overrides"):
+                self.app._xuat_global_choice_overrides = {}
+            self.app._xuat_global_choice_overrides[norm_k] = chosen.value
+
+    def _set_filter(self, filter_key: str) -> None:
+        self._active_filter = filter_key
+        for k, btn in self._filter_buttons.items():
+            btn.configure(style="Pink.TButton" if k == filter_key else "TButton")
+        visible_count = 0
+        for row in self._rows:
+            st = row["status"]
+            show = (
+                filter_key == "all"
+                or (filter_key == "duplicates" and st == "duplicate")
+                or (filter_key == "missing" and st == "missing")
+                or (filter_key == "matched" and st in ("matched", "duplicate"))
+            )
+            if show:
+                visible_count += 1
+                if not row["frame"].winfo_manager():
+                    row["frame"].pack(fill="x", padx=6, pady=4)
+            else:
+                if row["frame"].winfo_manager():
+                    row["frame"].pack_forget()
+        lbl_emp = getattr(self, "_lbl_empty_state", None)
+        if lbl_emp is not None and lbl_emp.winfo_exists():
+            if self._rows and visible_count == 0:
+                if not lbl_emp.winfo_manager():
+                    lbl_emp.pack(fill="x", padx=12, pady=8)
+            else:
+                if lbl_emp.winfo_manager():
+                    lbl_emp.pack_forget()
+        self._on_rows_configure()
+
+    @staticmethod
+    def _format_box_list(nums: List[int]) -> str:
+        if not nums:
+            return "None"
+        return ", ".join(f"Box #{n}" for n in nums)
 

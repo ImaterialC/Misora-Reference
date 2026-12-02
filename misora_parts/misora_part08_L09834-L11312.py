@@ -1,5 +1,278 @@
-# misora.py PART 08/19 | ORIG L9960-L11440/26021 | SHA:0024fa1c3c60
-# SYMS: L9960:MisoraApp._update_empty_state_visibility, L9985:MisoraApp._update_views, L10176:MisoraApp._update_raw_view, L10214:MisoraApp._sync_raw_edit_buttons, L10238:MisoraApp._exit_raw_edit_mode, L10248:MisoraApp.on_enter_raw_edit_mode, L10264:MisoraApp.on_cancel_raw_edit_mode, L10270:MisoraApp._parse_and_validate_raw_v2, L10350:MisoraApp._remap_locks_and_jp_keys, L10519:MisoraApp.on_apply_raw_commands, L10627:MisoraApp._flush_continuous_card_edits, L10695:MisoraApp._on_card_text_edited, L10772:MisoraApp._on_card_focus_in, L10785:MisoraApp._clear_card_registry, L10830:MisoraApp._highlight_active_card_header, L10852:MisoraApp._sync_header_controls_for_card, L10889:MisoraApp._copy_single_card_dialogue, L10897:MisoraApp._card_shortcut_wrap, L10909:MisoraApp._highlight_ngui_tags_for_widget, L10923:MisoraApp.on_copy_script, L10938:MisoraApp._on_cont_mousewheel, L10946:MisoraApp._resize_cont_canvas, L10955:MisoraApp._on_toggle_select_box_mode, L10972:MisoraApp._update_select_all_boxes_ui, L10998:MisoraApp._on_select_all_boxes, L11011:MisoraApp._on_deselect_all_boxes, L11022:MisoraApp._update_dialogue_select_box_ui, L11041:MisoraApp._on_dialogue_box_sel_toggle, L11051:MisoraApp._reset_speaker_pin, L11063:MisoraApp._on_toggle_pin_speaker, L11085:MisoraApp.on_select_whole_story, L11106:MisoraApp.on_text_cut, L11120:MisoraApp.on_text_copy, L11130:MisoraApp.on_text_paste, L11143:MisoraApp._push_undo, L11151:MisoraApp._mark_document_dirty, L11165:MisoraApp._build_window_title, L11193:MisoraApp._dirty_state_changed, L11217:MisoraApp._record_saved_checkpoint, L11241:MisoraApp._evaluate_checkpoints_for_op, L11338:MisoraApp._sync_clean_view_to_current_box, L11381:MisoraApp._sync_modified_uids_from_indices, L11393:MisoraApp.on_box_new
+# misora.py PART 08/19 | ORIG L9834-L11312/26392 | SHA:a00dc33fc7cd
+# SYMS: L9834:MisoraApp.open_file, L10107:MisoraApp._update_empty_state_visibility, L10132:MisoraApp._update_views, L10323:MisoraApp._update_raw_view, L10361:MisoraApp._sync_raw_edit_buttons, L10385:MisoraApp._exit_raw_edit_mode, L10395:MisoraApp.on_enter_raw_edit_mode, L10411:MisoraApp.on_cancel_raw_edit_mode, L10417:MisoraApp._parse_and_validate_raw_v2, L10497:MisoraApp._remap_locks_and_jp_keys, L10666:MisoraApp.on_apply_raw_commands, L10774:MisoraApp._flush_continuous_card_edits, L10842:MisoraApp._on_card_text_edited, L10919:MisoraApp._on_card_focus_in, L10932:MisoraApp._clear_card_registry, L10978:MisoraApp._highlight_active_card_header, L11000:MisoraApp._sync_header_controls_for_card, L11037:MisoraApp._copy_single_card_dialogue, L11045:MisoraApp._card_shortcut_wrap, L11057:MisoraApp._highlight_ngui_tags_for_widget, L11071:MisoraApp.on_copy_script, L11086:MisoraApp._on_cont_mousewheel, L11094:MisoraApp._resize_cont_canvas, L11103:MisoraApp._on_toggle_select_box_mode, L11120:MisoraApp._update_select_all_boxes_ui, L11146:MisoraApp._on_select_all_boxes, L11159:MisoraApp._on_deselect_all_boxes, L11170:MisoraApp._update_dialogue_select_box_ui, L11189:MisoraApp._on_dialogue_box_sel_toggle, L11199:MisoraApp._reset_speaker_pin, L11211:MisoraApp._on_toggle_pin_speaker, L11233:MisoraApp.on_select_whole_story, L11254:MisoraApp.on_text_cut, L11268:MisoraApp.on_text_copy, L11278:MisoraApp.on_text_paste, L11291:MisoraApp._push_undo, L11299:MisoraApp._mark_document_dirty
+
+    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
+        """Open and display a .unity3d bundle or plain-text script file."""
+        file_path = Path(file_path).resolve()
+        if not file_path.is_file():
+            self.logger.error("File I/O", f"Cannot find file: {file_path}")
+            messagebox.showerror("File Error", f"Cannot find file: {file_path}")
+            return False
+
+        staged = None
+        ext = file_path.suffix.lower()
+
+        # Cache-hit switches do not need a disk load, but still flush the old
+        # editor context after staging/target resolution succeeds.
+        cache_k = (
+            self._find_open_doc_key(file_path)
+            if hasattr(self, "_find_open_doc_key")
+            else (file_path if file_path in self.open_documents else None)
+        )
+        if not reload_from_disk and cache_k is not None and cache_k in self.open_documents:
+            entry = self.open_documents[cache_k]
+            staged = {
+                "kind": "cache",
+                "entry": entry,
+                "doc": entry.get("doc"),
+                "env": entry.get("env"),
+                "obj": entry.get("obj"),
+                "is_bundle": entry.get("is_bundle", False),
+                "dirty": entry.get("dirty", False),
+                "plain_text": entry.get("plain_text", ""),
+                "status": f"Switched to {file_path.name}",
+            }
+        elif ext in (".unity3d", ".asset"):
+            try:
+                doc, env, obj, asset_name = load_bundle_story(file_path)
+                fp = self._extract_or_compute_bundle_fingerprint(doc, file_path)
+                staged = {
+                    "kind": "bundle",
+                    "doc": doc,
+                    "env": env,
+                    "obj": obj,
+                    "asset_name": asset_name,
+                    "is_bundle": True,
+                    "dirty": False,
+                    "plain_text": "",
+                    "status": (
+                        f"Loaded Bundle: {file_path.name} ({asset_name}) | "
+                        f"Size: {file_path.stat().st_size / 1024:.1f} KB | "
+                        f"{len(doc.boxes)} dialogue boxes"
+                    ),
+                    "cache": {
+                        "doc": doc,
+                        "env": env,
+                        "obj": obj,
+                        "is_bundle": True,
+                        "dirty": False,
+                        "plain_text": "",
+                        "boxes_count": len(doc.boxes),
+                        "source_fingerprint": fp,
+                    },
+                }
+            except Exception as e:
+                self.logger.exception(f"Failed to open bundle '{file_path.name}':", e)
+                messagebox.showerror("Bundle Load Error", f"Failed to open '{file_path.name}':\n{e}")
+                return False
+        else:
+            try:
+                decoded = read_text_file_strictly(file_path)
+                content = decoded.text
+                if content.startswith("#!priconne-story"):
+                    doc = StoryDocument.from_v2_text(content)
+                    staged = {
+                        "kind": "v2",
+                        "doc": doc,
+                        "env": None,
+                        "obj": None,
+                        "is_bundle": False,
+                        "dirty": False,
+                        "plain_text": "",
+                        "status": f"Loaded Script: {file_path.name} | {len(doc.boxes)} dialogue boxes",
+                        "cache": {
+                            "doc": doc,
+                            "env": None,
+                            "obj": None,
+                            "is_bundle": False,
+                            "dirty": False,
+                            "plain_text": "",
+                            "boxes_count": len(doc.boxes),
+                            "encoding": decoded.encoding,
+                            "has_bom": decoded.has_bom,
+                            "newline": decoded.newline,
+                        },
+                    }
+                else:
+                    staged = {
+                        "kind": "text",
+                        "doc": None,
+                        "env": None,
+                        "obj": None,
+                        "is_bundle": False,
+                        "dirty": False,
+                        "plain_text": content,
+                        "status": f"Opened Text File: {file_path.name}",
+                        "cache": {
+                            "doc": None,
+                            "env": None,
+                            "obj": None,
+                            "is_bundle": False,
+                            "dirty": False,
+                            "plain_text": content,
+                            "boxes_count": 0,
+                            "encoding": decoded.encoding,
+                            "has_bom": decoded.has_bom,
+                            "newline": decoded.newline,
+                        },
+                    }
+            except Exception as e:
+                self.logger.exception(f"Failed to read '{file_path.name}':", e)
+                messagebox.showerror("File Load Error", f"Failed to read '{file_path.name}':\n{e}")
+                return False
+
+        # Flush the previous context only after the target is ready. Resolve
+        # the actual editor widget explicitly; focus must not decide this switch.
+        if not self._flush_active_widget():
+            return False
+
+        self._save_active_document_state()
+        self._exit_raw_edit_mode(refresh=False)
+        if hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
+
+        doc = staged["doc"]
+        is_bundle = staged["is_bundle"]
+        plain_text = staged["plain_text"]
+
+        self.current_file_path = file_path
+        if hasattr(self, "_reset_speaker_pin"):
+            self._reset_speaker_pin(notify=False)
+        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
+            self.undo_journal.set_active_file(str(file_path))
+        self.current_doc = doc
+        self.current_unity_env = staged["env"]
+        self.current_text_obj = staged["obj"]
+        self.is_bundle_file = is_bundle
+        self._plain_text_content = plain_text
+        self._as_highlighted_idx = None
+
+        if staged["kind"] == "cache":
+            entry = staged["entry"]
+            self.is_dirty = bool(entry.get("dirty", False))
+            self.current_box_idx = int(entry.get("current_box_idx", 0))
+            self.is_box0_active = bool(entry.get("is_box0_active", False))
+            self._locked_box_uids = set(entry.get("locked_box_uids", set()))
+            self._modified_box_uids = set(entry.get("modified_box_uids", set()))
+            self._original_jp_by_uid = dict(entry.get("original_jp_by_uid", {}))
+            meta_key = self._norm_meta_path_key(file_path)
+            if meta_key and meta_key not in self._original_metadata_by_path:
+                orig_m = entry.get("original_metadata")
+                if isinstance(orig_m, dict):
+                    self._original_metadata_by_path[meta_key] = dict(orig_m)
+        else:
+            self.current_box_idx = 0
+            self.is_box0_active = False
+            self.is_dirty = staged["dirty"]
+            self._locked_box_uids = set()
+            self._modified_box_uids = set()
+            self._original_jp_by_uid = (
+                {_get_box_uid(b): b.clean_text for b in doc.boxes if _get_box_uid(b) is not None}
+                if doc is not None and doc.boxes
+                else {}
+            )
+            staged_cache = staged.get("cache")
+            if staged_cache is not None:
+                staged_cache["current_box_idx"] = 0
+                staged_cache["is_box0_active"] = False
+                staged_cache["locked_box_uids"] = set()
+                staged_cache["modified_box_uids"] = set()
+                staged_cache["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+
+        if staged["kind"] != "cache":
+            # Dispose prior UnityPy environment and prune prior caches BEFORE registering new JP keys (MAP-028 / MAP-029)
+            prior_k = (
+                self._find_open_doc_key(file_path)
+                if hasattr(self, "_find_open_doc_key")
+                else (file_path if file_path in self.open_documents else None)
+            )
+            if reload_from_disk and prior_k is not None and prior_k in self.open_documents:
+                prior_entry = self.open_documents.pop(prior_k)
+                if isinstance(prior_entry, dict):
+                    prior_doc = prior_entry.get("doc")
+                    prior_jp_uids = (
+                        list(prior_entry.get("original_jp_by_uid", {}).keys())
+                        if isinstance(prior_entry.get("original_jp_by_uid"), dict)
+                        else ()
+                    )
+                    if hasattr(self, "_prune_document_caches"):
+                        self._prune_document_caches(prior_k, prior_doc, extra_uids=prior_jp_uids)
+                    if prior_entry.get("env"):
+                        dispose_unity_env(prior_entry["env"])
+                    prior_entry.clear()
+
+        if doc is not None and doc.boxes:
+            self.current_box_idx = max(0, min(self.current_box_idx, len(doc.boxes) - 1))
+            self._locked_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
+            self._modified_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
+            self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(doc.boxes)}
+            if staged["kind"] == "cache":
+                # Never backfill missing UIDs from b.clean_text on cache-hit tab switch (MAP-029)
+                if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    for b in doc.boxes:
+                        b_uid = _get_box_uid(b)
+                        if b_uid is not None and b_uid in self._original_jp_by_uid:
+                            jp_txt = self._original_jp_by_uid[b_uid]
+                            if jp_txt:
+                                self.sync_manager.register_jp_key(b_uid, jp_txt)
+            else:
+                for b in doc.boxes:
+                    b_uid = _get_box_uid(b)
+                    if b_uid is not None:
+                        if b_uid not in self._original_jp_by_uid:
+                            self._original_jp_by_uid[b_uid] = b.clean_text
+                        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                            self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
+        else:
+            self.current_box_idx = 0
+            self._locked_boxes = set()
+            self._modified_boxes = set()
+            self._original_box_texts = {}
+
+        if hasattr(self, "recent_files"):
+            if file_path in self.recent_files:
+                self.recent_files.remove(file_path)
+        else:
+            self.recent_files = []
+        self.recent_files.insert(0, file_path)
+        self.recent_files = self.recent_files[:15]
+        self.last_opened_dir = file_path.parent
+        self.title(self._build_window_title())
+
+        if staged["kind"] == "cache":
+            entry = staged["entry"]
+            self.is_dirty = bool(entry.get("dirty", False))
+        else:
+            self.open_documents[file_path] = staged["cache"]
+            # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
+            meta_key = self._norm_meta_path_key(file_path)
+            if meta_key and isinstance(staged.get("cache"), dict):
+                orig_m = (
+                    dict(doc.get_metadata() or {})
+                    if doc is not None and callable(getattr(doc, "get_metadata", None))
+                    else {}
+                )
+                staged["cache"]["original_metadata"] = dict(orig_m)
+                self._original_metadata_by_path[meta_key] = dict(orig_m)
+            # Record a fresh saved-state checkpoint for newly loaded documents
+            self._record_saved_checkpoint(file_path, staged.get("doc"), staged.get("plain_text", ""))
+
+        if refresh_ui:
+            self._update_views()
+            self._dirty_state_changed()
+            self._sync_edit_menu_states()
+            self.lbl_status.config(text=staged["status"])
+
+        if staged["kind"] == "bundle":
+            self.logger.info(
+                "File I/O",
+                f"Opened bundle '{file_path}' (asset={staged['asset_name']}, boxes={len(doc.boxes)})",
+            )
+        elif staged["kind"] == "v2":
+            self.logger.info("File I/O", f"Opened v2 script '{file_path}' (boxes={len(doc.boxes)})")
+        elif staged["kind"] == "text":
+            self.logger.info("File I/O", f"Opened plain text file '{file_path}' ({len(plain_text)} chars)")
+        return True
 
     def _update_empty_state_visibility(self) -> None:
         """Show centered empty-state frame when 0 documents are open; pack only active view when >=1."""
@@ -838,6 +1111,7 @@
         self._card_widgets.clear()
         if hasattr(self, "_as_visible_cards"):
             self._as_visible_cards.clear()
+        self._as_highlighted_idx = None
         if hasattr(self, "_as_slots"):
             self._as_slots.clear()
         if hasattr(self, "_as_slot_offsets"):
@@ -1205,280 +1479,4 @@
             self.open_documents[p]["dirty"] = True
         if self.current_file_path and Path(self.current_file_path).resolve() == p:
             self.is_dirty = True
-
-    def _build_window_title(self) -> str:
-        """Build dynamic window title with filename, dirty *, and sanitized <=65-char Box 0 metadata (Q-12)."""
-        base = "Misora: Story Editor"
-        if not self.current_file_path:
-            return base
-        dirty_marker = "*" if self.is_dirty else ""
-        file_name = self.current_file_path.name
-        title = f"{base} - {file_name}{dirty_marker}"
-        doc = getattr(self, "current_doc", None)
-        if doc and callable(getattr(doc, "get_metadata", None)):
-            try:
-                meta = doc.get_metadata() or {}
-            except Exception:
-                meta = {}
-            ep_title = " ".join(str(meta.get("title", "") or "").split())
-            ep_sub = " ".join(str(meta.get("subtitle", "") or "").split())
-            if ep_title or ep_sub:
-                if ep_title and ep_sub:
-                    meta_str = f"{ep_title} ({ep_sub})"
-                elif ep_title:
-                    meta_str = ep_title
-                else:
-                    meta_str = ep_sub
-                if len(meta_str) > 65:
-                    meta_str = meta_str[:64] + "…"
-                title += f" — {meta_str}"
-        return title
-
-    def _dirty_state_changed(self) -> None:
-        """Pure UI synchronization: title *, Opened Files dock, undo/redo menu states (S2).
-
-        Mirrors self.is_dirty from open_documents[path]["dirty"] when the active document is cached.
-        When the active path is NOT in open_documents (e.g., test_34 synthetic tmp path), PRESERVES
-        the current self.is_dirty value unchanged.
-        Calls _refresh_opened_files_list() exactly once.
-        NEVER derives dirty state from undo_journal.is_clean() — that was the cross-file clobber bug.
-        """
-        if self.current_file_path:
-            p = Path(self.current_file_path).resolve()
-            if p in self.open_documents:
-                # Mirror from authoritative per-document entry
-                self.is_dirty = bool(self.open_documents[p].get("dirty", False))
-            # If NOT in open_documents: preserve self.is_dirty unchanged (do not reset to False)
-
-        try:
-            self.title(self._build_window_title())
-        except Exception:
-            pass
-
-        self._refresh_opened_files_list()
-        self._sync_edit_menu_states()
-
-    def _record_saved_checkpoint(self, file_path: Optional[Union[str, Path]],
-                                  doc: Optional[Any], plain_text: str = "") -> None:
-        """Record saved-state fingerprint for a document (S2 / Rule 13).
-
-        Story docs: SHA-256 of doc.to_v2_text(). Plain-text: SHA-256 of plain_text.
-        Called at: open_file() fresh load, open_file() reload_from_disk=True, on_save() primary success.
-        Never mutates dirty flags; purely stores a comparison baseline.
-        """
-        if not file_path:
-            return
-        key = str(Path(file_path).resolve())
-        try:
-            if doc is not None:
-                content = doc.to_v2_text()
-            else:
-                content = plain_text
-            self._saved_state_checkpoints[key] = hashlib.sha256(
-                content.encode("utf-8", errors="replace")
-            ).hexdigest()
-        except Exception as exc:
-            self._saved_state_checkpoints.pop(key, None)
-            if getattr(self, "logger", None):
-                self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
-
-    def _evaluate_checkpoints_for_op(self, op: Any) -> None:
-        """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
-
-        For each path touched by the op:
-        - If a checkpoint exists and the live fingerprint matches → mark clean.
-        - If no checkpoint exists → leave dirty as set by _mark_document_dirty (never clear speculatively).
-        """
-        touched: set = set()
-        for delta in op.deltas:
-            fp = getattr(delta, "file_path", None)
-            if fp:
-                try:
-                    touched.add(Path(fp).resolve())
-                except Exception:
-                    pass
-            elif hasattr(delta, "per_file"):
-                for item in delta.per_file:
-                    try:
-                        fpath_str = item[0]
-                        touched.add(Path(fpath_str).resolve())
-                    except Exception:
-                        pass
-        if self.current_file_path:
-            try:
-                touched.add(Path(self.current_file_path).resolve())
-            except Exception:
-                pass
-
-        for p in touched:
-            key = str(p)
-            entry = self.open_documents.get(p)
-            if entry is None and hasattr(self, "_find_open_doc_key"):
-                open_k = self._find_open_doc_key(p)
-                if open_k is not None:
-                    entry = self.open_documents.get(open_k)
-                    key = str(open_k)
-            if entry is not None:
-                if entry.get("stale_disk_diverged", False):
-                    entry["dirty"] = True
-                    if self.current_file_path:
-                        try:
-                            if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
-                                self.is_dirty = True
-                        except Exception:
-                            pass
-                    continue
-                saved_fp = self._saved_state_checkpoints.get(key)
-                if not isinstance(saved_fp, str) or not saved_fp:
-                    # Baseline absent or invalidated (e.g. failed checkpoint snapshot):
-                    # consult undo_journal revision when file has recorded journal history.
-                    journal = getattr(self, "undo_journal", None)
-                    if journal is not None and hasattr(journal, "_lock"):
-                        try:
-                            with journal._lock:
-                                j_state = journal._get_state(p)
-                                has_history = bool(j_state.undo_stack or j_state.redo_stack or j_state.saved_revision != 0)
-                                is_clean = (j_state.revision == j_state.saved_revision)
-                            if has_history:
-                                entry["dirty"] = not is_clean
-                                if self.current_file_path:
-                                    try:
-                                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
-                                            self.is_dirty = not is_clean
-                                    except Exception:
-                                        pass
-                        except Exception as exc:
-                            if getattr(self, "logger", None):
-                                self.logger.warning("Checkpoint", f"Fallback dirty evaluation failed for '{key}': {exc}")
-                    continue
-                try:
-                    doc = entry.get("doc")
-                    if doc is not None:
-                        live_content = doc.to_v2_text()
-                    else:
-                        live_content = entry.get("plain_text", "")
-                    live_fp = hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
-                except Exception as exc:
-                    if getattr(self, "logger", None):
-                        self.logger.warning("Checkpoint", f"Failed computing live checkpoint for '{key}': {exc}")
-                    continue
-
-                is_clean = (live_fp == saved_fp)
-                entry["dirty"] = not is_clean
-                if self.current_file_path:
-                    try:
-                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
-                            self.is_dirty = not is_clean
-                    except Exception:
-                        pass
-            elif self.current_file_path:
-                try:
-                    if Path(self.current_file_path).resolve() == p and hasattr(self, "undo_journal"):
-                        is_clean = self.undo_journal.is_clean(p)
-                        self.is_dirty = not is_clean
-                except Exception:
-                    pass
-
-    def _sync_clean_view_to_current_box(self) -> None:
-        """
-        Synchronize Page View dialogue and header controls to current_box_idx
-        without tearing down the entire Continuous View canvas.
-        """
-        if not self.current_doc or not self.current_doc.boxes:
-            return
-        total = len(self.current_doc.boxes)
-        self.current_box_idx = max(0, min(self.current_box_idx, total - 1))
-        box = self.current_doc.boxes[self.current_box_idx]
-
-        if hasattr(self, "speaker_var"):
-            self.speaker_var.set(box.speaker)
-        self._speaker_ac_user_typed = False
-        if hasattr(self, "lbl_box_counter"):
-            self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total}")
-        if hasattr(self, "lbl_voice_cue"):
-            self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
-        if hasattr(self, "lbl_segs_badge"):
-            self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
-        self._update_dialogue_select_box_ui()
-
-        if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists() and not self.var_continuous_view.get():
-            self.txt_dialogue.config(state="normal")
-            self.txt_dialogue.delete("1.0", tk.END)
-            if self.var_preview_compiled.get():
-                self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", box.clean_text)
-                self.txt_dialogue.config(state="disabled")
-            else:
-                self.txt_dialogue.insert("1.0", box.clean_text)
-                self._highlight_ngui_tags()
-                self._highlight_dialogue_matches()
-            self._auto_resize_dialogue_box()
-        self._update_char_overflow_indicator()
-
-        if hasattr(self, "btn_prev"):
-            can_prev = (self.current_box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
-            self.btn_prev.config(state="normal" if can_prev else "disabled")
-        if hasattr(self, "btn_next"):
-            self.btn_next.config(state="normal" if self.current_box_idx < total - 1 else "disabled")
-
-        self._update_raw_view()
-
-    def _sync_modified_uids_from_indices(self) -> None:
-        """Lift valid _modified_boxes indices into _modified_box_uids before structural AST mutations."""
-        if not hasattr(self, "_modified_box_uids"):
-            self._modified_box_uids = set()
-        if not self.current_doc or not getattr(self.current_doc, "boxes", None):
-            return
-        for idx in getattr(self, "_modified_boxes", set()):
-            if 0 <= idx < len(self.current_doc.boxes):
-                b_uid = _get_box_uid(self.current_doc.boxes[idx])
-                if b_uid is not None:
-                    self._modified_box_uids.add(b_uid)
-
-    def on_box_new(self) -> None:
-        """Create and insert a new dialogue box after current box."""
-        if not self.current_doc:
-            self.show_toast("No story document loaded")
-            return
-        self._flush_quick_edit_session()
-        self._sync_modified_uids_from_indices()
-
-        if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
-            cur_sp = self._pinned_speaker_name
-        else:
-            cur_sp = ""
-        ins_idx = self.current_box_idx + 1 if self.current_doc.boxes else 0
-        new_snap = BoxSnapshot(
-            speaker=cur_sp,
-            voice_cue="",
-            kind="print" if cur_sp else "tag",
-            seg_texts=[""],
-        )
-        inserted_box = self.current_doc.insert_box(ins_idx, new_snap)
-        new_uid = _get_box_uid(inserted_box)
-        if not hasattr(self, "_modified_box_uids"):
-            self._modified_box_uids = set()
-        if new_uid is not None:
-            self._modified_box_uids.add(new_uid)
-        if self.current_file_path and hasattr(self, "open_documents"):
-            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
-            if open_k and open_k in self.open_documents:
-                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
-        self.undo_journal.record(
-            BoxStructuralDelta(
-                op_type="insert",
-                box_index=ins_idx,
-                snapshots=[new_snap],
-                file_path=str(self.current_file_path or ""),
-                jp_keys=[None],
-            ),
-            label="New Box"
-        )
-        self.current_box_idx = ins_idx
-        self._mark_document_dirty(self.current_file_path)
-        self._modified_boxes.add(ins_idx)
-        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
-            self._render_continuous_view()
-        self._sync_clean_view_to_current_box()
-        self._dirty_state_changed()
-        self.show_toast(f"➕ Created new Box #{ins_idx + 1}")
 

@@ -1,494 +1,5 @@
-# misora.py PART 13/19 | ORIG L17199-L18522/26021 | SHA:0024fa1c3c60
-# SYMS: L17199:MisoraApp._apply_delta, L17552:MisoraApp._sync_edit_menu_states, L17570:MisoraApp._switch_dock_tab, L17589:MisoraApp._set_left_panel_visible, L17629:MisoraApp._on_toggle_left_panel, L17634:MisoraApp._toggle_dock_collapse, L17639:MisoraApp._refresh_opened_files_list, L17671:MisoraApp._on_opened_files_click, L17688:MisoraApp._prune_document_caches, L17777:MisoraApp._reset_editor_to_empty_state, L17813:MisoraApp.close_file, L17895:MisoraApp.close_others, L17903:MisoraApp.close_all_unmodified, L17914:MisoraApp.close_all_files, L17920:MisoraApp._close_all_documents_without_prompt, L17964:MisoraApp.on_save_project, L17987:MisoraApp.save_project, L18046:MisoraApp.on_open_project, L18057:MisoraApp.open_project, L18198:MisoraApp._on_results_right_click, L18216:MisoraApp._on_opened_files_right_click, L18225:MisoraApp._show_file_context_menu, L18279:MisoraApp._open_containing_folder, L18289:MisoraApp._launch_editor_on_file, L18305:MisoraApp._choose_app_and_open, L18311:MisoraApp._copy_to_clipboard, L18316:MisoraApp._sync_external_editor_menu, L18326:MisoraApp.on_set_external_editor, L18337:MisoraApp.on_clear_external_editor, L18345:MisoraApp.on_launch_datamine, L18415:MisoraApp.on_select_datamine_exe, L18431:MisoraApp.on_open_datamine_folder, L18440:MisoraApp.on_open_backups_folder, L18444:MisoraApp.on_open_project_folder, L18457:MisoraApp.on_open_bepinex_folder, L18461:MisoraApp.on_open_program_folder, L18464:MisoraApp.on_open_xuat_text_folder, L18494:MisoraApp.on_open_redirected_resources_folder, L18516:MisoraApp.on_open_selected_search_folder
-
-    def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
-        """Apply a recorded delta forwards or backwards, preserving cursor position."""
-        prev_caret = None
-        try:
-            target_w = self._get_active_text_widget()
-            if target_w and target_w.winfo_exists():
-                prev_caret = target_w.index(tk.INSERT)
-        except Exception:
-            pass
-
-        if isinstance(delta, BoxEditDelta):
-            target_sp = delta.old_speaker if reverse else delta.new_speaker
-            target_tx = delta.old_text if reverse else delta.new_text
-            target_segs = delta.old_seg_texts if reverse else delta.new_seg_texts
-            target_file = Path(delta.file_path) if delta.file_path else None
-            if not self._ensure_delta_target_active(target_file):
-                return False
-            if not self.current_doc:
-                return False
-            target_idx = delta.box_index
-            if delta.box_uid is not None:
-                found_idx = next(
-                    (i for i, b in enumerate(self.current_doc.boxes) if b.segs and b.segs[0].record.uid == delta.box_uid),
-                    None
-                )
-                if found_idx is not None:
-                    target_idx = found_idx
-            if not (0 <= target_idx < len(self.current_doc.boxes)):
-                if getattr(self, "logger", None):
-                    self.logger.warning("Undo", f"Undo/Redo skipped: box index {target_idx} out of range")
-                return False
-            target_box = self.current_doc.boxes[target_idx]
-            if target_segs is not None and len(target_segs) != len(target_box.segs):
-                msg = (
-                    f"Undo/Redo skipped for box #{target_idx + 1}: segment count mismatch "
-                    f"(delta={len(target_segs)}, box={len(target_box.segs)})"
-                )
-                if getattr(self, "logger", None):
-                    self.logger.warning("Undo", msg)
-                if hasattr(self, "set_status"):
-                    self.set_status(msg, is_error=True)
-                return False
-            try:
-                self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
-            except ValueError as exc:
-                msg = f"Undo/Redo aborted for box #{target_idx + 1}: {exc}"
-                if getattr(self, "logger", None):
-                    self.logger.warning("Undo", msg)
-                if hasattr(self, "set_status"):
-                    self.set_status(msg, is_error=True)
-                return False
-            self.current_box_idx = target_idx
-            self._modified_boxes.add(target_idx)
-            self._mark_document_dirty(target_file or self.current_file_path)
-            if refresh_ui:
-                self._update_views()
-        elif isinstance(delta, MetadataDelta):
-            target_title = delta.old_title if reverse else delta.new_title
-            target_sub = delta.old_subtitle if reverse else delta.new_subtitle
-            target_summary = delta.old_summary if reverse else delta.new_summary
-            target_file = Path(delta.file_path) if delta.file_path else None
-            if not self._ensure_delta_target_active(target_file):
-                return False
-            if not self.current_doc:
-                return False
-            self.current_doc.set_metadata(title=target_title, subtitle=target_sub, summary=target_summary)
-            self.is_box0_active = True
-            self.current_box_idx = 0
-            self._mark_document_dirty(target_file or self.current_file_path)
-            if refresh_ui:
-                self._update_views()
-        elif isinstance(delta, DocumentRecordsDelta):
-            target_file = Path(delta.file_path) if delta.file_path else None
-            if not self._ensure_delta_target_active(target_file):
-                return False
-            self._exit_raw_edit_mode(refresh=False)
-            if not self.current_doc:
-                return False
-            prev_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
-            prev_jp_uids = set(getattr(self, "_original_jp_by_uid", {}) or ())
-            target_recs = delta.old_records if reverse else delta.new_records
-            target_removed = delta.old_removed_records if reverse else delta.new_removed_records
-            self.current_doc.records = copy.deepcopy(target_recs)
-            self.current_doc.removed_records = set(target_removed)
-            self.current_doc._rebuild_boxes()
-
-            self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
-            self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
-            new_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
-            outgoing_uids = (prev_box_uids | prev_jp_uids) - (new_box_uids | set(self._original_jp_by_uid.keys()))
-            if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                if outgoing_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
-                    self.sync_manager.unregister_jp_keys(outgoing_uids)
-                for b_uid, jp_txt in self._original_jp_by_uid.items():
-                    if jp_txt:
-                        self.sync_manager.register_jp_key(b_uid, jp_txt)
-            target_p = target_file or self.current_file_path
-            if target_p and hasattr(self, "open_documents"):
-                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
-                if open_k and open_k in self.open_documents:
-                    self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
-                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-            self._resync_box_indices_from_uids()
-
-            target_box_idx = delta.old_box_idx if reverse else delta.new_box_idx
-            if self.current_doc.boxes:
-                self.current_box_idx = max(0, min(target_box_idx, len(self.current_doc.boxes) - 1))
-            else:
-                self.current_box_idx = 0
-            target_is_box0 = delta.old_is_box0 if reverse else delta.new_is_box0
-            self.is_box0_active = bool(target_is_box0 and self.current_doc.has_metadata())
-            self._mark_document_dirty(target_p)
-            if refresh_ui:
-                self._update_views()
-        elif isinstance(delta, BoxSnapshotReplaceDelta):
-            target_snap = delta.old_snapshot if reverse else delta.new_snapshot
-            target_file = Path(delta.file_path) if delta.file_path else None
-            if not self._ensure_delta_target_active(target_file):
-                return False
-            if not self.current_doc or not (0 <= delta.box_index < len(self.current_doc.boxes)):
-                return False
-            old_uid = self.current_doc.boxes[delta.box_index].uid
-            self.current_doc.replace_box(delta.box_index, target_snap)
-            new_uid = self.current_doc.boxes[delta.box_index].uid
-            target_p = target_file or self.current_file_path
-            open_k = None
-            if target_p and hasattr(self, "open_documents"):
-                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
-            if hasattr(self, "_original_jp_by_uid") and old_uid in self._original_jp_by_uid:
-                jp_val = self._original_jp_by_uid.pop(old_uid)
-                self._original_jp_by_uid[new_uid] = jp_val
-                if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                    if hasattr(self.sync_manager, "unregister_jp_keys"):
-                        self.sync_manager.unregister_jp_keys([old_uid])
-                    self.sync_manager.register_jp_key(new_uid, jp_val)
-                if open_k and open_k in self.open_documents:
-                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-            if hasattr(self, "_locked_box_uids") and old_uid in self._locked_box_uids:
-                self._locked_box_uids.discard(old_uid)
-                self._locked_box_uids.add(new_uid)
-                if open_k and open_k in self.open_documents:
-                    self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
-            if hasattr(self, "_modified_box_uids"):
-                self._modified_box_uids.discard(old_uid)
-                self._modified_box_uids.add(new_uid)
-                if open_k and open_k in self.open_documents:
-                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
-            self.is_box0_active = False
-            self.current_box_idx = delta.box_index
-            self._resync_box_indices_from_uids()
-            self._mark_document_dirty(target_p)
-            if refresh_ui:
-                self._update_views()
-        elif isinstance(delta, BoxStructuralDelta):
-            target_file = Path(delta.file_path) if delta.file_path else None
-            if not self._ensure_delta_target_active(target_file):
-                return False
-            if not self.current_doc:
-                return False
-            is_insert = (delta.op_type == "insert") if not reverse else (delta.op_type != "insert")
-            indices = getattr(delta, "indices", None)
-            delta_jp_keys = getattr(delta, "jp_keys", None)
-            if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
-                self._original_jp_by_uid = {}
-            if not hasattr(self, "_modified_box_uids"):
-                self._modified_box_uids = set()
-            if is_insert:
-                if indices is not None and len(indices) == len(delta.snapshots):
-                    iter_pairs = list(zip(indices, delta.snapshots))
-                    self.current_box_idx = indices[0] if indices else delta.box_index
-                else:
-                    iter_pairs = [(delta.box_index + offset, snap) for offset, snap in enumerate(delta.snapshots)]
-                    self.current_box_idx = delta.box_index
-                for offset, (idx, snap) in enumerate(iter_pairs):
-                    inserted_box = self.current_doc.insert_box(idx, snap)
-                    new_uid = _get_box_uid(inserted_box)
-                    jp_val = (
-                        delta_jp_keys[offset]
-                        if isinstance(delta_jp_keys, list) and offset < len(delta_jp_keys)
-                        else None
-                    )
-                    if new_uid is not None:
-                        self._modified_box_uids.add(new_uid)
-                        if jp_val:
-                            self._original_jp_by_uid[new_uid] = jp_val
-                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                                self.sync_manager.register_jp_key(new_uid, jp_val)
-            else:
-                if indices is not None:
-                    delete_indices = list(indices)
-                else:
-                    delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
-                deleted_uids = [
-                    _get_box_uid(self.current_doc.boxes[i])
-                    for i in delete_indices
-                    if 0 <= i < len(self.current_doc.boxes)
-                ]
-                self.current_doc.delete_boxes(delete_indices)
-                for duid in deleted_uids:
-                    if duid is not None:
-                        self._original_jp_by_uid.pop(duid, None)
-                        self._modified_box_uids.discard(duid)
-                        if hasattr(self, "_locked_box_uids"):
-                            self._locked_box_uids.discard(duid)
-                if deleted_uids and hasattr(self, "sync_manager") and self.sync_manager is not None:
-                    if hasattr(self.sync_manager, "unregister_jp_keys"):
-                        self.sync_manager.unregister_jp_keys(deleted_uids)
-                target_box = indices[0] if indices else delta.box_index
-                self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1))
-            target_p = target_file or self.current_file_path
-            if target_p and hasattr(self, "open_documents"):
-                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
-                if open_k and open_k in self.open_documents:
-                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
-                    if hasattr(self, "_locked_box_uids"):
-                        self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
-            self._resync_box_indices_from_uids()
-            self._mark_document_dirty(target_file or self.current_file_path)
-            if refresh_ui:
-                self._update_views()
-                self._sync_clean_view_to_current_box()
-                self._dirty_state_changed()
-        elif isinstance(delta, PlainTextDelta):
-            target_tx = delta.old_content if reverse else delta.new_content
-            target_file = Path(delta.file_path) if delta.file_path else None
-            if not self._ensure_delta_target_active(target_file):
-                return False
-            self._plain_text_content = target_tx
-            target_p = target_file or self.current_file_path
-            if target_p and hasattr(self, "open_documents"):
-                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
-                if open_k and open_k in self.open_documents:
-                    self.open_documents[open_k]["plain_text"] = target_tx
-            self._mark_document_dirty(target_p)
-            if refresh_ui:
-                self._update_views()
-        elif isinstance(delta, BulkFileDelta):
-            applied_files: List[Tuple[Path, bool, Any, Optional[str], bool, Optional[str]]] = []
-            active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
-            active_updated = False
-            try:
-                for item in delta.per_file:
-                    is_bundle = len(item) >= 4 and bool(item[3])
-                    fpath_str = item[0]
-                    fp = Path(fpath_str).resolve()
-                    if is_bundle:
-                        orig_bak_str = item[1]
-                        mod_bak_str = item[2]
-                        src_bak = orig_bak_str if reverse else mod_bak_str
-                        prev_bak = mod_bak_str if reverse else orig_bak_str
-                        self._restore_bundle_atomic(src_bak, fp)
-                        applied_files.append((fp, True, prev_bak, None, False, None))
-
-                        open_k = self._find_open_doc_key(fp)
-                        if open_k and open_k in self.open_documents:
-                            _ok, was_active = self._sync_open_bundle_after_disk_restore(open_k, fp, active_k)
-                            if was_active:
-                                active_updated = True
-                    else:
-                        old_tx = item[1]
-                        new_tx = item[2]
-                        text_to_set = old_tx if reverse else new_tx
-                        prev_text = new_tx if reverse else old_tx
-                        open_k = self._find_open_doc_key(fp)
-                        doc_entry = self.open_documents.get(open_k, {}) if open_k else {}
-                        enc = doc_entry.get("encoding")
-                        has_bom = doc_entry.get("has_bom")
-                        nl = doc_entry.get("newline")
-                        if enc is None and fp.is_file():
-                            try:
-                                det = read_text_file_strictly(fp)
-                                enc = det.encoding
-                                has_bom = det.has_bom if has_bom is None else has_bom
-                                nl = det.newline if nl is None else nl
-                            except Exception:
-                                enc = "utf-8"
-                        enc = enc or "utf-8"
-                        has_bom = bool(has_bom) if has_bom is not None else False
-                        if has_bom or (nl and nl != "\n"):
-                            write_atomic_utf8(fp, text_to_set, encoding=enc, has_bom=has_bom, newline=nl)
-                        else:
-                            write_atomic_utf8(fp, text_to_set, encoding=enc)
-                        applied_files.append((fp, False, prev_text, enc, has_bom, nl))
-
-                        if open_k and open_k in self.open_documents:
-                            _ok, was_active = self._sync_open_text_after_disk_restore(open_k, fp, text_to_set, active_k)
-                            if was_active:
-                                active_updated = True
-            except Exception as ex:
-                self.logger.error("File I/O", f"Failed applying bulk delta: {ex}")
-                rollback_disk_failures: List[Tuple[Path, str]] = []
-                rollback_reload_failures: List[Tuple[Path, str]] = []
-                # S5/S9b: Rollback applied files in reverse order to ensure all-or-nothing transaction safety
-                for rolled_fp, is_bdl, prev_val, r_enc, r_bom, r_nl in reversed(applied_files):
-                    try:
-                        open_k = self._find_open_doc_key(rolled_fp)
-                        if is_bdl:
-                            self._restore_bundle_atomic(prev_val, rolled_fp)
-                            if open_k and open_k in self.open_documents:
-                                rb_ok, _ = self._sync_open_bundle_after_disk_restore(open_k, rolled_fp, active_k)
-                                if not rb_ok:
-                                    rollback_reload_failures.append((rolled_fp, "bundle cache reload failed"))
-                        else:
-                            if r_bom or (r_nl and r_nl != "\n"):
-                                write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc, has_bom=r_bom, newline=r_nl)
-                            else:
-                                write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc)
-                            if open_k and open_k in self.open_documents:
-                                rb_ok, _ = self._sync_open_text_after_disk_restore(open_k, rolled_fp, prev_val, active_k)
-                                if not rb_ok:
-                                    rollback_reload_failures.append((rolled_fp, "v2 cache reload failed"))
-                    except Exception as rb_ex:
-                        self.logger.critical("File I/O", f"Rollback failed for '{rolled_fp}': {rb_ex}")
-                        rollback_disk_failures.append((rolled_fp, str(rb_ex)))
-                if rollback_disk_failures or rollback_reload_failures:
-                    detail_parts = []
-                    if rollback_disk_failures:
-                        detail_parts.append(
-                            f"Disk rollback failed for {len(rollback_disk_failures)} file(s): "
-                            + ", ".join(p.name for p, _ in rollback_disk_failures)
-                        )
-                    if rollback_reload_failures:
-                        detail_parts.append(
-                            f"Cache reload failed (stale_disk_diverged set) for {len(rollback_reload_failures)} file(s): "
-                            + ", ".join(p.name for p, _ in rollback_reload_failures)
-                        )
-                    err_text = f"Failed applying bulk file changes:\n{ex}\n\n" + "\n".join(detail_parts)
-                    if hasattr(self, "set_status"):
-                        self.set_status("Undo/Redo rollback incomplete — see error details.", is_error=True)
-                    messagebox.showerror("Undo/Redo Error", err_text)
-                else:
-                    messagebox.showerror(
-                        "Undo/Redo Error",
-                        f"Failed applying bulk file changes:\n{ex}\n\nOperation was safely rolled back."
-                    )
-                raise
-
-            if active_updated and refresh_ui:
-                self._update_views()
-                self._dirty_state_changed()
-                if hasattr(self, "_sync_edit_menu_states"):
-                    self._sync_edit_menu_states()
-
-        if prev_caret:
-            try:
-                target_w = self._get_active_text_widget()
-                if target_w and target_w.winfo_exists():
-                    target_w.mark_set(tk.INSERT, prev_caret)
-            except Exception:
-                pass
-        return True
-
-    def _sync_edit_menu_states(self) -> None:
-        """Dynamically update Undo/Redo labels and states in Edit menu."""
-        if not hasattr(self, "edit_menu"):
-            return
-        try:
-            cur_fp = str(self.current_file_path) if self.current_file_path else None
-            can_u = self.undo_journal.can_undo(cur_fp)
-            u_lbl = self.undo_journal.undo_label(cur_fp)
-            self.edit_menu.entryconfigure(0, label=f"Undo {u_lbl}" if u_lbl else "Undo", state="normal" if can_u else "disabled")
-            can_r = self.undo_journal.can_redo(cur_fp)
-            r_lbl = self.undo_journal.redo_label(cur_fp)
-            self.edit_menu.entryconfigure(1, label=f"Redo {r_lbl}" if r_lbl else "Redo", state="normal" if can_r else "disabled")
-        except Exception:
-            pass
-
-    # -------------------------------------------------------------------------
-    # Left Dock Tabs & Opened Files Cache Actions (#3B)
-    # -------------------------------------------------------------------------
-    def _switch_dock_tab(self, tab_name: str) -> None:
-        """Switch left dock between Search Results and Opened Files."""
-        self._left_dock_tab = tab_name
-        t = self.theme
-        active_fg = best_contrast_fg(t["misora_pink"])
-        normal_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-
-        if tab_name == "files":
-            self.tab_search_frame.pack_forget()
-            self.tab_files_frame.pack(fill="both", expand=True)
-            self.btn_tab_files.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_search.configure(bg=t["bg_panel"], fg=normal_fg)
-            self._refresh_opened_files_list()
-        else:
-            self.tab_files_frame.pack_forget()
-            self.tab_search_frame.pack(fill="both", expand=True)
-            self.btn_tab_search.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_files.configure(bg=t["bg_panel"], fg=normal_fg)
-
-    def _set_left_panel_visible(self, visible: bool) -> None:
-        """Show or hide left_frame via h_paned.forget/add without destroying child widgets or rebuilding views (U03)."""
-        if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
-            return
-        if not hasattr(self, "left_frame") or not self.left_frame.winfo_exists():
-            return
-        panes = [str(p) for p in self.h_paned.panes()]
-        if visible:
-            self._dock_collapsed = False
-            if hasattr(self, "var_show_left_panel"):
-                self.var_show_left_panel.set(True)
-            if hasattr(self, "btn_reopen_left") and self.btn_reopen_left.winfo_exists():
-                self.btn_reopen_left.pack_forget()
-            target_w = max(160, int(getattr(self, "_left_dock_width", 340) or 340))
-            if str(self.left_frame) not in panes:
-                if hasattr(self, "right_frame") and self.right_frame.winfo_exists() and str(self.right_frame) in panes:
-                    self.h_paned.add(self.left_frame, before=self.right_frame, minsize=160, width=target_w, stretch="never")
-                else:
-                    self.h_paned.add(self.left_frame, minsize=160, width=target_w, stretch="never")
-            self.h_paned.paneconfigure(self.left_frame, minsize=160, width=target_w)
-            try:
-                self.h_paned.sash_place(0, target_w, 0)
-            except Exception:
-                pass
-        else:
-            if str(self.left_frame) in panes:
-                current_w = self.left_frame.winfo_width()
-                if current_w >= 100:
-                    self._left_dock_width = current_w
-                self.h_paned.forget(self.left_frame)
-            self._dock_collapsed = True
-            if hasattr(self, "var_show_left_panel"):
-                self.var_show_left_panel.set(False)
-            if hasattr(self, "btn_reopen_left") and self.btn_reopen_left.winfo_exists():
-                if not self._is_widget_packed(self.btn_reopen_left):
-                    if hasattr(self, "v_paned") and self.v_paned.winfo_exists() and self._is_widget_packed(self.v_paned):
-                        self.btn_reopen_left.pack(side="left", anchor="n", padx=(2, 2), pady=(6, 2), before=self.v_paned)
-                    else:
-                        self.btn_reopen_left.pack(side="left", anchor="n", padx=(2, 2), pady=(6, 2))
-
-    def _on_toggle_left_panel(self) -> None:
-        """Toggle Left Panel visibility from View > Show Left Panel menu checkbutton (U03)."""
-        show = bool(self.var_show_left_panel.get()) if hasattr(self, "var_show_left_panel") else True
-        self._set_left_panel_visible(show)
-
-    def _toggle_dock_collapse(self) -> None:
-        """Toggle left dock between hidden (0px forgotten from h_paned) and expanded (U03)."""
-        is_collapsed = bool(getattr(self, "_dock_collapsed", False))
-        self._set_left_panel_visible(is_collapsed)
-
-    def _refresh_opened_files_list(self) -> None:
-        """Re-render the list of cached opened files in the Opened Files dock tab."""
-        if not hasattr(self, "txt_opened_files"):
-            return
-        self.txt_opened_files.config(state="normal")
-        self.txt_opened_files.delete("1.0", tk.END)
-        self._opened_files_line_map: Dict[int, Path] = {}
-
-        count = len(self.open_documents)
-        self.lbl_files_title.config(text=f"Opened Files ({count})")
-
-        for idx, (fpath, info) in enumerate(self.open_documents.items(), start=1):
-            line_no = idx
-            self._opened_files_line_map[line_no] = fpath
-            is_active = (fpath == self.current_file_path)
-            is_dirty = bool(info.get("dirty", False))
-
-            prefix = "● " if is_active else "  "
-            dirty_mark = "* " if is_dirty else "  "
-            tag_name = "file_active" if is_active else ("file_dirty" if is_dirty else "file_normal")
-
-            self.txt_opened_files.insert(tk.END, prefix, ("file_close",))
-            self.txt_opened_files.insert(tk.END, dirty_mark, ("file_dirty" if is_dirty else "file_dim",))
-            self.txt_opened_files.insert(tk.END, fpath.name, (tag_name,))
-
-            boxes = info.get("boxes_count", 0)
-            detail = f" ({boxes} boxes)" if boxes else f" ({fpath.suffix})"
-            self.txt_opened_files.insert(tk.END, detail, ("file_dim",))
-            self.txt_opened_files.insert(tk.END, "  [×]\n", ("file_close",))
-
-        self.txt_opened_files.config(state="disabled")
-
-    def _on_opened_files_click(self, event: tk.Event) -> str:
-        """Clicking an opened file switches to it; clicking [×] closes it."""
-        idx_str = self.txt_opened_files.index(f"@{event.x},{event.y}")
-        line_no = int(idx_str.split(".")[0])
-        col_no = int(idx_str.split(".")[1])
-        fpath = getattr(self, "_opened_files_line_map", {}).get(line_no)
-        if not fpath:
-            return "break"
-
-        line_text = self.txt_opened_files.get(f"{line_no}.0", f"{line_no}.end")
-        if "[×]" in line_text and col_no >= line_text.rfind("[×]"):
-            self.close_file(fpath)
-        else:
-            if fpath != self.current_file_path:
-                self.open_file(fpath)
-        return "break"
+# misora.py PART 14/19 | ORIG L18056-L19465/26392 | SHA:a00dc33fc7cd
+# SYMS: L18056:MisoraApp._prune_document_caches, L18145:MisoraApp._reset_editor_to_empty_state, L18182:MisoraApp.close_file, L18266:MisoraApp.close_others, L18274:MisoraApp.close_all_unmodified, L18285:MisoraApp.close_all_files, L18291:MisoraApp._close_all_documents_without_prompt, L18335:MisoraApp.on_save_project, L18358:MisoraApp.save_project, L18417:MisoraApp.on_open_project, L18428:MisoraApp.open_project, L18569:MisoraApp._on_results_right_click, L18587:MisoraApp._on_opened_files_right_click, L18596:MisoraApp._show_file_context_menu, L18650:MisoraApp._open_containing_folder, L18660:MisoraApp._launch_editor_on_file, L18676:MisoraApp._choose_app_and_open, L18682:MisoraApp._copy_to_clipboard, L18687:MisoraApp._sync_external_editor_menu, L18697:MisoraApp.on_set_external_editor, L18708:MisoraApp.on_clear_external_editor, L18716:MisoraApp.on_launch_datamine, L18786:MisoraApp.on_select_datamine_exe, L18802:MisoraApp.on_open_datamine_folder, L18811:MisoraApp.on_open_backups_folder, L18815:MisoraApp.on_open_project_folder, L18828:MisoraApp.on_open_bepinex_folder, L18832:MisoraApp.on_open_program_folder, L18835:MisoraApp.on_open_xuat_text_folder, L18865:MisoraApp.on_open_redirected_resources_folder, L18887:MisoraApp.on_open_selected_search_folder, L18894:MisoraApp.on_open_paths_dialog, L19101:MisoraApp._toggle_side_drawer_pin, L19111:MisoraApp.on_open_mtl_settings, L19115:MisoraApp.on_open_ai_prompt_settings, L19119:MisoraApp.on_open_translator_assistant, L19140:MisoraApp._build_mtl_tab, L19232:MisoraApp._build_mtl_all_script_pane, L19383:MisoraApp._apply_mtl_all_script_theme_tags, L19406:MisoraApp._set_mtl_drawer_mode, L19450:MisoraApp._set_mtl_drawer_engine_enabled, L19459:MisoraApp._on_mtl_drawer_engine_toggled
 
     def _prune_document_caches(
         self,
@@ -599,6 +110,7 @@
             self._selected_boxes.clear()
         if hasattr(self, "_reset_speaker_pin"):
             self._reset_speaker_pin(notify=False)
+        self._as_highlighted_idx = None
         if hasattr(self, "_clear_card_registry"):
             self._clear_card_registry()  # S4: prune stale card refs before view reset
         if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
@@ -646,6 +158,8 @@
                 if not self._save_document_entry(doc_key):
                     return False
 
+        if is_active:
+            self._as_highlighted_idx = None
         if is_active and hasattr(self, "_cancel_mtl_all_batch"):
             self._cancel_mtl_all_batch()
 
@@ -1324,4 +838,576 @@
             subprocess.Popen(["explorer.exe", str(self.selected_search_folder)])
         else:
             messagebox.showinfo("Search Folder", "No search folder is currently set. Choose one using the [...] button in the search bar or drag & drop a folder.")
+
+    def on_open_paths_dialog(self) -> None:
+        """Dialog to configure Backup Folder, Project/Mod Folder, Datamine Tool, External Editors, Config, and Debug Log."""
+        t = self.theme
+        dlg = tk.Toplevel(self)
+        dlg.title("Configure Paths, Backups & Folders")
+        dlg.geometry("660x540")
+        dlg.minsize(600, 480)
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.configure(bg=t["bg_panel"])
+
+        fg_panel = best_contrast_fg(t["bg_panel"])
+        fg_editor = best_contrast_fg(t["bg_editor"])
+
+        # 1. Pack bottom button bar FIRST so it stays anchored and visible
+        btn_bar = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=12)
+        btn_bar.pack(side="bottom", fill="x")
+
+        # 2. Main content frame
+        content = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=12)
+        content.pack(side="top", fill="both", expand=True)
+
+        def make_row(parent, label_text: str, browse_cmd=None, open_cmd=None, browse_text="Browse..."):
+            r = tk.Frame(parent, bg=t["bg_panel"])
+            r.pack(fill="x", pady=4)
+            lbl = tk.Label(r, text=label_text, font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=24, anchor="w")
+            lbl.pack(side="left")
+            if browse_cmd:
+                btn_b = ttk.Button(r, text=browse_text, style="Small.TButton", command=browse_cmd)
+                btn_b.pack(side="right", padx=(4, 0))
+            if open_cmd:
+                btn_o = ttk.Button(r, text="Open", style="Small.TButton", command=open_cmd)
+                btn_o.pack(side="right", padx=(4, 0))
+            ent = tk.Entry(r, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+            ent.pack(side="left", fill="x", expand=True, padx=4)
+            return r, ent
+
+        # 1. Backup Folder
+        def _browse_bak():
+            d = filedialog.askdirectory(title="Select Backup Folder")
+            if d:
+                ent_backup.delete(0, tk.END)
+                ent_backup.insert(0, d)
+                var_use_default_bak.set(False)
+
+        def _open_bak_folder():
+            b = ent_backup.get().strip() or str(SCRIPT_DIR / "backups")
+            p = Path(b)
+            p.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(["explorer.exe", str(p)])
+
+        r1, ent_backup = make_row(content, "Backup Folder:", browse_cmd=_browse_bak, open_cmd=_open_bak_folder)
+        cur_bak = str(self.backup_folder) if self.backup_folder else str(SCRIPT_DIR / "backups")
+        ent_backup.insert(0, cur_bak)
+        var_use_default_bak = tk.BooleanVar(master=dlg, value=(self.backup_folder is None))
+
+        cb_bak = tk.Checkbutton(
+            content,
+            text="Use default backups folder (SCRIPT_DIR/backups)",
+            variable=var_use_default_bak,
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+            activebackground=t["bg_panel"],
+            activeforeground=fg_panel,
+        )
+        cb_bak.pack(anchor="w", padx=(170, 0), pady=(0, 6))
+
+        # 2. Project / Mod Root Folder (BepInEx, MelonLoader, XUAT, custom)
+        def _browse_project():
+            init_d = ent_project.get().strip() or self._get_project_display_path()
+            d = filedialog.askdirectory(initialdir=init_d, title="Select Project Root / Mod Folder (BepInEx, MelonLoader, etc.)")
+            if d:
+                ent_project.delete(0, tk.END)
+                ent_project.insert(0, d)
+
+        def _open_project_folder_ui():
+            b = ent_project.get().strip() or self._get_project_display_path()
+            if b and Path(b).exists():
+                subprocess.Popen(["explorer.exe", str(b)])
+            else:
+                messagebox.showinfo("Project Folder", "Folder does not exist.")
+
+        r2, ent_project = make_row(content, "Project / Mod Folder:", browse_cmd=_browse_project, open_cmd=_open_project_folder_ui)
+        cur_proj = str(self.project_folder) if getattr(self, "project_folder", None) else self._get_project_display_path()
+        ent_project.insert(0, cur_proj)
+
+        lbl_proj_hint = tk.Label(
+            content,
+            text="Root directory for translation/mod project (BepInEx, MelonLoader, XUAT, etc.)",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"]
+        )
+        lbl_proj_hint.pack(anchor="w", padx=(170, 0), pady=(0, 6))
+
+        # 3. Universal Datamine Tool
+        def _browse_datamine():
+            f = filedialog.askopenfilename(
+                title="Select Datamine Tool",
+                filetypes=[("Executables & Scripts", "*.exe;*.py;*.bat;*.cmd"), ("All Files", "*.*")]
+            )
+            if f:
+                ent_datamine.delete(0, tk.END)
+                ent_datamine.insert(0, f)
+
+        r3, ent_datamine = make_row(content, "Datamine Tool:", browse_cmd=_browse_datamine)
+        if self.datamine_exe:
+            ent_datamine.insert(0, str(self.datamine_exe))
+
+        # 4. Notepad++ Path
+        def _browse_npp():
+            f = filedialog.askopenfilename(
+                title="Select Notepad++ Executable",
+                filetypes=[("Executables", "*.exe"), ("All Files", "*.*")]
+            )
+            if f:
+                ent_npp.delete(0, tk.END)
+                ent_npp.insert(0, f)
+
+        r4, ent_npp = make_row(content, "Notepad++ Executable:", browse_cmd=_browse_npp)
+        if self.notepadpp_path:
+            ent_npp.insert(0, str(self.notepadpp_path))
+
+        # 5. External Text Editor
+        def _browse_editor():
+            f = filedialog.askopenfilename(
+                title="Select External Text Editor",
+                filetypes=[("Executables & Scripts", "*.exe;*.bat;*.cmd"), ("All Files", "*.*")]
+            )
+            if f:
+                ent_editor.delete(0, tk.END)
+                ent_editor.insert(0, f)
+
+        r5, ent_editor = make_row(content, "External Text Editor:", browse_cmd=_browse_editor)
+        if self.external_editor_path:
+            ent_editor.insert(0, str(self.external_editor_path))
+
+        # Separator & File references
+        ttk.Separator(content, orient="horizontal").pack(fill="x", pady=10)
+
+        # 6. Config File
+        r_cfg = tk.Frame(content, bg=t["bg_panel"])
+        r_cfg.pack(fill="x", pady=2)
+        tk.Label(r_cfg, text="Config File:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["fg_muted"], width=24, anchor="w").pack(side="left")
+        ttk.Button(r_cfg, text="Reveal", style="Small.TButton", command=lambda: subprocess.Popen(["explorer.exe", f"/select,{CONFIG_PATH}"])).pack(side="right", padx=(4, 0))
+        tk.Label(r_cfg, text=str(CONFIG_PATH), font=("Consolas", 8), bg=t["bg_panel"], fg=fg_panel, anchor="w").pack(side="left", fill="x", expand=True)
+
+        # 7. Debug Log
+        r_log = tk.Frame(content, bg=t["bg_panel"])
+        r_log.pack(fill="x", pady=2)
+        tk.Label(r_log, text="Debug Log:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["fg_muted"], width=24, anchor="w").pack(side="left")
+        ttk.Button(r_log, text="Open", style="Small.TButton", command=self._on_open_debug_log_file).pack(side="right", padx=(4, 0))
+        tk.Label(r_log, text=str(DEBUG_LOG_PATH), font=("Consolas", 8), bg=t["bg_panel"], fg=fg_panel, anchor="w").pack(side="left", fill="x", expand=True)
+
+        # Buttons at bottom
+        def _safe_close(_e: Optional[tk.Event] = None) -> None:
+            safe_grab_release(dlg)
+            if dlg.winfo_exists():
+                dlg.destroy()
+
+        def _save_and_close():
+            if var_use_default_bak.get():
+                self.backup_folder = None
+            else:
+                b_val = ent_backup.get().strip()
+                self.backup_folder = Path(b_val) if b_val else None
+
+            proj_val = ent_project.get().strip()
+            if proj_val:
+                p = Path(proj_val)
+                self._set_project_folder(p)
+                if self.scope_var.get() == "project":
+                    self.folder_path_var.set(str(self.project_folder))
+            else:
+                self.project_folder = None
+                self.bepinex_project_folder = None
+                self.xuat_search_roots = []
+
+            dm_val = ent_datamine.get().strip()
+            self.datamine_exe = Path(dm_val) if dm_val else None
+
+            npp_val = ent_npp.get().strip()
+            self.notepadpp_path = Path(npp_val) if npp_val else None
+
+            ed_val = ent_editor.get().strip()
+            self.external_editor_path = Path(ed_val) if ed_val else None
+
+            self._save_user_prefs()
+            self.lbl_status.config(text="Updated paths and backup configuration.")
+            self.show_toast("Paths and backup settings saved successfully!")
+            _safe_close()
+            messagebox.showinfo(
+                "Settings Saved",
+                "Paths, backups, and preferences have been saved successfully.",
+                parent=self,
+            )
+
+        dlg.protocol("WM_DELETE_WINDOW", _safe_close)
+        dlg.bind("<Escape>", _safe_close)
+
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=_safe_close).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Save & Apply", style="Pink.TButton", command=_save_and_close).pack(side="right", padx=4)
+
+    # -------------------------------------------------------------------------
+    # Side Drawer Pinning (#6)
+    # -------------------------------------------------------------------------
+    def _toggle_side_drawer_pin(self) -> None:
+        self._side_drawer_pinned = not getattr(self, "_side_drawer_pinned", False)
+        pin_icon = "📌" if self._side_drawer_pinned else "📍"
+        if hasattr(self, "btn_drawer_pin"):
+            self.btn_drawer_pin.config(text=pin_icon)
+        self.show_toast(f"Side drawer {'pinned' if self._side_drawer_pinned else 'unpinned'}")
+
+    # -------------------------------------------------------------------------
+    # Translator Suite Callbacks & Handlers (#4A, #16, #17)
+    # -------------------------------------------------------------------------
+    def on_open_mtl_settings(self) -> None:
+        """Open the Machine Translation sources & configuration dialog."""
+        MTLSettingsDialog(self)
+
+    def on_open_ai_prompt_settings(self) -> None:
+        """Open the AI / LLM translation prompt header and exporter dialog."""
+        AIPromptSettingsDialog(self)
+
+    def on_open_translator_assistant(self) -> None:
+        """Toggle the docked right-side MTL Drawer tab (FEAT-12)."""
+        self._toggle_side_drawer("mtl")
+
+    # -------------------------------------------------------------------------
+    # Docked Right-Side MTL Drawer — Dialogue Multi-Engine Stack (FEAT-12)
+    # -------------------------------------------------------------------------
+    _MTL_DRAWER_ENGINE_ORDER: Tuple[str, ...] = (
+        "XUAT Cache",
+        "Google",
+        "DeepL",
+        "Local / Sugoi",
+        "LLM / OpenAI",
+    )
+    _MTL_DRAWER_PAID_ENGINES: Tuple[str, ...] = ("DeepL", "LLM / OpenAI")
+    _MTL_DRAWER_CACHE_MAX: int = 256
+    _MTL_GLOBE_URLS: Dict[str, str] = {
+        "Google": "https://translate.google.com/",
+        "DeepL": "https://www.deepl.com/translator",
+    }
+
+    def _build_mtl_tab(self, parent: tk.Frame) -> None:
+        """Build the docked MTL Drawer tab (Dialogue 1-box multi-engine stack)."""
+        t = self.theme
+
+        # Top controls: Mode selector + Refresh All
+        hdr = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
+        hdr.pack(fill="x", padx=6, pady=(2, 4))
+
+        self.btn_mtl_mode_dialogue = ttk.Button(
+            hdr,
+            text="Dialogue",
+            style="Pink.TButton",
+            command=lambda: self._set_mtl_drawer_mode("dialogue"),
+        )
+        self.btn_mtl_mode_dialogue.pack(side="left", padx=(0, 3))
+        create_tooltip(self.btn_mtl_mode_dialogue, "Dialogue (1-Box) multi-engine stack")
+
+        self.btn_mtl_mode_all_script = ttk.Button(
+            hdr,
+            text="All Script",
+            style="TButton",
+            command=lambda: self._set_mtl_drawer_mode("all_script"),
+        )
+        self.btn_mtl_mode_all_script.pack(side="left", padx=(0, 4))
+        create_tooltip(self.btn_mtl_mode_all_script, "All Script batch MTL (2-widget list + scratchpad)")
+
+        self.ico_refresh = self.get_icon("refresh", (14, 14))
+        self.btn_mtl_refresh_all = ttk.Button(
+            hdr,
+            text="Refresh All" if self.ico_refresh else "↻ Refresh All",
+            image=self.ico_refresh,
+            compound="left" if self.ico_refresh else "none",
+            style="Pink.TButton",
+            command=self._on_mtl_drawer_refresh_all,
+        )
+        self.btn_mtl_refresh_all.pack(side="right")
+        create_tooltip(self.btn_mtl_refresh_all, "Refresh all enabled engines for current box")
+
+        # Active box context bar
+        ctx_bar = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
+        ctx_bar.pack(fill="x", padx=6, pady=(0, 4))
+        self._mtl_dialogue_ctx_bar = ctx_bar
+
+        self.lbl_mtl_box_info = self._tag_role(
+            tk.Label(ctx_bar, text="Box 0 / 0", bg=t["bg_panel"], fg=t["misora_pink"], anchor="w"),
+            "label_accent",
+        )
+        self.lbl_mtl_box_info.pack(fill="x")
+
+        self.lbl_mtl_source_preview = self._tag_role(
+            tk.Label(
+                ctx_bar,
+                text="Open a story document to translate.",
+                bg=t["bg_panel"],
+                fg=t["fg_muted"],
+                anchor="w",
+                justify="left",
+                wraplength=280,
+            ),
+            "label_muted",
+        )
+        self.lbl_mtl_source_preview.pack(fill="x", pady=(2, 0))
+
+        # Scrollable vertical stack of enabled engine cards (engine toggles live in Translator > Enabled Engines)
+        wrap = self._tag_role(tk.Frame(parent, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
+        wrap.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+        self._mtl_dialogue_wrap = wrap
+
+        self._mtl_drawer_canvas = self._tag_role(
+            tk.Canvas(wrap, bg=t["bg_panel"], highlightthickness=0, bd=0),
+            "panel",
+        )
+        vscroll = tk.Scrollbar(wrap, orient="vertical", command=self._mtl_drawer_canvas.yview)
+        vscroll.pack(side="right", fill="y")
+        self._mtl_drawer_canvas.pack(side="left", fill="both", expand=True)
+        self._mtl_drawer_canvas.configure(yscrollcommand=vscroll.set)
+
+        self.mtl_cards_body = self._tag_role(tk.Frame(self._mtl_drawer_canvas, bg=t["bg_panel"]), "panel")
+        win_id = self._mtl_drawer_canvas.create_window((0, 0), window=self.mtl_cards_body, anchor="nw")
+
+        self.mtl_cards_body.bind(
+            "<Configure>",
+            lambda _e: self._mtl_drawer_canvas.configure(scrollregion=self._mtl_drawer_canvas.bbox("all")),
+        )
+        self._mtl_drawer_canvas.bind(
+            "<Configure>",
+            lambda e: self._mtl_drawer_canvas.itemconfigure(win_id, width=max(220, e.width)),
+        )
+
+        self._build_mtl_all_script_pane(parent)
+        self._rebuild_mtl_drawer_cards()
+
+    def _build_mtl_all_script_pane(self, parent: tk.Frame) -> None:
+        """Build the All Script MTL mode pane: 1 single-engine selector + exact 2 tk.Text widgets (FEAT-13, NO-03)."""
+        t = self.theme
+        editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        pane = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
+        self.mtl_all_script_frame = pane
+
+        # Top single-engine selector
+        top_bar = self._tag_role(tk.Frame(pane, bg=t["bg_panel"]), "panel")
+        top_bar.pack(fill="x", padx=2, pady=(0, 4))
+
+        self._tag_role(
+            tk.Label(top_bar, text="Engine:", bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
+            "label_muted",
+        ).pack(side="left", padx=(0, 4))
+
+        default_eng = getattr(self.mtl_config, "active_engine", "Google") or "Google"
+        if default_eng not in self._MTL_DRAWER_ENGINE_ORDER:
+            default_eng = "Google"
+        self.var_mtl_all_engine = tk.StringVar(master=self, value=default_eng)
+        self.cmb_mtl_all_engine = ttk.Combobox(
+            top_bar,
+            textvariable=self.var_mtl_all_engine,
+            values=list(self._MTL_DRAWER_ENGINE_ORDER),
+            state="readonly",
+            width=16,
+        )
+        self.cmb_mtl_all_engine.pack(side="left", fill="x", expand=True)
+        self.cmb_mtl_all_engine.bind("<<ComboboxSelected>>", self._on_mtl_all_engine_changed)
+        create_tooltip(self.cmb_mtl_all_engine, "Select single MTL engine for All Script batch mode")
+
+        # Action bar: Refresh Selected, Apply Selected, Translate All, Apply All
+        act_bar = self._tag_role(tk.Frame(pane, bg=t["bg_panel"]), "panel")
+        act_bar.pack(fill="x", padx=2, pady=(0, 4))
+
+        self.btn_mtl_all_refresh_sel = ttk.Button(
+            act_bar,
+            text="Refresh Selected" if getattr(self, "ico_refresh", None) else "↻ Refresh Selected",
+            image=getattr(self, "ico_refresh", None),
+            compound="left" if getattr(self, "ico_refresh", None) else "none",
+            style="Small.TButton",
+            command=self._on_mtl_all_script_refresh_selected,
+        )
+        self.btn_mtl_all_refresh_sel.pack(side="left", padx=(0, 3))
+        create_tooltip(self.btn_mtl_all_refresh_sel, "Refresh selected box (bypass session cache)")
+
+        self.btn_mtl_all_apply_sel = ttk.Button(
+            act_bar,
+            text="← Apply Selected",
+            style="TButton",
+            command=self._on_mtl_all_script_apply_selected,
+        )
+        self.btn_mtl_all_apply_sel.pack(side="left", padx=(0, 3))
+        create_tooltip(self.btn_mtl_all_apply_sel, "Apply scratchpad to selected box (enforces lock)")
+
+        act_bar2 = self._tag_role(tk.Frame(pane, bg=t["bg_panel"]), "panel")
+        act_bar2.pack(fill="x", padx=2, pady=(0, 4))
+
+        self.btn_mtl_all_translate = ttk.Button(
+            act_bar2,
+            text="Translate All",
+            style="Pink.TButton",
+            command=self._on_mtl_all_script_translate_all,
+        )
+        self.btn_mtl_all_translate.pack(side="left", padx=(0, 3))
+        create_tooltip(self.btn_mtl_all_translate, "Batch-translate all unlocked boxes (uses session cache)")
+
+        self.btn_mtl_all_apply_all = ttk.Button(
+            act_bar2,
+            text="Apply All",
+            style="Pink.TButton",
+            command=self._on_mtl_all_script_apply_all,
+        )
+        self.btn_mtl_all_apply_all.pack(side="left")
+        create_tooltip(self.btn_mtl_all_apply_all, "Apply all ready translations to unlocked boxes in one Undo batch")
+
+        # Widget 1: ONE read-only multi-line tk.Text list of clickable per-box tagged blocks
+        list_wrap = self._tag_role(tk.Frame(pane, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
+        list_wrap.pack(fill="both", expand=True, padx=2, pady=(0, 4))
+
+        self.txt_mtl_all_list = self._tag_role(
+            tk.Text(
+                list_wrap,
+                wrap="word",
+                state="disabled",
+                font=("Segoe UI", 9),
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                bd=0,
+                padx=6,
+                pady=4,
+                cursor="hand2",
+            ),
+            "entry_editor",
+        )
+        list_scroll = tk.Scrollbar(list_wrap, orient="vertical", command=self.txt_mtl_all_list.yview)
+        list_scroll.pack(side="right", fill="y")
+        self.txt_mtl_all_list.pack(side="left", fill="both", expand=True)
+        self.txt_mtl_all_list.configure(yscrollcommand=list_scroll.set)
+        self.txt_mtl_all_list.bind("<Button-1>", self._on_mtl_all_list_click)
+
+        # Widget 2: ONE shared bottom editable tk.Text scratchpad synced to clicked box
+        self.lbl_mtl_all_scratch_hdr = self._tag_role(
+            tk.Label(pane, text="Scratchpad (No box selected)", bg=t["bg_panel"], fg=t["misora_pink"], anchor="w"),
+            "label_accent",
+        )
+        self.lbl_mtl_all_scratch_hdr.pack(fill="x", padx=2, pady=(0, 2))
+
+        self.txt_mtl_all_scratchpad = self._tag_role(
+            tk.Text(
+                pane,
+                wrap="word",
+                height=4,
+                undo=True,
+                font=("Segoe UI", 9),
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+                bd=1,
+                relief="solid",
+                padx=5,
+                pady=4,
+            ),
+            "entry_editor",
+        )
+        self.txt_mtl_all_scratchpad.pack(fill="x", padx=2, pady=(0, 2))
+
+        def _local_all_undo(_event=None):
+            try:
+                self.txt_mtl_all_scratchpad.edit_undo()
+            except tk.TclError:
+                pass
+            return "break"
+
+        def _local_all_redo(_event=None):
+            try:
+                self.txt_mtl_all_scratchpad.edit_redo()
+            except tk.TclError:
+                pass
+            return "break"
+
+        self.txt_mtl_all_scratchpad.bind("<Control-z>", _local_all_undo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Z>", _local_all_undo)
+        self.txt_mtl_all_scratchpad.bind("<Control-y>", _local_all_redo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Y>", _local_all_redo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Shift-z>", _local_all_redo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Shift-Z>", _local_all_redo)
+
+        self._apply_mtl_all_script_theme_tags()
+
+    def _apply_mtl_all_script_theme_tags(self) -> None:
+        """Configure the 5 static theme-aware status tags and block tags on All Script widgets."""
+        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
+            return
+        t = self.theme
+        editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        hl_fg = best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+
+        self.txt_mtl_all_list.configure(bg=t["bg_editor"], fg=editor_fg)
+        self.txt_mtl_all_list.tag_configure("mtl_status_ready", foreground=t.get("accent_green", t["misora_pink"]), font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_translating", foreground=t.get("accent_blue", t["misora_pink"]), font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_error", foreground=t.get("accent_red", t["accent_yellow"]), font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_locked", foreground=t["fg_muted"], font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_empty", foreground=t["fg_muted"], font=("Segoe UI", 9))
+
+        self.txt_mtl_all_list.tag_configure("mtl_block_header", foreground=t["misora_pink"], font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_block_src", foreground=t["fg_muted"], font=("Segoe UI", 8))
+        self.txt_mtl_all_list.tag_configure("mtl_block_tr", foreground=editor_fg, font=("Segoe UI", 9))
+        self.txt_mtl_all_list.tag_configure("mtl_block_selected", background=t["highlight_bg"], foreground=hl_fg)
+
+        if hasattr(self, "txt_mtl_all_scratchpad") and self.txt_mtl_all_scratchpad.winfo_exists():
+            self.txt_mtl_all_scratchpad.configure(bg=t["bg_editor"], fg=editor_fg, insertbackground=t["misora_pink"])
+
+    def _set_mtl_drawer_mode(self, mode: str) -> None:
+        if mode == "all_script":
+            self._mtl_drawer_mode = "all_script"
+            if hasattr(self, "btn_mtl_mode_dialogue"):
+                self.btn_mtl_mode_dialogue.configure(style="TButton")
+            if hasattr(self, "btn_mtl_mode_all_script"):
+                self.btn_mtl_mode_all_script.configure(style="Pink.TButton")
+            if hasattr(self, "btn_mtl_refresh_all") and self._is_widget_packed(self.btn_mtl_refresh_all):
+                self.btn_mtl_refresh_all.pack_forget()
+            for w_name in ("_mtl_dialogue_ctx_bar", "_mtl_dialogue_wrap"):
+                w = getattr(self, w_name, None)
+                if w is not None and w.winfo_exists() and self._is_widget_packed(w):
+                    w.pack_forget()
+            body = getattr(self, "mtl_cards_body", None)
+            if body is not None and body.winfo_exists():
+                for child in list(body.winfo_children()):
+                    child.destroy()
+            if hasattr(self, "_mtl_drawer_cards") and isinstance(self._mtl_drawer_cards, dict):
+                self._mtl_drawer_cards.clear()
+            if hasattr(self, "mtl_all_script_frame") and self.mtl_all_script_frame.winfo_exists():
+                if not self._is_widget_packed(self.mtl_all_script_frame):
+                    self.mtl_all_script_frame.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+            self._refresh_mtl_drawer_box()
+            return
+
+        self._flush_mtl_all_scratchpad()
+        if hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
+        self._mtl_drawer_mode = "dialogue"
+        if hasattr(self, "btn_mtl_mode_dialogue"):
+            self.btn_mtl_mode_dialogue.configure(style="Pink.TButton")
+        if hasattr(self, "btn_mtl_mode_all_script"):
+            self.btn_mtl_mode_all_script.configure(style="TButton")
+        if hasattr(self, "mtl_all_script_frame") and self.mtl_all_script_frame.winfo_exists():
+            if self._is_widget_packed(self.mtl_all_script_frame):
+                self.mtl_all_script_frame.pack_forget()
+        if hasattr(self, "btn_mtl_refresh_all") and not self._is_widget_packed(self.btn_mtl_refresh_all):
+            self.btn_mtl_refresh_all.pack(side="right")
+        if hasattr(self, "_mtl_dialogue_ctx_bar") and not self._is_widget_packed(self._mtl_dialogue_ctx_bar):
+            self._mtl_dialogue_ctx_bar.pack(fill="x", padx=6, pady=(0, 4))
+        if hasattr(self, "_mtl_dialogue_wrap") and not self._is_widget_packed(self._mtl_dialogue_wrap):
+            self._mtl_dialogue_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+        self._rebuild_mtl_drawer_cards()
+
+    def _set_mtl_drawer_engine_enabled(self, engine_name: str, enabled: bool) -> None:
+        if engine_name not in self._MTL_DRAWER_ENGINE_ORDER:
+            return
+        self._mtl_drawer_enabled_engines[engine_name] = bool(enabled)
+        if engine_name in self._mtl_drawer_engine_vars:
+            self._mtl_drawer_engine_vars[engine_name].set(bool(enabled))
+        self._rebuild_mtl_drawer_cards()
+        self._save_user_prefs(silent=True)
+
+    def _on_mtl_drawer_engine_toggled(self, engine_name: str) -> None:
+        var = self._mtl_drawer_engine_vars.get(engine_name)
+        if var is not None:
+            self._mtl_drawer_enabled_engines[engine_name] = bool(var.get())
+        self._rebuild_mtl_drawer_cards()
+        self._save_user_prefs(silent=True)
 
