@@ -1,0 +1,101 @@
+Network access works in the sandbox — good, I can do a real evidence-based inspection instead of relying on truncated extractions. Let me pull the full documents and the repo tree.
+# Independent Architectural Critique — `MisoraApp` Decomposition (DEF-10, post-MOD-05)
+
+## 0. Evidence & Reachability Disclosure (read this first)
+
+Per your instruction, here is exactly what I could and could not verify:
+
+| Artifact | Status |
+|---|---|
+| `<POST_MOD05_MAIN_SHA>` | **Unresolvable placeholder.** Public `main` HEAD is `e935395ee082` = merge of **MOD-04 (v1.4.15.23)**, not MOD-05. |
+| `PROJECT_STATE.md`, `AGENTS.md` | Read in full from public `main`. State snapshot is `v1.4.15.23`; it reports **668** discovered tests at MOD-04, not 673. Your "673 / v1.4.15.24" claim is plausible (+5 extraction-guard tests, matching the MOD-02/03/04 pattern) but **unverified on any reachable ref**. |
+| `docs/architecture/MISORA_SYMBOL_INDEX.md` | Downloaded in full (117 KB, indexed revision `246fecf9…`, pre-MOD-05) and parsed programmatically: **521 declarations in `misora.py`, 433 `MisoraApp` methods**, class span L737–L20633. |
+| `ui/` on public `main` | Verified via git tree: `geometry.py`, `theme_utils.py`, `widgets.py`, `dialogs/common.py`, `dialogs/mtl.py`. **`ui/dialogs/xuat.py` does not exist on public `main`.** |
+| `tests/` | 87 test files enumerated via git tree; names verified. **I did not read individual test bodies** — test-seam claims below come from `PROJECT_STATE.md`'s own MOD-02/03/04 verification records plus symbol-level evidence. |
+| `Misora-Reference` split | `INDEX.md` read in full (28 parts, 20,634 lines, SHA `155e52ed…`). I read part 007 source (ribbon region) and context manifests for parts 002, 012, 014, 018, 023, 028. **Full byte-level reassembly + whole-file SHA verification failed** (sandbox network resets) — I will not claim it. However, every context manifest embeds the same source SHA and confirms the post-MOD-05 layout: `MisoraApp` at **L708–L20590**, `from ui.dialogs.xuat import ImportFromXUATDialog, XuatCleanupSettingsDialog, XuatCleanupDialog, _XuatBoxSnapshot, _XuatDocSnapshot` present. MOD-05 line numbers = pre-MOD-05 index **−29** (verified at 4 independent anchors: `__init__` 711, `_commit_widget_edit` 12448, `on_export_script` 20143, class end 20590). |
+
+**Bottom line:** your MOD-05 state is real in the Reference snapshot but not on public `main`. Push it before commissioning further slices; every line number I cite below is from the pre-MOD-05 index (subtract 29 for your working tree).
+
+---
+
+## 1. Architecture Pattern: **(C) Hybrid — but not the hybrid you described**
+
+Your option C proposes controllers for "persistence/search/MTL." My evidence-based correction: **persistence is the worst controller candidate in this codebase; MTL is the best.** Recommended split:
+
+**Thin "partial-class" mixins for everything that writes `self.<widget>` state. App-receiving coordinators (the existing `_ProgressTaskManager(app)` pattern) only for async worker workflows. The transactional kernel never leaves `MisoraApp`.**
+
+Why (A)-style mixins for views is correct here, not lazy:
+- `_build_main_panels` alone creates **dozens of cross-domain widget attributes** (`self.txt_results`, `self.txt_opened_files`, `self.ribbon_frame`, `self.btn_format_buttons`, `self.actions_bar`, `self.view_group`, `self.entry_speaker`, …) that are read by theme, search, MTL, and commit code. A controller owning these forces either forwarding properties on `app` (boilerplate + `mock.patch.object(app, ...)` friction) or rewriting hundreds of references — both violate your constraints 1–2.
+- The live-theme contract is `_tag_role(widget, role)` with role strings (`"ribbon"`, `"ribbon_primary_btn"`, `"check_ribbon"`, `"actions_toolbar"`, `"sash"`, …) walked by `_apply_theme_and_fonts_live` (365 L) and `_apply_styles` (362 L). Mixins preserve `self` identity, so this machinery is untouched. Controllers re-parenting widgets would silently break it.
+- Tk variables are created `master=self` and enumerated in a **class-level `_TK_VAR_ATTRS` tuple (33 names)** that teardown iterates (verified at post-MOD-05 L1304–1315). Mixins keep this contract trivially; controllers owning variables break it.
+
+Why (B) full controllers is wrong here:
+- The kernel is a knot, not a layer: `is_box_locked` has **23 callers** across MTL/paste/replace/wrap/ruby/box-ops; `_commit_widget_edit` has **15 callers**; `_resync_box_indices_from_uids` **11**; `open_file` **13 callers and ~45 attributes**. A "DocumentController" boundary would cut through every one of these, requiring a ~50-method port protocol. That is a rewrite, not a Strangler Fig slice.
+- Your own MOD-04 already proved the seam cost: `ui/dialogs/mtl.py` needed `_resolve_legacy_callable(name, fallback)` and `_resolve_norm_meta_path_key(app, fp)` — **call-time** resolution of `misora.*` so `mock.patch` keeps working. Any controller that captures function references at construction time breaks tests that patch after init.
+
+Why MTL/search-worker/XUAT-index *are* good coordinator candidates: they own self-contained async state (`_mtl_all_executor`, `_mtl_all_batch_cancel`, `_mtl_all_batch_gen`, `_mtl_all_req_seqs`, `_latest_applied_mtl_seq`; `_xuat_index_thread/_queue/_seq/_cancel/_poll_id/_callbacks`), have few inbound kernel calls, and `_ProgressTaskManager(app)` in `ui/widgets.py` is the proven in-repo precedent. **Mandatory condition:** every moved method keeps a 1–3-line delegator on `MisoraApp` so `app._poll_mtl_queue`, `misora.*` patches, and AST/source-inspection tests survive.
+
+Mixin discipline (non-negotiable, or (A)'s hidden-coupling risk becomes real):
+1. Flat MRO: `class MisoraApp(ChromeMixin, PanelsMixin, …, tk.Tk)` — one level, no diamonds, `tk.Tk` last.
+2. **No mixin `__init__`, no `super()` chains, no class-level state.** All initialization stays in `MisoraApp.__init__` in the exact verified order: `_load_user_prefs → _detect_environment → _apply_styles → _build_menu → _build_search_bar → _build_main_panels → _build_side_drawer → _build_status_bar → _apply_theme_and_fonts_live → _bind_shortcuts → _init_drag_and_drop → _install_exception_hooks → … → _deferred_restore`.
+3. One owning mixin per `self.*` attribute; cross-mixin calls only through kernel methods. Add an AST guard test: no method name defined in two mixins; `_TK_VAR_ATTRS` covers every `var_*` created.
+
+Candid caveat: mixins do **not** decompose the runtime god-object — `MisoraApp` remains one class with ~430 methods. What you buy is file-level ownership, navigability, and a stable T-08 surface. That is the honest trade, and for this codebase it is the right one.
+
+---
+
+## 2. Slice Roadmap (exact domains, verified line spans)
+
+**Wave A — unblocks T-08 at MOD-08; stop-and-ship option after any slice.**
+
+| Slice | Target | Exact methods (pre-MOD-05 lines) | ~Lines | Coupling risk |
+|---|---|---|---:|---|
+| MOD-06 | `ui/mixins/chrome.py` | `_build_menu` (3470–3889), `_build_search_bar` + `_show/_hide_replace_row` (3890–4088), `_build_status_bar` (7838–7879), `set_status`/`_reset_status`/`show_toast`/`_display_toast`/`_dismiss_toast` (2312–2474), `_sync_edit_menu_states`, `_sync_recent_files_menu`, `_sync_debug_menu_states`, `_sync_external_editor_menu` | ~950 | Low. Establishes mixin pattern + AST guards. |
+| MOD-07 | `ui/mixins/shell_integration.py` | 17253–17784: file context menus, external editor, `on_launch_datamine`, folder openers, `on_open_paths_dialog` (207 L) | ~530 | Lowest in the class — leaf `subprocess`/`webbrowser`/`filedialog` + prefs. |
+| MOD-08 | `ui/mixins/panels.py` | **`_build_main_panels` (4089–5670, 1,582 L) moved wholesale, zero internal cuts**, + `_update_empty_state_visibility` | ~1,610 | Mechanical move only. **T-08 unblocked after this slice.** |
+| MOD-09 | `ui/mixins/side_drawer.py` | 6840–7549 (drawer build, customize tab 224 L, glossary tab, font/theme handlers) + `_toggle_side_drawer_pin` | ~720 | Medium — handlers call theme kernel, which stays. |
+| MOD-10 | `ui/mixins/speaker_autocomplete.py` | 5712–6188 (24 methods) | ~480 | Cohesive popup; note it uses the `withdraw`/`deiconify` overrides — those stay on app. |
+| MOD-11 | `ui/mixins/all_script_view.py` | `_as_*` cluster (10972–11616, 33 methods) + `_AllScriptPoolCard`/`_AllScriptBox0Card` + continuous render/focus/guards (11617–11789). **`_flush_continuous_card_edits` / `_on_card_text_edited` / `_card_widgets` ownership stay in kernel.** | ~980 | Medium-high; card↔commit boundary is the trap (see §3). |
+| MOD-12 | `ui/controllers/mtl_drawer.py` (coordinator + delegators; fallback: mixin) | 17795–19478: drawer + all-script MTL, `_poll_mtl_queue`, `_poll_mtl_drawer_queue`, batch/gen state | ~1,680 | Highest seam density (`test_p3_s11/s20/s21`, `test_s6_threading_decoupling`). Run the seam inventory *before* choosing controller vs mixin. |
+
+**Wave B — optional, post-T-08, only if still paying rent:** search runtime (14223–14792, ~570 L — worker/queue/results only, **not** replace), XUAT index async glue (19884–20171), DnD (2535–3005), theming (`_apply_styles` + `_apply_theme_and_fonts_live` + helpers, ~800 L), rulers/preview (~900 L).
+
+**Never extract (the kernel):** `__init__`/teardown/`destroy`/exception hooks; prefs load/save; `open_file`/`_update_views`/`close_file`/`_prune_document_caches`; the commit cluster (`_commit_widget_edit`, `_commit_speaker_edit`, `_on_dialogue_edited`, `_on_box0_metadata_edited`, quick-edit flush); dirty/checkpoint/title (`_mark_document_dirty`, `_dirty_state_changed`, `_record_saved_checkpoint`, `_evaluate_checkpoints_for_op`); undo/redo/`_apply_delta` (704 L); locks/UID resync; `on_replace_next`/`on_replace_all` (910 L); box new/copy/cut/paste; `on_save`/`_save_document_entry`/XUAT batch sync; Raw Commands.
+
+Two ordering judgments worth defending in your Phase 1 debate:
+- **Panels wholesale before any ribbon-internal split.** The 1,582-line method shares mid-method locals (`btn_bg`, `btn_hover`, `accent_bg`, `t`, `u_sz`) across the speaker row, ribbon, and actions bar. Cutting it into helpers *before* T-08 is wasted work — T-08 will rewrite the ribbon section anyway (and `T-08b/MAP-043 M-1/M-2 NOT PASS` is explicitly tied to that redesign per `PROJECT_STATE.md`). Isolate the file; let T-08 do the internal surgery with its own QA.
+- **MTL after the view mixins**, despite being the single biggest win, because it is the only Wave-A slice with worker/generation/teardown semantics and the densest patch-seam surface.
+
+---
+
+## 3. Hidden Traps (all verified against source/manifests)
+
+1. **`_commit_widget_edit` is a dispatcher, not a helper.** It fans out to `_commit_speaker_edit`, `_on_dialogue_edited`, `_on_card_text_edited`, `_on_box0_metadata_edited`, `_on_quick_edit_changed`, `_flush_quick_edit_session`, `_update_raw_view`, `_update_box0_char_counter`, `_mark_document_dirty`, `_dirty_state_changed` — and is called from **15 sites** including `on_undo`/`on_redo`/`on_text_cut`/`on_export_script`. Moving it to a controller breaks every `mock.patch.object(app, "_commit_widget_edit")` commit spy. The whole cluster stays together.
+2. **`_flush_active_widget` is the flush-before-switch invariant** — called by `_on_app_exit`, `close_file`, `open_file`, `on_enter_raw_edit_mode`, `open_project`, `save_project`. Any extracted workflow that switches documents without calling it loses edits silently.
+3. **Dual index/UID state:** `_locked_boxes`↔`_locked_box_uids`, `_modified_boxes`↔`_modified_box_uids`, `_original_jp_by_uid`, resynced by `_resync_box_indices_from_uids` (11 callers). A controller keeping its own copy desyncs on the first structural op.
+4. **`_TK_VAR_ATTRS` + `master=self`** (33 names, verified): teardown iterates this tuple; it is idempotent via `_teardown_done`/`_destroyed`, with `_exit_in_progress` guarding `_on_app_exit`. Controllers must not own Tk variables; coordinators must schedule `after()` on `app` and register shutdown at the same point in `_teardown_app_resources`.
+5. **Bindtag identity:** `"MisoraShortcuts"` must be the *first* bindtag (Rule 12); cards install it via `app._install_shortcuts_bindtag(self.txt_body)`; `_on_misora_shortcut` checks `grab_current()` and dispatches ~25 commands. Tk captures **bound methods at bind time** — moving handlers to a controller changes callback identity and defeats `patch.object(app, …)` in event-generate tests.
+6. **Source-inspecting tests already bit you:** MOD-02 touched `test_s8b4` "Rule 23 source loading," MOD-04 touched `test_p3_s20` "Guard 1 source loader" and `test_p3_s11` `get_function_src`. Every slice must inventory these loaders for the methods it moves and update them **in the same PR**, declared in scope per `AGENTS.md`.
+7. **Intentional "dead" code:** `self.btn_dash` is parented to `self` and deliberately unmapped ("Safeguard 1"); `on_apply_translation_clipboard` is a class-level alias (post-MOD-05 L20185). Your zero-deletion rule is load-bearing — `test_p3_s23_dead_code_cleanup` exists.
+8. **Image-reference retention + GDI ceiling:** icons live in `self.ico_*`, `btn_format_buttons`, `_all_script_render_images`, `_dialogue_preview_images` to prevent Tk photo GC. Extraction that drops these references blanks images; recreating them freely worsens the 10,000-GDI ceiling that already kills full `discover` (`Fail to allocate bitmap`, exit `2147483651`). New mixin modules must create **no Tk objects at import time**.
+9. **Late-binding + dual package layout:** source imports both `core.*` and `misora.core.*`; `mock.patch.object(misora, X)` only patches the facade. Keep re-exports as the same object identity; coordinators resolve `misora.*` at call time (the MOD-04 `_resolve_legacy_callable` pattern), never at import time (also satisfies your zero-circular-import rule).
+10. **`_norm_meta_path_key` has two seams** — the app staticmethod (9 callers) and `_resolve_norm_meta_path_key(app, fp)` in `ui/dialogs/mtl.py`. Both must survive.
+11. **Construction-order + splash contract:** `_deferred_restore` runs via after-idle with `_rpt` progress callbacks and `_caller_withdrew`-flagged `withdraw`/`deiconify` overrides. Mixins with side-effectful `__init__` or reordered builder calls break splash/session restore timing.
+12. **File hygiene gates:** CRLF purity, BOM-safe `compile()`, `pyc` count parity, `-W error::SyntaxWarning` — apply to every new `ui/mixins/*.py` exactly as MOD-01..04 did, plus symbol-index regen + `--check`.
+
+---
+
+## 4. Stopping Criterion
+
+**Stop when the residual is the transactional kernel — realistically `misora.py` ≈ 8,000–10,000 lines (~150–180 methods), not 2,000.**
+
+Wave A moves ~7,500 lines → ~13,100 remaining; Wave B takes it to ~9,600. The structural test, which beats any line target:
+
+> Stop splitting when every remaining method either (a) directly touches `open_documents` / `current_doc` / `undo_journal` / `is_dirty` / checkpoints / lock-UID state, (b) is lifecycle/teardown/prefs/theme application, or (c) is a ≤5-line delegator or legacy facade.
+
+Three candid corollaries:
+- **T-08 does not wait for DEF-10 to finish.** It is unblocked at MOD-08. If schedule pressure hits, ship T-08 after MOD-08–11 and treat Wave B as opportunistic.
+- **Do not extract the kernel into a "DocumentSession/DocumentController."** That is the over-engineering cliff: a ~45-attribute port protocol, 15-caller methods, and the entire `app._*` test contract rewritten for zero T-08 value. If a future product goal genuinely needs headless-testable editing, that is a v2 architecture decision with its own charter — not a Strangler Fig slice.
+- **Don't shred 20–60-line methods into helper files to hit a number.** Below the kernel boundary, navigation cost exceeds readability gain; the symbol index plus one-file-per-domain is the win you actually came for.
+
+**Process note for your Phase 1→3 workflow:** before each slice, run a mechanical seam inventory (`grep` tests for `mock.patch.object(misora` / `patch.object(app` / `ast.parse` / `getsource` against the exact method list of that slice) and attach the result to the Copilot prompt. The MOD-04 record shows this is where slices actually fail — not in the code move itself. And push MOD-05 to `main` first: right now the pinned state you're asking reviewers to audit exists only in a reference archive.

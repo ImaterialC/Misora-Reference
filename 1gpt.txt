@@ -1,0 +1,679 @@
+# **Misora architecture critique**
+
+## **0. Repository verification and scope limitation**
+
+**The requested commit cannot be verified from the identifier supplied.** `<POST_MOD05_MAIN_SHA>` is a placeholder, not a Git commit SHA.
+
+I checked the repository's live `main` reference. It currently resolves to:
+
+- **Branch:** `main`
+- **HEAD:** `e935395ee082825f1591951593a9286f6baff217`
+- **MOD-05:** [PR #9](https://github.com/ImaterialC/Misora-Editor/pull/9?utm_source=chatgpt.com), titled *Extract ImportFromXUATDialog, XuatCleanupSettingsDialog & XuatCleanupDialog into ui/dialogs/xuat.py*.
+
+There is an important discrepancy: PR #9 identifies `e935395...` as its base and says it remains open and unmerged. Its own verification section also says Windows/Python 3.12 tests were pending. Therefore, the live `main` I can verify is **not the claimed post-MOD-05&#x20;**`v1.4.15.24`**&#x20;main**. I will not represent its files or test results as evidence from that later state.
+
+I can still inspect the accessible base revision and the MOD-05 branch, identify the architectural implications, and give you a conditional recommendation. The distinction matters particularly for the new XUAT dialog extraction and the exact symbol index.
+
+## **1. What the source actually tells us**
+
+I used the MOD-05 branch at `a4caf48a8a8359b7a995e7cf11382afcfc9b1e10` as the closest available representation of `v1.4.15.24`.
+
+The relevant findings are:
+
+| Evidence           | Observation                                                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `misora.py`        | Full source was accessible; `MisoraApp` begins at line 708 and occupies nearly all the remaining application code.                                                   |
+| `ui/`              | Contains `geometry.py`, `theme_utils.py`, `widgets.py`, and `dialogs/` with `common.py`, `mtl.py`, and `xuat.py`.                                                    |
+| `PROJECT_STATE.md` | The MOD-05 branch reports `v1.4.15.24`, but explicitly records MOD-05 verification as pending.                                                                       |
+| `AGENTS.md`        | Confirms one Tk root, parent-owned dialogs, model/undo/persistence invariants, and worker/UI-thread separation.                                                      |
+| `tests/`           | Directory listing was accessible. I inspected relevant tests for dirty state, document closing, teardown, timers, shortcuts, toolbar behavior, and AST-based checks. |
+| Symbol index       | Accessible, but stale relative to the inspected branch.                                                                                                              |
+
+### **A significant symbol-index problem**
+
+The index reports:
+
+`Indexed Source Revision: 246fecf91cb7187b968507de5df6e64b853ebb5b`
+
+That is not the inspected MOD-05 branch revision. It also has demonstrably stale line references. For example:
+
+- The index locates `_build_main_panels` at line 4089; the inspected source has it at line 4060.
+- The index locates `_commit_widget_edit` at line 12477; the inspected source has it at line 12448.
+
+The index is explicitly described in `AGENTS.md` as a navigation aid, not an authority for reachability or runtime behavior.
+
+**My recommendation is to regenerate the index against the actual post-MOD-05 target before using it to plan extraction.** The existing index is useful for finding domains, but not for treating its line numbers or fingerprints as current evidence.
+
+Sources: [MOD-05 symbol index](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/docs/architecture/MISORA_SYMBOL_INDEX.md?utm_source=chatgpt.com), [MOD-05 Project State](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/PROJECT_STATE.md?utm_source=chatgpt.com), [AGENTS.md](https://github.com/ImaterialC/Misora-Editor/blob/e935395ee082825f1591951593a9286f6baff217/AGENTS.md?utm_source=chatgpt.com), [Technical Specification](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/docs/specs/TECHNICAL_SPEC.md?utm_source=chatgpt.com).
+
+# **2. Architecture pattern: choose C — Hybrid**
+
+
+
+Recommended
+
+**C. Cohesive mixins for the Tkinter application surface, with selective controllers for genuinely independent workflows.**
+
+
+
+I would not choose pure A or pure B for this particular codebase.
+
+The important distinction is that Misora's problem is not simply that `MisoraApp` has too many lines. It is that several different architectural responsibilities currently share one object and one lifecycle.
+
+The refactoring should separate those responsibilities without breaking the existing object contract.
+
+## **A. Cohesive mixins**
+
+This is the right extraction mechanism for the parts of Misora that are fundamentally Tkinter application methods.
+
+For example:
+
+```
+class MisoraApp(    RibbonMixin,    WorkspaceViewMixin,    SideDrawerMixin,    ShortcutMixin,    tk.Tk,):    ...
+```
+
+The exact order should be designed carefully, but the underlying concept is appropriate.
+
+Advantages:
+
+- `app._method()` remains available.
+- `MisoraApp._method` remains available through normal attribute lookup.
+- Existing callbacks can continue to receive `self`.
+- Existing widgets can remain owned by the same root.
+- No application-wide state-transfer exercise is required.
+- Existing tests that inspect individual inherited methods with `inspect.getsource()` can continue to work.
+
+This is particularly valuable because the test suite treats `MisoraApp` as a public compatibility surface, even though many of its methods are technically private.
+
+However, mixins have a serious limitation.
+
+**A mixin is not automatically an architectural boundary.**
+
+A 1,500-line `RibbonMixin` that references 80 unrelated `self.*` attributes has merely moved the problem into another file.
+
+I would require each mixin to have a documented responsibility and a short state-dependency contract.
+
+For example:
+
+| Mixin                | Responsibility                                                               |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `RibbonMixin`        | Ribbon construction, ribbon visibility, color controls, presentation updates |
+| `WorkspaceViewMixin` | Dialogue/All Script view construction and visual synchronization             |
+| `SideDrawerMixin`    | Customize, glossary and drawer presentation                                  |
+| `ShortcutMixin`      | Shortcut dispatch and bindtag registration                                   |
+| `SearchUiMixin`      | Search widgets, result presentation and search interaction                   |
+
+Do not give them independent constructors that initialize another set of application state.
+
+`MisoraApp.__init__` should remain the sole owner of root initialization and the ordering of application startup.
+
+## **B. Delegated controllers**
+
+Controllers are architecturally cleaner when a workflow has a real boundary.
+
+But there is a trap in using them too early.
+
+Consider:
+
+```
+self.search_controller = SearchController(self)
+```
+
+This looks like separation, but if `SearchController` accesses:
+
+```
+self.app.current_docself.app.open_documentsself.app.undo_journalself.app.txt_dialogueself.app._commit_widget_edit()self.app._dirty_state_changed()
+```
+
+then the controller is effectively another part of `MisoraApp`, with additional indirection.
+
+It has not achieved meaningful decoupling.
+
+A controller becomes worthwhile when it receives a bounded set of dependencies and communicates through defined callbacks or data objects.
+
+For example, a future search coordinator might receive:
+
+- Search engine
+- Immutable search request
+- Cancellation event
+- Result queue
+- Progress and completion callbacks
+
+That is a meaningful boundary because it does not need the entire Tk root.
+
+Likewise, the existing `core/` package already contains substantial domain functionality:
+
+- `core/search_engine.py`
+- `core/mtl_engine.py`
+- `core/xuat_index.py`
+- `core/xunity_sync.py`
+- `core/undo_journal.py`
+- `core/workspace.py`
+
+I would avoid creating additional controllers that simply forward calls into these existing engines.
+
+## **C. The hybrid I recommend**
+
+Use this division:
+
+**MisoraApp — the application composition root**
+
+Owns the single Tk root, Tk variables, shared application state, initialization order, and shutdown lifecycle.
+
+**UI mixins**
+
+Ribbon, views, drawer, shortcuts, search presentation.
+
+**Workflow coordinators**
+
+Only isolated worker and orchestration responsibilities.
+
+**Core services**
+
+Search, MTL, XUAT, undo, bundle and workspace logic.
+
+**Compatibility facade**
+
+Legacy imports, patch seams, method and attribute access.
+
+This architecture preserves the current Tkinter object model while allowing genuinely independent work to evolve separately.
+
+**My main trade-off:** this does not immediately eliminate all `self.*` coupling. That is intentional. Reducing coupling gradually is safer than introducing a new state-management architecture during a behavior-preserving stabilization phase.
+
+# **3. Exact extraction roadmap**
+
+I would prioritize extraction according to three things:
+
+1. How directly it enables T-08.
+2. How much behavior is tied to shared document state.
+3. How difficult it would be to preserve existing tests and lifecycle behavior.
+
+The following ordering is my recommendation.
+
+## **Phase 0 — Establish a trustworthy baseline**
+
+Before moving additional methods:
+
+- Identify the real post-MOD-05 commit SHA.
+- Regenerate `MISORA_SYMBOL_INDEX.md` at that revision.
+- Run its `--check`.
+- Record the current method-to-module inventory.
+- Inventory all `misora.*` patch seams used by tests.
+- Establish targeted Windows/Python 3.12 test batches.
+
+Do not make full `unittest discover` the only acceptance criterion. The recorded GDI ceiling makes that an unsuitable single gate.
+
+Also distinguish discovered test cases from executed results. The MOD-05 branch currently records its verification as pending.
+
+## **Phase 1 — Decompose&#x20;**`_build_main_panels`
+
+Highest priority
+
+This is the first major structural target.
+
+In the inspected source, `_build_main_panels()` begins at line 4060 and ends at approximately line 5642.
+
+It is responsible for much more than a ribbon:
+
+| Region    | Existing responsibility                  |
+| --------- | ---------------------------------------- |
+| 4080–4274 | Left navigation/search/opened-files dock |
+| 4274–4436 | Center workspace and dialogue header     |
+| 4436–4515 | View selection and preview controls      |
+| 4515–4601 | Speaker controls                         |
+| 4601–4790 | NGUI ribbon                              |
+| 4790–4935 | Edit action toolbar and history controls |
+| 4943–5276 | Dialogue view                            |
+| 5276–5443 | All Script view                          |
+| 5443–5642 | Quick Edit and Raw Commands areas        |
+
+The critical recommendation:
+
+**Do not simply move the entire&#x20;**`_build_main_panels()`**&#x20;method into a new&#x20;**`WorkspaceMixin`**.**
+
+That would reduce the size of `misora.py`, but would not give you a useful structure.
+
+First, split the builder into smaller methods while keeping it in `misora.py`. This should be a behavior-preserving internal decomposition, retaining widget construction order, parent relationships, packing order, bindings and callbacks.
+
+I would introduce boundaries corresponding to:
+
+- Left dock construction
+- Dialogue header construction
+- Ribbon row construction
+- Edit action toolbar construction
+- Dialogue view construction
+- All Script view construction
+- Bottom editor tabs construction
+
+These are proposed boundaries, not existing methods.
+
+Then move the appropriate builders into mixins.
+
+This staged approach gives you a much better opportunity to establish whether the new boundaries are actually cohesive before moving code between modules.
+
+## **Phase 2 — Extract ribbon and toolbar construction**
+
+Directly unblocks T-08
+
+Proposed module:
+
+`ui/mixins/ribbon.py`
+
+The most valuable existing areas are:
+
+| Existing method/region                 | Responsibility                 |
+| -------------------------------------- | ------------------------------ |
+| `_build_main_panels()` ribbon sections | Button and icon construction   |
+| `_set_ribbon_colors()`                 | Color state and swatch updates |
+| `_apply_active_ribbon_color()`         | Formatting command dispatch    |
+| `_apply_active_ribbon_gradient()`      | Gradient formatting dispatch   |
+| `on_open_color_picker()`               | Color-picker lifecycle         |
+| `_sync_preview_toggle_availability()`  | Preview-control state          |
+| `_update_top_header_title()`           | Header presentation            |
+| `_on_toggle_ngui_ribbon()`             | Ribbon visibility              |
+
+The physical ribbon controls are concentrated around lines 4436–4935 in the inspected source.
+
+This is the best first extraction for T-08 because it isolates the controls and layout that will eventually be redesigned without changing the editor's document model.
+
+One important exception:
+
+**Keep&#x20;**`apply_ngui_wrapper()`**&#x20;and the centralized edit-commit path out of a presentation-only ribbon module.**
+
+`apply_ngui_wrapper()` does considerably more than insert formatting text. It handles lock checks, compiled-preview state, continuous-view transitions, Quick Edit flushing, text insertion and `_commit_widget_edit()`.
+
+That is editing behavior, not merely ribbon presentation.
+
+The ribbon should issue commands through the existing application interface rather than own a second editing implementation.
+
+The extraction PR must not simultaneously redesign buttons, change icons, alter callbacks or adjust responsive layout. Those belong to the separate T-08 work.
+
+## **Phase 3 — Extract the remaining view and presentation domains**
+
+After ribbon construction is isolated:
+
+| Order | Proposed module               | Source domain                                                      |
+| ----- | ----------------------------- | ------------------------------------------------------------------ |
+| 3.1   | `ui/mixins/workspace_view.py` | Dialogue and All Script view builders                              |
+| 3.2   | `ui/mixins/side_drawer.py`    | `_build_side_drawer`, customize and glossary presentation          |
+| 3.3   | `ui/mixins/search_ui.py`      | `_build_search_bar`, result presentation and search-bar visibility |
+| 3.4   | `ui/mixins/notifications.py`  | Status and toast presentation                                      |
+
+This grouping is intentional.
+
+The UI builder can move without moving the whole workflow behind its buttons. For example, the search bar can be extracted while the underlying replacement operation remains in its existing application workflow.
+
+Likewise, the Customize tab can move as a UI builder without simultaneously redesigning preference persistence.
+
+## **Phase 4 — Extract shortcut handling**
+
+Proposed module:
+
+`ui/mixins/shortcuts.py`
+
+The relevant existing methods include:
+
+- `_install_shortcuts_bindtag()`
+- `_on_misora_shortcut()`
+- `_bind_shortcuts()`
+- `_show_csif_paste_chooser()`
+- `_handle_editor_csif_paste()`
+
+This is worthwhile but should happen after the view-building work because the shortcut registration depends on the widgets that the view builders create.
+
+It is a moderately risky extraction, not a trivial utility move.
+
+## **Phase 5 — Extract Search and Replace responsibilities**
+
+Search is a reasonable candidate for a later cohesive domain extraction.
+
+However, I would separate the presentation and asynchronous search coordination from the replacement/undo transaction.
+
+The existing `core/search_engine.py` already provides a meaningful search-engine boundary.
+
+The UI-specific queue polling, results rendering and navigation could be extracted while retaining the existing app-facing interface.
+
+`on_replace_all()` and other replacement operations are more deeply coupled to:
+
+- Current document and open-document collection
+- Per-document undo
+- Locked boxes
+- Multi-segment dialogue preservation
+- Dirty-state updates
+- Backup and persistence behavior
+
+I would not force those methods into a generic search controller merely to remove lines from `misora.py`.
+
+## **Phase 6 — MTL and XUAT coordination**
+
+These are good future candidates for selective controllers, but not my first extraction targets.
+
+For MTL, the dialogs and core engine are already separated. The remaining MTL drawer workflow is still strongly coupled to:
+
+- Active document identity
+- Box identity
+- Source hashes
+- Request sequence numbers
+- Worker queues
+- UI polling
+- Edit commits
+
+For XUAT, the existing `core/xuat_index.py`, `core/xunity_sync.py` and cleanup services already provide much of the necessary separation.
+
+A future coordinator can be useful, especially for queue dispatch and immutable worker requests. However, do not introduce a new controller that owns the document and undo state independently of `MisoraApp`.
+
+The existing MOD-05 approach of dynamic legacy-symbol resolution is a useful compatibility precedent. Both `ui/dialogs/mtl.py` and `ui/dialogs/xuat.py` resolve legacy symbols through `sys.modules.get("misora")`, rather than importing `misora` at module initialization.
+
+Sources: [misora.py at MOD-05](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/misora.py?utm_source=chatgpt.com), [MTL dialogs](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/ui/dialogs/mtl.py?utm_source=chatgpt.com), [XUAT dialogs](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/ui/dialogs/xuat.py?utm_source=chatgpt.com).
+
+# **4. Hidden traps inside&#x20;**`MisoraApp`
+
+These are the areas where I think a seemingly successful extraction could introduce subtle regressions.
+
+## **4.1&#x20;**`_commit_widget_edit()`**&#x20;is a central semantic boundary**
+
+This is probably the most important method to protect.
+
+It is not merely a text-change callback. Its behavior spans:
+
+- Quick Edit session flushing
+- Read-only All Script protection
+- Box 0 metadata edits
+- Dialogue editing
+- Continuous-view card editing
+- Speaker editing
+- Undo recording
+- Dirty-state updates
+
+The implementation at the inspected source's line 12448 explicitly handles several distinct editing surfaces.
+
+A naive extraction might make the ribbon or editor controller commit directly to the model, bypassing the established path.
+
+That could result in:
+
+- A document being modified without an undo delta.
+- Duplicate undo records.
+- A dirty marker not being updated.
+- Stale editor contents being committed after document switching.
+- A read-only view accidentally mutating the document.
+
+My recommendation: preserve exactly one canonical commit implementation.
+
+It can eventually reside in an editing mixin, but the app must not develop multiple competing implementations.
+
+## **4.2&#x20;**`_mark_document_dirty()`**&#x20;and&#x20;**`_dirty_state_changed()`**&#x20;are deliberately different**
+
+This distinction is easy to accidentally destroy.
+
+`_mark_document_dirty()` is documented in the inspected code as a flag-only operation:
+
+- Updates `open_documents[path]["dirty"]`.
+- Updates `is_dirty` for the active file.
+- Performs no Tk operations.
+- Is safe for worker-thread use under its documented restrictions.
+
+`_dirty_state_changed()` is UI synchronization:
+
+- Mirrors the active document's authoritative dirty flag.
+- Updates the window title.
+- Refreshes the Opened Files dock.
+- Synchronizes undo/redo menu state.
+
+The current design prevents dirty state from one document being confused with another.
+
+Do not merge these methods into one controller callback.
+
+In particular, a worker must never invoke `_dirty_state_changed()` as part of a background translation or indexing result.
+
+The existing `tests/test_s2_dirty_contract.py` is especially important here. It checks cross-file dirty isolation, no-op commits, write failures, XUAT synchronization failures and per-document undo checkpoints.
+
+## **4.3&#x20;**`open_documents`**&#x20;is shared application state, not an implementation detail**
+
+There is no small, isolated persistence object behind the entire editor.
+
+Many methods directly reference the open-document dictionary.
+
+Tests also directly manipulate it, for example:
+
+```
+self.app.open_documents[path]["dirty"] = Trueself.app._dirty_state_changed()
+```
+
+Other workflows use it for:
+
+- Dirty-state authority
+- Saving inactive documents
+- Closing files
+- Restoring saved checkpoints
+- Bundle environment ownership
+- Document identity and cache management
+- Undo lifecycle
+
+I would not replace it with a controller-owned document map during DEF-10.
+
+That would substantially increase the risk and the test-seam migration burden.
+
+## **4.4 Undo, edit commits and navigation form one connected system**
+
+The technical specification explicitly requires pending edits to be flushed before:
+
+- Undo and redo
+- Saving
+- Closing
+- Navigation
+- Rebuilding views
+
+The order of operations matters.
+
+For example, `on_undo()` flushes Quick Edit, commits the active widget, checks whether the operation involves closed documents, and then applies deltas with controlled UI refresh.
+
+Moving the undo implementation away from the commit system risks breaking that ordering.
+
+The same goes for `on_replace_all()` and cross-box paste.
+
+I would leave the core transaction boundary together until there is a much stronger reason to separate it.
+
+## **4.5&#x20;**`after()`**&#x20;callbacks and teardown are a serious lifecycle hazard**
+
+This is one of the areas where I would be particularly conservative.
+
+The inspected code has timers for:
+
+- Status notifications
+- Toast dismissal
+- Drag-and-drop
+- Continuous-view resizing
+- Speaker focus handling
+- Search queue polling
+- MTL queue polling
+- XUAT indexing
+- Quick Edit deferred processing
+- Session restoration
+
+Some are tracked in explicit attributes; others are anonymous deferred callbacks.
+
+`_teardown_app_resources()` cancels both the known job attributes and all remaining Tk `after` jobs through the interpreter.
+
+That global sweep is part of the established lifecycle protection.
+
+Creating a new timer manager for each extracted module could accidentally leave callbacks alive after `MisoraApp.destroy()`.
+
+My recommendation:
+
+- Keep the root as the scheduler owner.
+- Preserve the existing job-attribute names and cancellation behavior.
+- Do not migrate timer ownership piecemeal.
+- Do not permit worker threads to call Tk scheduling methods.
+- Preserve weak-reference release and idempotent teardown behavior.
+
+The existing `tests/test_stab_w0_02_teardown_lifecycle.py` and `tests/test_stab_w0_03_timer_dialog_hygiene.py` are essential regression tests.
+
+## **4.6 Tk variables must retain their root ownership**
+
+The project specification requires exactly one `tk.Tk()`.
+
+It also relies on explicit `master=self` for Tk variables.
+
+Do not introduce additional application roots or let a new coordinator own independent Tk variables.
+
+A mixin can create widgets and variables using the same `self` root, but it must not create a second independent Tk lifecycle.
+
+This is one reason mixins are safer than a premature controller-based rewrite of the view construction.
+
+## **4.7 Shortcuts are more complicated than ordinary button bindings**
+
+`MisoraShortcuts` is explicitly installed as the first bindtag on editor widgets.
+
+The dispatch also contains safeguards for:
+
+- IME composition
+- AltGr
+- Native copy/cut/select behavior
+- CSIF paste detection
+- Shortcut collisions
+- Modal dialogs
+
+The tests check that the bindtag exists and that the intended native key handling remains intact.
+
+Moving these methods into a controller is possible, but the controller must preserve class-level binding behavior and the event dispatch sequence.
+
+I would prefer a mixin here.
+
+## **4.8 Monkeypatching&#x20;**`misora.*`**&#x20;is a hidden module-boundary contract**
+
+This is the biggest architectural problem with blindly extracting methods into new modules.
+
+Consider:
+
+```
+# In misora.pysave_bundle_story(...)
+```
+
+A test does:
+
+```
+mock.patch.object(misora, "save_bundle_story")
+```
+
+If the implementation is moved into `ui/controllers/persistence.py` and imports the original function directly, that mock may no longer intercept the call.
+
+The reason is straightforward: a function resolves global variables in the namespace where the function was defined.
+
+Moving the function changes that namespace.
+
+The existing MOD-05 pattern addresses this through dynamic legacy-symbol resolution:
+
+```
+misora_mod = sys.modules.get("misora")
+```
+
+The new module can use the patched legacy value when the module is loaded, while retaining standalone fallback behavior.
+
+I would formalize this into a small compatibility mechanism rather than independently reinventing the lookup pattern in every future module.
+
+It must satisfy both requirements:
+
+- The module can be imported without `misora` being loaded.
+- Legacy test patches against `misora.*` still intercept the intended operation.
+
+One further warning: shared Tkinter module objects make patches such as `misora.messagebox.showerror` relatively straightforward to preserve, but this does not automatically preserve patches for application globals such as `CONFIG_PATH`, `save_bundle_story` or `translate_async`.
+
+Those require explicit compatibility handling.
+
+## **4.9 AST-inspecting tests will not all survive automatically**
+
+There are two different kinds of tests to consider.
+
+**Method access and introspection**
+
+An inherited method remains available through `MisoraApp._method` and `app._method`. `inspect.getsource()` can also inspect an inherited method's original definition.
+
+**Source-layout assumptions**
+
+An AST test that directly parses `misora.py` and searches for `class MisoraApp` and a particular method body may fail after that method moves into a mixin.
+
+A concrete example is the `get_function_src()` helper in `tests/test_p3_s11_mtl_threading.py`, which has an inspection path and an AST fallback.
+
+Another example is `tests/test_stab_w2_03_t08b1_narrow_reachability.py`, which parses `misora.py` and uses AST source spans to count particular `winfo_ismapped()` call sites.
+
+The test is coupled to source organization, not just runtime behavior.
+
+That is not a reason to prohibit all extraction. It is a reason to classify tests before moving code.
+
+I would preserve their functional invariants while deliberately updating source-location-dependent checks to examine the correct module or inspect the actual callable.
+
+Do not silently weaken those tests or remove their assertions.
+
+Relevant examples: [S11 MTL threading](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/tests/test_p3_s11_mtl_threading.py?utm_source=chatgpt.com), [T-08b narrow reachability](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/tests/test_stab_w2_03_t08b1_narrow_reachability.py?utm_source=chatgpt.com), [dirty contract](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/tests/test_s2_dirty_contract.py?utm_source=chatgpt.com), [teardown lifecycle](https://github.com/ImaterialC/Misora-Editor/blob/a4caf48a8a8359b7a995e7cf11382afcfc9b1e10/tests/test_stab_w0_02_teardown_lifecycle.py?utm_source=chatgpt.com).
+
+# **5. When should you stop splitting?**
+
+My recommendation is to stop when the remaining `MisoraApp` represents a cohesive application root and its core workflows, rather than continuing until every method has its own module.
+
+# **11,000–13,000**
+
+Suggested approximate target for `misora.py`, not a mandatory acceptance threshold.
+
+Starting from approximately 20,600 lines, this is a reasonable destination after extracting the major presentation and independent workflow domains.
+
+I would not pursue a target of 5,000 lines or less simply because a smaller entry-point file looks cleaner.
+
+That would create pressure to split the most connected parts of the program:
+
+- Edit commits
+- Dirty-state authority
+- Undo and redo
+- Document lifecycle
+- Open-document state
+- Persistence
+- Tk scheduling and teardown
+
+Those are precisely the areas where extraction creates the greatest behavior-preservation risk.
+
+### **The actual stopping boundary**
+
+I would stop splitting when these conditions are met:
+
+1. The ribbon and main view construction are independently navigable.
+2. Search, drawer and shortcut responsibilities have recognizable boundaries.
+3. Existing domain engines remain the authoritative owners of their respective domain operations.
+4. `MisoraApp` remains the sole root and owner of shared Tk lifecycle.
+5. The central edit/undo/dirty/document lifecycle remains coherent.
+6. The remaining mixins have identifiable responsibilities rather than becoming miscellaneous containers.
+7. No controller needs unrestricted access to the entire application simply to operate.
+8. All required legacy method paths and patch seams remain available.
+9. The symbol index is current and the targeted Windows regression gates remain green.
+
+At that point, additional splitting should require a concrete maintenance problem, not a line-count objective.
+
+# **6. Final trade-off assessment**
+
+| Approach         | Risk for Misora                  | Long-term value  | My assessment                                      |
+| ---------------- | -------------------------------- | ---------------- | -------------------------------------------------- |
+| Pure mixins      | Low–medium                       | Medium           | Useful, but can preserve excessive hidden coupling |
+| Pure controllers | High                             | Potentially high | Too disruptive as the next step                    |
+| Hybrid           | Medium–low when staged carefully | High             | Best balance                                       |
+
+The most important architectural decision is not whether to call something a mixin or a controller.
+
+It is whether the extraction preserves the existing ownership of state and behavior.
+
+A thin mixin around the existing Tk root is useful. A controller holding the entire app is not necessarily useful. A controller receiving immutable inputs and returning results is genuinely useful.
+
+I would also make one explicit policy decision:
+
+**Do not extract the central document-editing and persistence transaction system just to make&#x20;**`misora.py`**&#x20;smaller.**
+
+Its current behavior has been refined by numerous stabilization fixes. It should be treated as a protected architectural core during the next extraction wave.
+
+## **My recommended direction**
+
+Proceed with the hybrid approach, starting with the decomposition of `_build_main_panels()` and the extraction of its ribbon and toolbar builders.
+
+That delivers the most direct benefit for T-08 while leaving the sensitive editing and document lifecycle machinery undisturbed.
+
+Keep the actual T-08 redesign in its own authorized workstream. The current project state still records the feature freeze and pending T-08-related work, so structural extraction should not become an accidental redesign.
+
+One final qualification: this is a source-based architectural critique of the accessible MOD-05 branch, not a fresh Windows runtime audit. I have not executed the 673 tests or verified the MOD-05 Windows/Tk lifecycle on this environment. The exact post-MOD-05 `main` SHA must be supplied or published before this can be considered an audit of that exact pinned main revision.
+
+**My overall judgment:** Misora does not need a new architecture from scratch. It needs a carefully staged separation of its presentation surface from its established application-state and editing core. The hybrid approach does that with the least unnecessary architectural disruption.

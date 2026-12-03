@@ -1,0 +1,574 @@
+Saya sudah menelusuri kedua repository, struktur kode, beberapa hasil refactoring, dokumentasi arsitektur, dan Pull Request yang sedang berjalan.
+
+Pendapat saya: **ide Anda benar, dan arah pengembangannya sudah cukup bagus. Namun, pekerjaan pemisahan saat ini baru menyelesaikan sebagian masalah. Ada satu masalah arsitektur yang jauh lebih besar yang masih tersisa.**
+
+Saya akan menjelaskan berdasarkan kondisi kode yang saya periksa, bukan sekadar teori pemrograman.
+
+# **1. Kondisi Misora saat ini**
+
+`misora.py`**&#x20;— main branch, pemeriksaan 3 Desember 2026**
+
+# **23.083 baris**
+
+Sekitar 1,07 MB kode Python
+
+# **433**
+
+Metode di dalam MisoraApp
+
+# **87**
+
+File pengujian di tests/
+
+# **17**
+
+Modul di core/ termasuk **init**
+
+# **3**
+
+Modul dialog UI yang sudah diekstrak
+
+Angka dihitung dari kode dan struktur repository, bukan perkiraan berdasarkan README.
+
+Yang menarik, Misora sebenarnya sudah memiliki fondasi modular.
+
+Struktur saat ini:
+
+```
+Misora-Editor/
+│
+├── core/
+│   ├── story_ast.py
+│   ├── bundle_io.py
+│   ├── undo_journal.py
+│   ├── search_engine.py
+│   ├── script_codec.py
+│   ├── xunity_sync.py
+│   ├── xuat_index.py
+│   ├── xuat_cleanup.py
+│   ├── mtl_engine.py
+│   ├── workspace.py
+│   ├── security.py
+│   └── ...
+│
+├── ui/
+│   ├── geometry.py
+│   ├── theme_utils.py
+│   ├── widgets.py
+│   └── dialogs/
+│       ├── common.py
+│       └── mtl.py
+│
+├── assets/
+│
+├── tests/
+│
+└── misora.py
+```
+
+Referensi:
+
+- [Folder core](https://github.com/ImaterialC/Misora-Editor/tree/main/core?utm_source=chatgpt.com)
+- [Folder ui](https://github.com/ImaterialC/Misora-Editor/tree/main/ui?utm_source=chatgpt.com)
+- [File utama misora.py](https://github.com/ImaterialC/Misora-Editor/blob/main/misora.py?utm_source=chatgpt.com)
+
+Menurut saya, pemisahan `core/` adalah keputusan yang sangat tepat.
+
+Misora sudah mempunyai pemisahan antara beberapa tanggung jawab penting:
+
+- Story AST dan representasi data.
+- Pembacaan dan penulisan Unity3D.
+- Undo/Redo.
+- Search Engine.
+- Workspace.
+- XUAT.
+- Machine Translation.
+- Encoding dan keamanan.
+
+Artinya, fondasi pemisahan business logic dari GUI sebenarnya sudah ada.
+
+**Masalah yang tersisa terpusat pada lapisan aplikasi GUI.**
+
+# **2. Masalah terbesar: MisoraApp masih terlalu besar**
+
+Ini bagian yang paling ingin saya tekankan.
+
+Di dalam `misora.py`, ada sebuah kelas:
+
+```
+class MisoraApp(tk.Tk):
+```
+
+Kelas ini masih membentang kurang lebih dari baris 737 sampai 20.633.
+
+Dengan sekitar 433 metode.
+
+Masalahnya bukan hanya jumlah baris. Masalahnya adalah terlalu banyak tanggung jawab berbeda dimiliki satu kelas.
+
+Misalnya:
+
+| Kelompok tanggung jawab | Contoh metode                                  |
+| ----------------------- | ---------------------------------------------- |
+| Application lifecycle   | `_on_app_exit`, `_teardown_app_resources`      |
+| Configuration           | `_load_user_prefs`, `_save_user_prefs`         |
+| UI construction         | `_build_menu`, `_build_main_panels`            |
+| Theme                   | `_apply_theme_and_fonts_live`                  |
+| Search                  | Search dan Replace workflow                    |
+| Editor                  | `open_file`, editing, clipboard                |
+| Raw Commands            | `_update_raw_view`, `on_apply_raw_commands`    |
+| All Script              | `_populate_as_card_body`, `_bind_as_pool_card` |
+| Undo/Redo               | Dirty state dan undo journal integration       |
+| MTL                     | Batch translation dan translation assistant    |
+| XUAT                    | Indexing, synchronization, import workflow     |
+
+Satu contoh konkret:
+
+`_build_main_panels()` berada sekitar baris 4089 sampai 5671.
+
+Artinya satu metode pembangunan UI saja mencapai sekitar 1.580 baris.
+
+Ini jauh lebih bermasalah daripada sekadar memiliki satu file berukuran 1 MB.
+
+Bayangkan AI diminta memperbaiki bug pada tampilan All Script.
+
+AI mungkin perlu membaca:
+
+- Metode pembangunan panel.
+- Metode pengaturan state editor.
+- Event binding.
+- Sinkronisasi dokumen.
+- Rendering.
+- Undo/Redo.
+- Shortcut.
+- Beberapa metode lain yang menggunakan state yang sama.
+
+Akibatnya, perubahan kecil dapat membutuhkan pemahaman terhadap area kode yang sangat luas.
+
+**Diagnosis arsitektur saya**
+
+Masalah utama masih ada
+
+`MisoraApp` masih bertindak sebagai God Object.
+
+Pemisahan dialog memperkecil file utama, tetapi belum sepenuhnya memisahkan tanggung jawab aplikasi.
+
+# **3. Penilaian terhadap MOD-01 sampai MOD-05**
+
+Saya justru menyukai pendekatan yang sedang Anda jalankan.
+
+Daripada melakukan refactoring besar sekaligus, Anda menggunakan pendekatan Strangler Fig: memindahkan satu kelompok kode secara bertahap sambil mempertahankan antarmuka lama.
+
+Ini keputusan yang tepat untuk software yang sudah memiliki banyak fitur dan perilaku yang harus dipertahankan.
+
+Berikut hasil pemeriksaan saya.
+
+**MOD-01**
+
+Merged
+
+Ekstraksi fondasi geometry/DPI dan theme/WCAG ke `ui/`.
+
+Penilaian: sangat baik sebagai fondasi.
+
+**MOD-02**
+
+Merged
+
+Ekstraksi Tooltip, color picker, dan progress manager ke `ui/widgets.py`.
+
+Penilaian: baik. Komponen yang relatif independen memang kandidat bagus untuk dipisahkan.
+
+**MOD-03**
+
+Merged
+
+Ekstraksi dialog umum ke `ui/dialogs/common.py`.
+
+Penilaian: baik. Batas tanggung jawabnya cukup jelas.
+
+**MOD-04**
+
+Merged
+
+Ekstraksi dialog MTL dan AI ke `ui/dialogs/mtl.py`.
+
+Penilaian: langkah bagus karena kelompok MTL memiliki tanggung jawab relatif spesifik.
+
+**MOD-05**
+
+PR terbuka
+
+Ekstraksi dialog Import XUAT dan XUAT Cleanup ke `ui/dialogs/xuat.py`.
+
+Penilaian: secara arah saya setuju, tetapi proses verifikasinya belum selesai.
+
+Referensi: [PR #5](https://github.com/ImaterialC/Misora-Editor/pull/5?utm_source=chatgpt.com), [PR #6](https://github.com/ImaterialC/Misora-Editor/pull/6?utm_source=chatgpt.com), [PR #7](https://github.com/ImaterialC/Misora-Editor/pull/7?utm_source=chatgpt.com), [PR #8](https://github.com/ImaterialC/Misora-Editor/pull/8?utm_source=chatgpt.com), dan [PR #9](https://github.com/ImaterialC/Misora-Editor/pull/9?utm_source=chatgpt.com).
+
+### **Hal yang paling saya sukai**
+
+Ada satu keputusan teknis yang menurut saya sangat penting: mempertahankan kompatibilitas simbol lama.
+
+Contohnya, dialog dipindahkan ke:
+
+```
+from ui.dialogs.mtl import (    MTLSettingsDialog,    AIPromptSettingsDialog,    TranslatorAssistantDialog,    BatchTranslateDialog,)
+```
+
+Tetapi nama-nama tersebut tetap diekspor melalui `misora.py`.
+
+Ini penting karena mungkin ada:
+
+- Test lama yang mengakses `misora.py`.
+- Kode lain yang mengimpor class dari modul lama.
+- `mock.patch` yang mengganti fungsi di modul lama.
+- Monkey-patching yang menjadi bagian dari perilaku pengujian.
+
+Menghilangkan akses lama secara langsung dapat membuat refactoring yang seharusnya tidak mengubah perilaku justru merusak kompatibilitas.
+
+Pendekatan ini sangat masuk akal.
+
+### **Tetapi ada satu catatan**
+
+Pada `ui/dialogs/mtl.py` dan usulan `ui/dialogs/xuat.py`, saya menemukan mekanisme resolver yang membaca `sys.modules["misora"]` untuk mempertahankan patch interception lama.
+
+Misalnya:
+
+```
+misora_mod = sys.modules.get("misora")candidate = getattr(misora_mod, name, None)
+```
+
+Saya memahami alasan desain tersebut.
+
+Ini merupakan solusi transisi yang pragmatis. Modul baru tidak mengimpor `misora` secara langsung saat import, tetapi masih dapat mencari implementasi legacy ketika fungsi dipanggil.
+
+Namun, dalam jangka panjang, saya tidak ingin semua modul baru bergantung pada mekanisme seperti ini.
+
+Arah akhirnya sebaiknya menggunakan dependency injection atau kontrak interface yang eksplisit.
+
+Dengan demikian, modul yang sudah dipisahkan benar-benar dapat berdiri sendiri.
+
+# **4. Bagaimana dengan Misora-Reference dan pemisahan 600 baris?**
+
+Sekarang mengenai repository kedua yang Anda berikan.
+
+[Misora-Reference — misora.py.parts](https://github.com/ImaterialC/Misora-Reference/tree/main/part/misora.py.parts?utm_source=chatgpt.com)
+
+Saya sudah membaca `INDEX.md` dan `README_AI.md`.
+
+Saya menyukai ide ini, tetapi saya ingin membedakan dua jenis pemisahan.
+
+**A. Source Code Modularization**
+
+Untuk arsitektur software
+
+Kode benar-benar dipindahkan ke modul Python yang berbeda, memiliki tanggung jawab dan dependency yang jelas.
+
+**B. AI Context Splitting**
+
+Untuk membantu AI membaca kode
+
+Satu file sumber dipecah menjadi beberapa potongan agar AI tidak perlu membaca keseluruhan file sekaligus.
+
+Keduanya memiliki manfaat berbeda.
+
+Saya setuju dengan pendekatan B Anda.
+
+Tetapi ada beberapa temuan yang perlu diperhatikan.
+
+**Pertama, split reference merupakan snapshot lama.**
+
+`INDEX.md` menyatakan sumbernya memiliki 20.634 baris.
+
+Sementara `misora.py` di `main` yang saya periksa memiliki 23.083 baris.
+
+Saya juga membandingkan potongan pertama dan potongan terakhir dengan bagian yang bersesuaian di `main`. Keduanya tidak identik.
+
+Artinya, jangan menganggap split reference tersebut masih identik dengan kode terbaru.
+
+**Kedua, sebagian besar part merupakan fragment, bukan modul Python mandiri.**
+
+Dari 28 bagian yang tersedia, banyak yang ditandai:
+
+```
+fragment_or_incomplete_unit
+```
+
+Ini tidak otomatis berarti proses splitting-nya salah.
+
+Justru README_AI sudah menjelaskan bahwa potongan yang terputus di tengah class atau function tidak boleh dianggap sebagai unit yang dapat dieksekusi secara mandiri.
+
+Saya menyukai dokumentasi tersebut.
+
+**Ketiga, mekanisme context sidecar merupakan ide yang bagus.**
+
+Misalnya:
+
+```
+misora_part_015_L10206-L10939.py
+misora_part_015.context.md
+```
+
+AI tidak hanya membaca potongan kode, tetapi juga memperoleh konteks tentang bagian yang sedang diperiksa.
+
+Ini lebih baik dibanding sekadar membagi file setiap 600 baris tanpa informasi hubungan antarkode.
+
+Namun, saya menyarankan agar generator split selalu mencatat:
+
+- Commit SHA sumber.
+- SHA-256 sumber.
+- Nomor versi.
+- Rentang baris.
+- Status validitas AST.
+- Waktu regenerasi.
+
+Dengan demikian, AI tidak keliru menggunakan snapshot lama.
+
+**Penilaian saya:** Misora-Reference sangat berguna sebagai sistem navigasi dan pembacaan kode oleh AI, tetapi bukan pengganti modularisasi pada repository utama.
+
+# **5. Arsitektur yang saya rekomendasikan**
+
+Menurut saya, jangan memecah `misora.py` menjadi puluhan file hanya untuk mencapai target ukuran tertentu.
+
+Saya lebih menyukai pemisahan berdasarkan tanggung jawab.
+
+Berikut gambaran struktur yang menurut saya cocok untuk pengembangan Misora selanjutnya.
+
+## **Target architecture — Misora**
+
+**misora.py**
+
+Entry point dan application composition root
+
+Membuat satu Tk root, menginisialisasi aplikasi, menyambungkan subsystem, menjaga kompatibilitas lama.
+
+**core/**
+
+Domain dan engine
+
+AST, bundle, undo, search, codec, XUAT, workspace, MTL.
+
+**ui/**
+
+Presentation
+
+Widgets, dialogs, theme, geometry, rendering.
+
+**controllers/**
+
+Application workflows
+
+Open/save, document coordination, XUAT workflow, MTL workflow.
+
+**services/**
+
+Application services
+
+Worker coordination, configuration, logging, persistence orchestration.
+
+TESTS
+
+Setiap subsystem memiliki regression tests dan kontrak integrasi.
+
+Ini merupakan target konseptual, bukan usulan untuk langsung mengubah seluruh struktur repository.
+
+Ada alasan saya mengusulkan kemungkinan folder `controllers/`.
+
+Saat ini `core/` sudah berisi banyak business logic yang cukup mandiri.
+
+Sebaliknya, banyak metode di `MisoraApp` sebenarnya bertindak sebagai penghubung antara:
+
+1. User interaction.
+2. GUI.
+3. StoryDocument.
+4. Undo journal.
+5. Background workers.
+
+Tanggung jawab penghubung inilah yang idealnya dipisahkan menjadi controller.
+
+Contoh pembagian yang saya bayangkan:
+
+```
+controllers/
+│
+├── document_controller.py
+├── editing_controller.py
+├── search_controller.py
+├── xuat_controller.py
+├── mtl_controller.py
+├── workspace_controller.py
+└── lifecycle_controller.py
+```
+
+Sedangkan GUI bisa berkembang menjadi:
+
+```
+ui/
+│
+├── views/
+│   ├── dialogue_view.py
+│   ├── raw_commands_view.py
+│   ├── all_script_view.py
+│   ├── search_view.py
+│   └── ...
+│
+├── dialogs/
+│
+└── widgets.py
+```
+
+Saya tidak menyarankan membuat semua folder tersebut sekarang. Ini gambaran tujuan jangka panjang.
+
+Hal yang wajib dijaga adalah dependency-nya tidak berputar dan controller tidak berubah menjadi salinan God Object baru.
+
+# **6. Urutan refactoring yang saya rekomendasikan**
+
+Saya akan mengurutkan berdasarkan risiko, bukan berdasarkan jumlah baris yang bisa dihapus.
+
+| Prioritas | Area                                  | Risiko          |
+| --------- | ------------------------------------- | --------------- |
+| 1         | Menyelesaikan MOD-05 dan validasi     | Rendah          |
+| 2         | UI construction dan layout builders   | Rendah–menengah |
+| 3         | Rendering dan All Script View         | Menengah        |
+| 4         | Search dan Replace orchestration      | Menengah        |
+| 5         | XUAT workflow controller              | Menengah        |
+| 6         | MTL workflow controller               | Menengah–tinggi |
+| 7         | Document editing dan undo integration | Tinggi          |
+| 8         | Application lifecycle                 | Tinggi          |
+
+Mengapa saya menempatkan UI construction lebih awal?
+
+Karena ada kandidat yang cukup jelas seperti:
+
+```
+_build_menu()_build_search_bar()_build_main_panels()_build_side_drawer()_build_status_bar()
+```
+
+Mereka relatif mudah dikenali tanggung jawabnya.
+
+Namun, sebelum memindahkan, harus dipastikan:
+
+- Variabel Tk tetap mempunyai master yang benar.
+- Binding event tetap bekerja.
+- Shortcut tidak berubah.
+- Lifecycle widget tidak berubah.
+- Tidak membuat `Tk()` tambahan.
+- Referensi callback tetap valid.
+
+Untuk editing dan undo, saya justru akan jauh lebih konservatif.
+
+Di sana terdapat banyak invariant penting Misora, seperti:
+
+- `StoryDocument.records` sebagai sumber kebenaran.
+- `Box` sebagai projection.
+- Identitas record dan Box.
+- Dirty-state tracking.
+- Undo journal.
+- Sinkronisasi tampilan.
+- Keamanan serialization.
+
+Kesalahan kecil dalam pemindahan tanggung jawab bisa menghasilkan bug yang baru muncul ketika pengguna melakukan rangkaian edit, undo, save, lalu reload.
+
+**Saya tidak akan mengambil risiko besar di bagian itu hanya untuk mengurangi ukuran&#x20;**`misora.py`**.**
+
+# **7. Saran saya untuk PR yang sedang berlangsung**
+
+Secara khusus, PR #9 (`MOD-05`) menarik untuk diperhatikan.
+
+Saya menemukan:
+
+**MOD-05 — XUAT Dialog Extraction**
+
+Open — belum tervalidasi penuh
+
+# **2.448**
+
+Pengurangan baris misora.py
+
+# **2.557**
+
+Baris baru ui/dialogs/xuat.py
+
+Perubahan ini cukup besar untuk satu ekstraksi, tetapi domain XUAT-nya masih jelas.
+
+Namun, changelog PR mencatat bahwa focused verification pada Windows/Python 3.12 masih pending. Full unittest dan GUI/Tk testing juga belum dijalankan.
+
+Sumber: [PR #9](https://github.com/ImaterialC/Misora-Editor/pull/9?utm_source=chatgpt.com).
+
+Rekomendasi saya:
+
+Jangan memperluas scope PR tersebut dengan refactoring lain. Selesaikan validasi ekstraksi XUAT terlebih dahulu.
+
+Minimal:
+
+- Jalankan test MOD-05 dan MOD-01 sampai MOD-04.
+- Periksa syntax pada Python 3.12.
+- Jalankan targeted regression tests.
+- Uji aplikasi pada Windows dengan Tkinter.
+- Regenerasi dan periksa `MISORA_SYMBOL_INDEX.md`.
+- Pastikan kompatibilitas import dan monkey-patching tetap terjaga.
+
+Baru kemudian lanjut ke ekstraksi berikutnya.
+
+# **8. Penilaian jujur saya**
+
+Saya ingin membedakan kualitas dua ide Anda.
+
+**Strategi Strangler Fig**
+
+# **8,5/10**
+
+Saya dukung
+
+Pendekatan bertahap, mempertahankan kompatibilitas, regression testing, dan menghindari perubahan perilaku secara bersamaan adalah keputusan yang tepat.
+
+**Misora-Reference sebagai AI context splitter**
+
+# **8/10**
+
+Saya dukung
+
+Ini solusi praktis untuk keterbatasan perhatian dan context window AI. Tetapi harus selalu sinkron dengan source commit yang sedang dikerjakan.
+
+**Kondisi modularisasi Misora saat ini**
+
+# **5,5/10**
+
+Masih perlu pekerjaan
+
+Banyak fondasi sudah tersedia, tetapi `MisoraApp` masih terlalu besar dan terlalu banyak tanggung jawab.
+
+Ada satu hal yang menurut saya perlu diingat:
+
+**Memecah satu file menjadi 30 file tidak otomatis membuat software menjadi modular.**
+
+Kalau 30 file tersebut masih saling bergantung secara tidak jelas, memiliki banyak global state, mengakses `MisoraApp` secara bebas, atau saling memanggil melalui circular import, AI justru akan semakin kebingungan.
+
+Sebaliknya, 10 modul yang mempunyai tanggung jawab jelas dan dependency yang terkontrol jauh lebih mudah dipelihara.
+
+Saya lebih memilih:
+
+- 1 modul memiliki 1 tanggung jawab utama.
+- Public interface yang jelas.
+- Dependency eksplisit.
+- Tidak ada circular import.
+- Tidak ada duplikasi business logic.
+- Regression tests untuk setiap kontrak yang dipertahankan.
+- `misora.py` pada akhirnya menjadi entry point dan compatibility facade, bukan pusat seluruh implementasi.
+
+## **Kesimpulan akhir**
+
+Saya mendukung ide Anda melanjutkan modularisasi Misora.
+
+Bahkan, menurut saya ini merupakan salah satu pekerjaan teknis paling bernilai untuk meningkatkan keberlanjutan proyek tersebut.
+
+Tetapi saya ingin menggeser sedikit sasaran pengembangannya:
+
+Jangan menjadikan target utama sebagai *mengurangi 23.000 baris menjadi 5.000 baris*.
+
+Jadikan targetnya:
+
+**Membuat AI dapat memahami, mengembangkan, menguji, dan memperbaiki satu subsystem Misora tanpa harus memahami seluruh implementasi aplikasi.**
+
+Itulah keberhasilan arsitektur yang sebenarnya.
+
+Langkah berikut yang paling bernilai adalah membuat pemetaan seluruh 433 metode `MisoraApp` berdasarkan tanggung jawab, ketergantungan antar-metode, tingkat risiko ekstraksi, dan kandidat modul tujuan sebelum menentukan MOD-06 dan seterusnya.

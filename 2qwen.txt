@@ -1,0 +1,80 @@
+Baik, Cornelia. Saya akan riset dulu struktur repositori dan indeks partisi `misora.py` sebelum memberi pendapat sebagai reviewer.
+Saya sudah dapat gambaran awal dari INDEX.md dan halaman repo. Sekarang saya gali lebih dalam: struktur modul yang sudah dipisah (`core/`, `ui/`), ukuran terkini `misora.py`, dan dokumen rencana modularisasi yang sudah ada.
+I've already got a grasp of the overall repo structure and the split index. Next, I'll dig into the current size of `misora.py`, the contents of `core/`, the symbol index, and the modularization plan (DEF-10/DEC-23) recorded in the docs, so that my opinion is grounded in real data rather than guesswork.
+# Review Independen: Dekomposisi `misora.py`
+
+Saya sudah meneliti repo `Misora-editor` (main @ `e935395`, 3 Des 2026), `PROJECT_STATE.md`, `ROADMAP.md`, `DEFERRALS.md`, `DECISIONS.md` (DEC-09/DEC-23), symbol index, dan split parts di `Misora-Reference`. Berikut temuan dan pendapat saya, dalam kapasitas reviewer teknis.
+
+---
+
+## 1. Masalahnya nyata dan terukur
+
+| Artefak | Ukuran | Sumber |
+|---|---|---|
+| `misora.py` di **main** | **1.068.595 B (~23,1 ribu baris)**, 521 deklarasi AST; `main()` di L23059 | GitHub contents API + `MISORA_SYMBOL_INDEX.md` |
+| Estimasi token | **~295 ribu token** (rasio 3,62 B/token dari manifest Anda) | kalkulasi |
+| Sudah diekstrak: `core/` (16 modul) | ~292 KB | tree API |
+| Sudah diekstrak: `ui/` (MOD-01..04) | ~144 KB | tree API |
+| Split snapshot di Misora-Reference | 20.634 baris / 984.061 B / ~272 ribu token, 28 part @ 8–11 ribu token | `INDEX.md` |
+
+~295 ribu token berarti **tidak muat** di jendela konteks praktis kebanyakan model; bahkan model berkonteks 1M yang bisa menampungnya tetap mengalami degradasi atensi ("lost in the middle"), biaya besar, dan presisi edit yang buruk. Jadi keluhan "para AI kelabakan" itu bukan soal kemampuan model — ini masalah arsitektur. **Ide Anda tepat, dan repo Anda sudah berada di jalur yang benar.**
+
+## 2. Temuan penting: split snapshot ≠ main (dan itu justru kabar bagus)
+
+Ada selisih **84.534 byte** antara `misora.py` di main dan sumber split parts. Saya telusuri penyebabnya: sidecar `misora_part_001.context.md` memuat impor
+
+```python
+from ui.dialogs.xuat import ImportFromXUATDialog, XuatCleanupSettingsDialog, XuatCleanupDialog, ...
+```
+
+padahal di main, trio dialog XUAT itu **masih di dalam** `misora.py` (L20634–23059, ~2.425 baris ≈ 84,5 KB — cocok persis dengan selisihnya) dan `ui/dialogs/xuat.py` belum ada di tree main.
+
+**Kesimpulan:** split parts dibuat dari working tree lokal Anda yang sudah mengerjakan **MOD-05 (ekstraksi dialog XUAT)** — belum dipush/merge. Ini bukan error, tapi risiko provenance: AI reviewer yang membaca parts tanpa tahu baseline-nya bisa salah menyimpulkan struktur kode (saya sendiri harus cross-check tiga sumber untuk memastikannya).
+
+**Rekomendasi wajib:** di header `INDEX.md`, pin **commit SHA / branch / tanggal sumber** + label "derived artifact — do not edit". Tanpa itu, mirror split akan drift dan menjadi *dual source of truth* — penyakit klasik pendekatan ini.
+
+## 3. Opini: Anda sebenarnya punya dua solusi berbeda — jangan dicampur
+
+### A. Split parts (Misora-Reference) = alat baca sementara, bukan arsitektur
+
+Kualitasnya di atas rata-rata: potongan AST-aware, byte-exact + SHA-256 per part, verifikasi rekonstruksi, sidecar berisi breadcrumb scope, daftar caller/callee, dan excerpt tetangga. Ukuran ~10k token/part pas untuk konteks AI. Catatan review:
+
+- **26 dari 28 part berstatus `fragment_or_incomplete_unit`** (potongan jatuh di tengah body kelas). Wajar untuk dibaca, tapi tidak bisa di-parse/lint mandiri, dan perilaku satu method sering lintas part. Debugging tetap butuh lompatan antar-file.
+- **Bug kosmetik generator:** baris `- Source: ...` di antara baris tabel memutus tabel GFM — sejak part 002, tabel di `INDEX.md` render sebagai teks ber-escape-pipe, bukan tabel. Pindahkan nama file sumber ke kolom tabel.
+- **Aturan main:** part adalah turunan read-only; edit hanya di sumber asli; regenerasi otomatis + cek hash (CI/skrip) setiap `misora.py` berubah. Jangan pernah biarkan AI mengedit part lalu reassemble — itu jalur menuju korupsi diam-diam.
+- Seiring modularisasi nyata maju, kebutuhan parts menyusut sendiri. **Part terbaik adalah modul yang sungguhan.**
+
+### B. Modularisasi nyata (`core/`, `ui/`) = solusi permanen — dan polanya sudah textbook
+
+DEC-23 Anda sudah menetapkan Strangler Fig yang disiplin: satu domain kohesif per PR, facade re-export di `misora.py`, larangan `import misora` di module scope modul ekstrak, seam dinamis demi semantik `mock.patch`, zero behavior change, larangan hapus dead code (DEC-20), regenerasi symbol index, gate Windows/Tk terpisah. MOD-01..04 semuanya lulus gate dengan bukti. **Pendapat saya: lanjutkan pola ini persis seperti adanya — jangan big-bang rewrite, jangan rename/reformat bersamaan dengan pemindahan.** Itu satu-satunya cara refactor monolit Tk sebesar ini tanpa regresi.
+
+## 4. Peta sisa dan urutan yang saya sarankan (usulan, bukan otorisasi)
+
+Monolit masih **~70% dari total kode aplikasi**. Sisa terbesarnya adalah *god class* `MisoraApp` (ratusan method). Ini maraton belasan PR, bukan 2–3 PR — kelola ekspektasi.
+
+1. **MOD-05 — trio dialog XUAT** (~2,4k baris): sudah ada di lokal Anda; dorong sampai gate Windows + merge. Pola MOD-03/04 tinggal dipakai ulang. Kemenangan besar, risiko rendah.
+2. **Dialog leaf tersisa** (settings/paths/DND/speaker console/about, dsb.) → `ui/dialogs/`.
+3. **Kartu & view builder** (`_AllScriptPoolCard`, `_AllScriptBox0Card`, Dialogue/All-Script/Raw view) → `ui/views/`.
+4. **Dekomposisi `MisoraApp` per domain**: search/replace, orkestrasi MTL (drawer/all-script/batch), orkestrasi XUAT sync/index, workspace/session, ribbon/menu/shortcut. Dua pola aman:
+   - **Mixin per domain** — transisi paling murah: method pindah apa adanya, call site & `mock.patch` tak berubah. Utangnya: kopling atribut/MRO tetap ada.
+   - **Controller object** dengan referensi `app` eksplisit — tujuan akhir yang lebih bersih, tapi lebih banyak perubahan call site.
+   
+   Saran pragmatis: mixin dulu (behavior-preserving), lalu konversi ke controller di charter terpisah. Jangan berhenti permanen di mixin.
+
+**Target akhir yang sehat:** `misora.py` tinggal 1–3 ribu baris (bootstrap + wiring), tiap modul ≤ ~1–1,5 ribu baris (~40 KB) supaya *satu modul + suite test-nya* muat nyaman dalam satu konteks AI. Itu ukuran yang membuat AI berhenti kelabakan.
+
+## 5. Guardrails yang harus tetap dijaga (checklist audit saya untuk PR berikutnya)
+
+- **Seam tax itu nyata:** `_resolve_mtl_engine`, `_resolve_norm_meta_path_key`, fallback `_fallback_*` di `ui/dialogs/mtl.py` ada karena test mem-patch atribut modul `misora`. Ini utang terkontrol — rencanakan migrasi test ke patch path kanonik, lalu pensiunkan shim di charter sendiri; jangan dicampur ke PR ekstraksi.
+- **Dual import path** (`from core ...` vs `from misora.core ...`, terlihat di sidecar part 001): pertahankan fallback script-vs-package, tapi dokumentasikan — ini sumber kebingungan AI saat menelusuri simbol.
+- **Jangan potong seam threading/Tk di tengah:** timer `after()`, poll queue→UI, grab dialog, dan worker harus pindah satu domain utuh (gate `test_s6`, `test_stab_w0_03`, `test_s8a` sudah mengawal ini — pertahankan sebagai gate wajib tiap PR).
+- **State module-level** (`THEME`, `DEFAULT_PREFS`, `_ORIG_TRANSLATE_ASYNC`, `PRICONNE_SWATCHES`) wajib tetap ter-re-export dari facade.
+- **Move-only diff:** tanpa rename, tanpa reformat (black/ruff akan menghancurkan reviewabilitas), tanpa "perbaikan sekalian". Gate compile BOM-safe + CRLF + targeted suites + discovery count + symbol index `--check` yang sudah Anda pakai: pertahankan semuanya. Rollback = satu revert commit per PR.
+
+## 6. Penutup
+
+Vonis saya: **ide pemecahan Anda benar, eksekusi MOD-01..04 sudah memenuhi standar review, dan split parts adalah jembatan baca yang bagus — asal diperlakukan sebagai artefak turunan yang di-pin ke baseline, bukan sumber kedua.** Solusi permanennya tetap melanjutkan Strangler Fig sampai `MisoraApp` terurai.
+
+Sesuai kontrak kerja kita, ini opini review — bukan otorisasi implementasi. Langkah konkret yang saya sarankan: minta Gemini menyusun charter **MOD-05** (atau konfirmasi dulu: apakah MOD-05 lokal Anda sudah lewat gate Windows dan tinggal push?), sertakan pin SHA sumber split parts di `INDEX.md`, lalu saya audit sebelum Anda memberi `Proceed` ke Antigravity.
+
+Yang belum saya verifikasi: isi kode aktual `misora.py` baris-per-baris (saya bersandar pada symbol index + manifest, bukan ekusi), dan status gate MOD-05 di mesin Anda. Dua hal itu perlu konfirmasi Anda sebelum review berikutnya.
