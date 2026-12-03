@@ -1,0 +1,58 @@
+MISORA STABILIZATION — /plan STAB-W2-04 (TARGET v1.4.15.18 — URGENT P1 FIX FOR T-15 — STRICT READ-ONLY ON D:\Misora-Editor)
+
+You are preparing the Implementation Plan ONLY for **STAB-W2-04 (`v1.4.15.18`)**: fixing confirmed P1 bug **`T-15`** (cross-file Box 0 metadata overwrite via stale hidden widgets/focus, cross-file `_selected_boxes` leak, silent `on_box_copy` no-op on `{-1}`, and silent `safe_clipboard_set` failure) and recording the `T-16` `NOT-FOUND` audit finding in `docs/project/ISSUES.md` (ZERO code edits for `T-16`).
+
+HARD EXECUTION BOUNDARY & TOKEN DISCIPLINE:
+- `D:\Misora-Editor` MUST remain **100% READ-ONLY** during `/plan` (ZERO edits, ZERO new files, ZERO `git commit`/`push`, ZERO `py_compile`/`compileall`, ZERO `.pyc` creation). Always use `py -3.12 -B`.
+- Write ONLY ONE file in Repo B: `D:\Reference\Misora-Reference\STAB_W2_04_Implementation_Plan.md`. Use system `%TEMP%` (`git clone --shared` / `git archive`, NEVER `git worktree add`) for sandbox validation via `git -C <TEMP_SANDBOX> apply --check` / `apply`, and clean up afterward.
+- **Follow New PR #2/#3 Context Routing (`DEC-22`):** Read `AGENTS.md`, `PROJECT_STATE.md`, `docs/ai/CONTEXT_ROUTER.md`, `docs/project/ISSUES.md` (`T-15`, `T-16`), and relevant sections of `docs/specs/TECHNICAL_SPEC.md`. Use `docs/architecture/MISORA_SYMBOL_INDEX.md` to read ONLY narrow slices of `misora.py` (`safe_clipboard_set`, Box 0 widgets/bindings, `_get_active_text_widget`, `_commit_widget_edit`, `_on_box0_metadata_edited`, `open_file`, `_update_views`, `_save_active_document_state`, `on_copy_script`, `on_box_copy`, `on_box_paste`). Do NOT load `docs/archive/` or bulk-load `CHANGELOG.md`.
+
+VERSION & SCOPE LOCK:
+- Target internal stabilization version: `1.4.15.18` (4-part stabilization sequence; latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`).
+- **Commit 1 Allowlist (EXACTLY 6 files — `AGENTS.md` is untouched per `DEC-01A` / `DEC-22`; zero `core/*.py` edits):**
+  1. `__init__.py` (`__version__ = "1.4.15.18"`)
+  2. `misora.py` (`T-15` fixes ONLY — preserve exact live `CRLF`, `bare_CR == 0`)
+  3. `tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py` (`CREATE ONLY`, pure `CRLF`, **<= 1 shared real `MisoraApp(restore_session=False, show_splash=False)` root** in `setUpClass`/`tearDownClass` with explicit `after`/`after_idle` cancellation, `destroy()`, `tk._default_root = None`, `gc.collect()`; exact `6–8` isolated test methods)
+  4. `PROJECT_STATE.md` (update snapshot to `v1.4.15.18`, base HEAD `c15b2b651d08fe4a1a0ee8220f5b70415d8f0e4b`, `T-15` `CODE-FIXED / MANUAL-PENDING`, verification tally; preserve exact live EOL & `<= 15,360` bytes)
+  5. `docs/project/ISSUES.md` (update `T-15` to `CONFIRMED -> CODE-FIXED / MANUAL-PENDING (STAB-W2-04)` with Windows Manual QA checklist `M-1..M-5`; update `T-16` with `NOT-FOUND` source-audit note keeping `NEEDS-REPRO` awaiting screenshot/log; preserve exact live EOL)
+  6. `CHANGELOG.md` (`[1.4.15.18]` — `STAB-W2-04 — Internal Stabilization Patch, NOT a Public Release`; preserve exact live EOL)
+- **Step 2 (Post-Commit N-4, NO version bump):** `py -3.12 -B D:\Misora-Editor\tools\generate_symbol_index.py` + `--check` (`CHECK PASS`), committing ONLY `docs/architecture/MISORA_SYMBOL_INDEX.md`.
+- **STRICTLY OUT OF SCOPE (Feature Freeze Lock):** `T-19` changing Select All default to include Box 0, `T-17`/`T-18` Replace All scope redesign, `T-08` ribbon redesign, `T-16` speculative code changes, `DEF-10` modularization, `Wave 3` dead code, `core/**`, `assets/**`, `tools/**`, and existing `tests/*.py`.
+
+1. MANDATORY READ-ONLY PREFLIGHT (record ALL verbatim in §1 of Plan; HARD STOP on mismatch):
+   - Repo A (`D:\Misora-Editor`): branch `main`, exact HEAD `c15b2b651d08fe4a1a0ee8220f5b70415d8f0e4b`, clean working tree (`git status --short --untracked-files=all` empty).
+   - `CREATE ONLY` check: `Test-Path D:\Misora-Editor\tests\test_stab_w2_04_t15_cross_file_clipboard_meta.py -PathType Leaf` MUST be `False`.
+   - Record `pre_pyc_count` (`125`), `tools/generate_symbol_index.py --check` (`CHECK PASS`), `countTestCases()` (`638`), and exact byte size + live EOL profile (`CRLF`/`LF_only`/`bare_CR`) + SHA-256 of all 5 existing Commit-1 files.
+   - **Targeted Existing-Test Grep:** Grep `tests/` for `safe_clipboard_set`, `on_box_copy`, `on_copy_script`, `_selected_boxes`, `_on_box0_metadata_edited`, `txt_box0_summary`, `panel_box0_metadata`, and `_get_active_text_widget` so ZERO existing tests regress (especially check whether any test mocks `safe_clipboard_set` returning `None`! If any existing test mocks `safe_clipboard_set` without `return_value=True`, handle `res is False` vs truthy cleanly or verify callers!).
+
+2. REQUIRED TECHNICAL DESIGN IN THE PLAN (`T-15` Surgical Fix):
+   1. **Box 0 Widget & Focus Hygiene on File Switch / Hide (`open_file`, `_update_views`, `_reset_editor_to_empty_state`):**
+      - When hiding `panel_box0_metadata` (whenever `not self.is_box0_active` in `_update_views()`, and during `open_file()` / `_reset_editor_to_empty_state()`), clear/sync `var_box0_title`, `var_box0_subtitle`, and `txt_box0_summary` cleanly (suppressing re-entrant edit callbacks while clearing!) AND if `self.focus_get()` is currently one of `entry_box0_title`, `entry_box0_subtitle`, or `txt_box0_summary`, move focus safely out (e.g., to `self.txt_dialogue` or `self`).
+   2. **Defensive Guards Against Hidden/Inactive Box 0 Commits (`_get_active_text_widget`, `_commit_widget_edit`, `_on_box0_metadata_edited`, Box 0 `<KeyRelease>` bindings):**
+      - In `_get_active_text_widget()`: NEVER return `txt_box0_summary` (or any unpacked/hidden `tk.Text`) when `not self.is_box0_active` or when `panel_box0_metadata` is not packed (`not self._is_widget_packed(self.panel_box0_metadata)`).
+      - In `_on_box0_metadata_edited()` (and `_commit_widget_edit()` Box 0 branch): immediately guard and return if `not self.is_box0_active`, `self.current_doc is None`, or `panel_box0_metadata` is not packed, so stale Box 0 widgets or stray `<KeyRelease>` events can NEVER overwrite another document's metadata.
+   3. **Per-Document `_selected_boxes` Persistence / Isolation (`_save_active_document_state`, `open_file`, `close_file`, `_reset_editor_to_empty_state`):**
+      - Save `set(self._selected_boxes)` into `open_documents[open_k]["selected_boxes"]` inside `_save_active_document_state()` and restore (or reset to `set()` for a newly opened file, clamping to valid indices for the restored doc) in `open_file()` — plus clear in `_reset_editor_to_empty_state()` — so File A's selection indices NEVER leak into File B. Update `_update_select_all_boxes_ui()` / `_update_dialogue_select_box_ui()` accordingly.
+   4. **Honest Clipboard Failure Reporting & `on_box_copy` `{-1}` Handling (`safe_clipboard_set`, `on_copy_script`, `on_box_copy`):**
+      - Make `safe_clipboard_set(text: str) -> bool` return `True` on success and `False` after retry exhaustion (log warning; check all callers in `misora.py` and existing mocks in `tests/` so `mock.return_value = None` doesn't break unrelated tests — or check explicitly `if self.safe_clipboard_set(csif_text) is False:`!).
+      - When `safe_clipboard_set(...) is False`, do NOT show a false `"Copied ... to clipboard"` message and do NOT leave stale `_box_clipboard` pretending the new copy succeeded; surface a clear warning status/toast instead.
+      - In `on_box_copy()`: if `self._selected_boxes == {-1}` (only Box 0 selected), handle it cleanly (copy Box 0 metadata CSIF via `export_script(..., boxes=[], include_metadata=True)` or clear status warning — confirm exact existing `on_box_copy` `-1` contract from `misora.py:11593–11625` first!) instead of silently returning while File A remains on the OS clipboard.
+
+3. PLAN DELIVERABLE, TDD SUITE, MANUAL QA CHECKLIST & VERIFICATION (`D:\Reference\Misora-Reference\STAB_W2_04_Implementation_Plan.md`):
+   - **New Test Suite (`tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py`, `CREATE ONLY`, pure `CRLF`, 1 shared `MisoraApp(restore_session=False, show_splash=False)` root, exact `N` isolated methods):**
+     1. Exact repro of Probe `S1`: File A (focus in `txt_box0_summary`, `is_box0_active=True`) -> `open_file(B)` -> `on_copy_script()` / `on_box_copy()` -> File B's `title`/`subtitle`/`summary` stay untouched (`Title B`/`Sub B`/`Summary B`), `is_dirty == False`, and copied text contains File B's metadata.
+     2. Direct guard test: hidden/unpacked `txt_box0_summary` + stray `<KeyRelease>` or `_on_box0_metadata_edited()` while `is_box0_active=False` is a strict no-op (zero mutation, zero dirty).
+     3. Per-document `_selected_boxes` isolation: selecting `{-1, 0, 1}` on File A then `open_file(B)` gives File B a clean empty selection (never inheriting File A's indices), and switching back to File A restores File A's selection cleanly.
+     4. `on_box_copy()` with `_selected_boxes == {-1}` does NOT silently leave File A on the OS clipboard.
+     5. `safe_clipboard_set()` returns `True` on success and `False` when `clipboard_clear`/`clipboard_append` persistently raises `tk.TclError`; `on_copy_script()` / `on_box_copy()` do NOT report false success on `False`.
+     6. Round-trip regression guard: genuine Box 0 editing when `is_box0_active=True` still commits `Title`/`Subtitle`/`Summary` normally and marks doc dirty.
+   - **Windows Manual QA Checklist (`M-1..M-5`, marked `MANUAL-PENDING`):**
+     * M-1: Open File A, edit/focus Box 0, Copy All (incl. Box 0), paste to Notepad.
+     * M-2: Switch to File B, Copy All (incl. Box 0), paste to Notepad while Misora loses focus -> verify File B's metadata is intact (not overwritten by File A) and Notepad receives File B's content.
+     * M-3: Select several boxes in File A, switch to File B -> verify File B starts with zero leaked selections; switch back to File A -> File A's selections remain intact.
+     * M-4: Select ONLY Box 0 and click Copy Box -> verify OS clipboard never silently retains stale File A data.
+     * M-5: Edit Box 0 intentionally on File B (`Title`/`Subtitle`/`Summary`), switch to Box 1 and save -> verify genuine Box 0 editing works normally.
+   - Complete explicit unified diffs for ALL 6 Commit-1 files, pre-validated in an isolated `%TEMP%` sandbox (`git -C <TEMP_SANDBOX> apply --check` & `apply` exit `0`), post-apply native EOL + `bare_CR == 0`, BOM-safe `utf-8-sig` `compile()` (`-W error::SyntaxWarning`), and sandbox execution of the new suite + directly relevant existing suites (`0` failures).
+   - Targeted regression gate covering all clipboard, Box 0, selection, and file-switch suites (list exact suite names found via preflight grep, including `test_misora_ui_integration`, `test_v15_s03_all_script_preview_paste`, `test_p3_s15_selection_drawer_open`, `test_stab_w1_03_speaker_paste_undo`, `test_stab_w1_09_jpkey_provenance_xuat_clear`, `test_s1_open_file_safety`, `test_s2_dirty_contract`, `test_s3_document_close`) + `1x` `%TEMP%`-redirected monolithic `unittest discover -s tests -v` + standalone `test_v15_s11e` if GDI ceiling hits.
+   - Hash-verified file-scoped rollback pinned to exact SHA `c15b2b651d08fe4a1a0ee8220f5b70415d8f0e4b` (NO `HEAD`, NO `git reset --hard`) with `$CREATED_BY_STAB_W2_04` + `$EXPECTED_NEW_TEST_SHA256` gate.
+   - Confirm `git -C D:\Misora-Editor status --short --untracked-files=all` is empty and `post_pyc_count == pre_pyc_count`, then end with `STOP — WAITING FOR GATEKEEPER AUDIT & EXPLICIT PROCEED`.
