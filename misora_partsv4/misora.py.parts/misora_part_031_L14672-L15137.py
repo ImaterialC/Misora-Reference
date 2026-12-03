@@ -1,0 +1,466 @@
+    def _on_results_step(self, delta: int) -> str:
+        """Navigate up/down through visible search hits using keyboard arrow keys."""
+        if not self.active_search_results:
+            return "break"
+
+        if self._selected_result_idx is None:
+            next_idx = 0
+        else:
+            next_idx = max(0, min(len(self.active_search_results) - 1, self._selected_result_idx + delta))
+
+        self._select_result_index(next_idx, jump=True)
+        return "break"
+
+    def _select_result_index(self, idx: int, jump: bool = True) -> None:
+        """Highlight selected search row and jump to the matching file/box."""
+        if not (0 <= idx < len(self.active_search_results)):
+            return
+
+        self._selected_result_idx = idx
+        res = self.active_search_results[idx]
+
+        grp = self._file_group_lookup.get(str(res.file_path))
+        if grp and grp["collapsed"]:
+            grp["collapsed"] = False
+            self._render_search_results()
+        else:
+            self.txt_results.config(state="normal")
+            self.txt_results.tag_remove("selected_row", "1.0", tk.END)
+            target_line = self._result_idx_to_line.get(idx)
+            if target_line is not None:
+                self.txt_results.tag_add("selected_row", f"{target_line}.0", f"{target_line}.end")
+                self.txt_results.see(f"{target_line}.0")
+            self.txt_results.config(state="disabled")
+
+        if not jump:
+            return
+
+        self._flush_quick_edit_session()
+        if self.var_preview_compiled.get():
+            self.var_preview_compiled.set(False)
+
+        if not self.current_file_path or self.current_file_path != res.file_path:
+            self.open_file(res.file_path)
+
+        if (res.box_index == -1 or res.line_number == 0) and self.current_doc and self.current_doc.has_metadata():
+            self.is_box0_active = True
+            if self.var_continuous_view.get():
+                self._update_views()
+                self._focus_continuous_box(-1, move_cursor=True, char_offset=res.start_pos)
+            else:
+                self._update_views()
+                if "Title" in res.speaker:
+                    self.entry_box0_title.focus_set()
+                    self.entry_box0_title.selection_range(res.start_pos, res.end_pos)
+                elif "Subtitle" in res.speaker:
+                    self.entry_box0_subtitle.focus_set()
+                    self.entry_box0_subtitle.selection_range(res.start_pos, res.end_pos)
+                else:
+                    self.txt_box0_summary.focus_set()
+                    self.txt_box0_summary.tag_remove("search_hit", "1.0", tk.END)
+                    self.txt_box0_summary.tag_add(
+                        "search_hit",
+                        f"1.0 + {res.start_pos}c",
+                        f"1.0 + {res.end_pos}c"
+                    )
+            return
+
+        self.is_box0_active = False
+        if res.box_index is not None and self.current_doc:
+            self.current_box_idx = res.box_index
+            if self.var_continuous_view.get():
+                self._update_views()
+                if res.match_in_speaker:
+                    self._focus_continuous_box(res.box_index, move_cursor=True)
+                    self.entry_speaker.focus_set()
+                    self.entry_speaker.selection_range(res.start_pos, res.end_pos)
+                else:
+                    self._focus_continuous_box(
+                        res.box_index,
+                        move_cursor=True,
+                        char_offset=res.start_pos,
+                        explicit_span=(res.start_pos, res.end_pos),
+                    )
+            else:
+                self._update_views()
+                if res.match_in_speaker:
+                    self.entry_speaker.focus_set()
+                    self.entry_speaker.selection_range(res.start_pos, res.end_pos)
+                else:
+                    self._highlight_dialogue_matches((res.start_pos, res.end_pos))
+                    self.txt_dialogue.focus_set()
+        elif not self.current_doc and res.line_number > 0:
+            self._update_views()
+            target_widget = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
+            target_widget.tag_remove("search_hit", "1.0", tk.END)
+            s_idx = f"{res.line_number}.{res.start_pos}"
+            e_idx = f"{res.line_number}.{res.end_pos}"
+            target_widget.tag_add("search_hit", s_idx, e_idx)
+            target_widget.see(s_idx)
+            target_widget.focus_set()
+
+    def on_clear_search(self) -> None:
+        self._is_searching = False
+        self.active_search_options = None
+        self._reset_search_results_state()
+        self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
+        self.txt_continuous.tag_remove("search_hit", "1.0", tk.END)
+        if hasattr(self, "_highlight_continuous_matches"):
+            self._highlight_continuous_matches()
+        self.lbl_results_title.config(text="Search Results (0 matches)")
+
+    # -------------------------------------------------------------------------
+    # Dialogs & Helpers
+    # -------------------------------------------------------------------------
+    def _sync_recent_files_menu(self) -> None:
+        """Dynamically populate Recent Files submenu."""
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.delete(0, tk.END)
+        recents = getattr(self, "recent_files", [])
+        valid_recents = [p for p in recents if isinstance(p, Path) and p.exists()]
+        if not valid_recents:
+            self.recent_menu.add_command(label="(No recent files)", state="disabled")
+            return
+        for fp in valid_recents[:12]:
+            self.recent_menu.add_command(
+                label=f"{fp.name}  ({fp.parent})",
+                command=lambda p=fp: self.open_file(p),
+            )
+        self.recent_menu.add_separator()
+        self.recent_menu.add_command(
+            label="Clear Recent Files",
+            command=self._clear_recent_files,
+        )
+
+    def _clear_recent_files(self) -> None:
+        self.recent_files = []
+        self._save_user_prefs(silent=True)
+        self.show_toast("Cleared recent files history")
+
+    def on_open_file(self) -> None:
+        init_dir = str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
+        raw_files = filedialog.askopenfilenames(
+            initialdir=init_dir,
+            title="Open Story Asset or Script",
+            filetypes=[
+                ("Priconne Assets & Scripts", "*.unity3d;*.asset;*.txt;*.json"),
+                ("Unity3D Bundles", "*.unity3d;*.asset"),
+                ("Text Scripts", "*.txt;*.json"),
+                ("All Files", "*.*")
+            ]
+        )
+        if not raw_files:
+            return
+        if isinstance(raw_files, str):
+            files = [raw_files] if raw_files else []
+        else:
+            files = [f for f in raw_files if f]
+        if not files:
+            return
+
+        opened_any = False
+        last_success: Optional[Path] = None
+        for f in files:
+            try:
+                p = Path(f).resolve()
+                self.open_file(p, refresh_ui=False)
+                if p in self.open_documents:
+                    opened_any = True
+                    last_success = p
+            except Exception as e:
+                self.logger.exception(f"Failed to open '{f}':", e)
+
+        if opened_any and last_success is not None:
+            self.last_opened_dir = last_success.parent
+            self.open_file(last_success, refresh_ui=True)
+            self._save_user_prefs(silent=True)
+
+    def on_open_folder(self) -> None:
+        """Open a folder from menu; prompts user to open all files or set search scope."""
+        init_dir = str(self.selected_search_folder) if getattr(self, "selected_search_folder", None) and self.selected_search_folder.exists() else (
+            str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
+        )
+        f = filedialog.askdirectory(initialdir=init_dir, title="Open Folder (Story Files or Search Scope)")
+        if f:
+            self._process_opened_folder(Path(f), source_label="Open Folder")
+
+    def _get_project_display_path(self) -> str:
+        """Return the effective project directory path (BepInEx, MelonLoader, XUAT, etc.)."""
+        p = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if p and Path(p).exists():
+            return str(p)
+        if getattr(self, "xuat_search_roots", None) and self.xuat_search_roots:
+            first_root = self.xuat_search_roots[0]
+            if first_root.exists():
+                self.project_folder = first_root
+                self.bepinex_project_folder = first_root
+                return str(first_root)
+        parent_dir = SCRIPT_DIR.parent
+        self.project_folder = parent_dir
+        self.bepinex_project_folder = parent_dir
+        return str(parent_dir)
+
+    def _on_folder_path_var_trace(self) -> None:
+        """Synchronize project_folder or selected_search_folder when user edits folder_path_var."""
+        if getattr(self, "_syncing_folder_path_var", False):
+            return
+        scope_v = getattr(self, "scope_var", None)
+        if not scope_v:
+            return
+        s = scope_v.get()
+        val = self.folder_path_var.get().strip()
+        if s == "project":
+            if val:
+                p = Path(val)
+                self._set_project_folder(p)
+        elif s == "folder":
+            if val:
+                self.selected_search_folder = Path(val)
+
+    def _sync_scope_widgets(self) -> None:
+        """Update folder/project path entry and browse button based on scope selection."""
+        if not (hasattr(self, "folder_path_entry") and hasattr(self, "btn_browse_search_folder")):
+            return
+        scope = self.scope_var.get()
+        self._syncing_folder_path_var = True
+        try:
+            if scope == "folder":
+                if not self.btn_browse_search_folder.winfo_manager():
+                    self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
+                if not self.folder_path_entry.winfo_manager():
+                    self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
+                self.folder_path_entry.config(state="normal")
+                self.btn_browse_search_folder.config(state="normal")
+                if getattr(self, "selected_search_folder", None):
+                    self.folder_path_var.set(str(self.selected_search_folder))
+                else:
+                    self.folder_path_var.set("")
+            elif scope == "project":
+                if not self.btn_browse_search_folder.winfo_manager():
+                    self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
+                if not self.folder_path_entry.winfo_manager():
+                    self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
+                self.folder_path_entry.config(state="normal")
+                self.btn_browse_search_folder.config(state="normal")
+                self.folder_path_var.set(self._get_project_display_path())
+            else:  # "current"
+                self.btn_browse_search_folder.pack_forget()
+                self.folder_path_entry.pack_forget()
+                self.folder_path_entry.config(state="readonly")
+                self.btn_browse_search_folder.config(state="disabled")
+        finally:
+            self._syncing_folder_path_var = False
+
+    def on_browse_scope_path(self) -> None:
+        """Browse button handler for the active search scope ([...] on left of directory entry)."""
+        scope = self.scope_var.get()
+        if scope == "project":
+            self.on_browse_project_folder()
+        elif scope == "folder":
+            self.on_open_folder()
+
+    def on_browse_project_folder(self) -> None:
+        """Browse and configure the Project Root / Mod Translation Folder."""
+        init_dir = self._get_project_display_path()
+        d = filedialog.askdirectory(initialdir=init_dir, title="Select Project Root / Mod Folder (BepInEx, MelonLoader, etc.)")
+        if d:
+            p = Path(d)
+            self._set_project_folder(p)
+            self.folder_path_var.set(str(p))
+            self._save_user_prefs(silent=True)
+            self.lbl_status.config(text=f"Project folder set to: {p}")
+            self.show_toast(f"Project folder set to: {p.name}")
+
+    # -------------------------------------------------------------------------
+    # Search & Replace Actions (Find, Replace, Replace All, Multi-File Confirmation)
+    # -------------------------------------------------------------------------
+    def on_show_find(self) -> None:
+        if not getattr(self, "_search_bar_visible", False):
+            # search_frame and h_paned are both direct children of self (root)
+            self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
+            self._search_bar_visible = True
+        self._sync_scope_widgets()
+        if getattr(self, "_replace_row_visible", False):
+            self._hide_replace_row()
+        self.search_entry.focus_set()
+        self.search_entry.select_range(0, tk.END)
+
+    def on_show_find_in_files(self) -> None:
+        self.scope_var.set("project")
+        self.on_show_find()
+
+    def on_show_replace(self) -> None:
+        if not getattr(self, "_search_bar_visible", False):
+            self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
+            self._search_bar_visible = True
+        self._sync_scope_widgets()
+        if not getattr(self, "_replace_row_visible", False):
+            self._show_replace_row()
+        self.search_entry.focus_set()
+        self.search_entry.select_range(0, tk.END)
+
+    def _hide_search_bar(self) -> None:
+        if hasattr(self, "search_frame"):
+            self.search_frame.pack_forget()
+            self._search_bar_visible = False
+            target = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
+            target.focus_set()
+
+    def _apply_compiled_replacement(
+        self,
+        text: str,
+        matcher: Callable[[str], List[Any]],
+        replacement: str,
+        is_regex: bool = False,
+        ignore_ws: bool = False,
+        count: int = 0,
+        regex_pattern: Optional[re.Pattern] = None,
+    ) -> Tuple[str, int]:
+        """Apply replacement across text honoring Match Case, Regex, and Ignore Whitespace (BUG-24 / QW-R06).
+
+        Replaces non-overlapping spans returned by matcher in reverse order to preserve indexing.
+        When is_regex is True, supports group backreferences via regex substitution.
+        Returns (new_text, occurrences_replaced).
+        """
+        if not text:
+            return text, 0
+
+        if is_regex:
+            rx = regex_pattern
+            if rx is None:
+                if hasattr(matcher, "__closure__") and matcher.__closure__:
+                    for cell in matcher.__closure__:
+                        if isinstance(cell.cell_contents, re.Pattern):
+                            rx = cell.cell_contents
+                            break
+            if rx is None:
+                q = getattr(self, "search_var", None).get() if getattr(self, "search_var", None) else ""
+                flags = 0 if getattr(self, "var_case", None) and self.var_case.get() else re.IGNORECASE
+                rx = re.compile(q, flags)
+            new_text, num = rx.subn(replacement, text, count=count)
+            return new_text, num
+
+        matches = matcher(text)
+        if not matches:
+            return text, 0
+
+        if count > 0:
+            matches = matches[:count]
+
+        res = text
+        for item in reversed(matches):
+            start, end = item[0], item[1]
+            res = res[:start] + replacement + res[end:]
+        return res, len(matches)
+
+    def _replace_box_preserving_segments(
+        self,
+        doc: Any,
+        box_index: int,
+        matcher: Callable[[str], List[Any]],
+        replace_text: str,
+        is_regex: bool = False,
+        ignore_ws: bool = False,
+        regex_pattern: Optional[re.Pattern] = None,
+    ) -> Tuple[bool, int, bool]:
+        """Replace matches in a box while preserving multi-segment pause boundaries (MAP-011 / STAB-W1-02).
+
+        When len(box.segs) > 1, applies replacement independently per segment and passes
+        uniform clean/XUAT seg_texts to doc.inject_box(). If matcher hits box.clean_text
+        across a segment boundary with 0 per-segment hits, skips that boundary-spanning
+        match so pause boundaries are never flattened.
+        Returns (modified, replacements_applied, skipped_cross_segment).
+        """
+        box = doc.boxes[box_index]
+        flat_matches = matcher(box.clean_text)
+        if not flat_matches:
+            return False, 0, False
+
+        segs = getattr(box, "segs", None) or []
+        if len(segs) <= 1:
+            new_tx, hits = self._apply_compiled_replacement(
+                box.clean_text,
+                matcher,
+                replace_text,
+                is_regex=is_regex,
+                ignore_ws=ignore_ws,
+                count=0,
+                regex_pattern=regex_pattern,
+            )
+            if hits <= 0 or new_tx == box.clean_text:
+                return False, 0, False
+            doc.inject_box(box_index, None, new_tx)
+            return True, hits, False
+
+        new_seg_texts: List[str] = []
+        orig_seg_cleans: List[str] = []
+        total_seg_hits = 0
+        for seg in segs:
+            seg_clean = game_to_xuat(seg.text)
+            orig_seg_cleans.append(seg_clean)
+            new_seg_tx, seg_hits = self._apply_compiled_replacement(
+                seg_clean,
+                matcher,
+                replace_text,
+                is_regex=is_regex,
+                ignore_ws=ignore_ws,
+                count=0,
+                regex_pattern=regex_pattern,
+            )
+            if seg_hits > 0:
+                new_seg_texts.append(new_seg_tx)
+                total_seg_hits += seg_hits
+            else:
+                new_seg_texts.append(seg_clean)
+
+        if total_seg_hits <= 0:
+            return False, 0, True
+
+        if new_seg_texts == orig_seg_cleans:
+            return False, 0, False
+
+        new_flat_text = "".join(new_seg_texts)
+        doc.inject_box(box_index, None, new_flat_text, seg_texts=new_seg_texts)
+        return True, total_seg_hits, False
+
+    def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
+        """Prompt before modifying closed files on disk during Undo/Redo (BUG-24 / AGENTS.md §16)."""
+        if not op or not hasattr(op, "deltas"):
+            return True
+
+        closed_paths: List[Path] = []
+        all_paths: List[Path] = []
+        for delta in op.deltas:
+            if isinstance(delta, BulkFileDelta):
+                for item in delta.per_file:
+                    fp = Path(item[0]).resolve()
+                    all_paths.append(fp)
+                    if self._find_open_doc_key(fp) is None:
+                        closed_paths.append(fp)
+
+        if not closed_paths:
+            return True
+
+        action = "Undo" if is_undo else "Redo"
+        file_lines = []
+        for p in all_paths:
+            status = " (closed - will touch disk)" if p in closed_paths else " (open tab)"
+            file_lines.append(f"  • {p.name}{status}")
+
+        msg = (
+            f"{action} across multiple files:\n\n"
+            f"Operation: {getattr(op, 'label', 'Bulk Operation')}\n\n"
+            f"The following {len(all_paths)} file(s) will be modified on disk,\n"
+            f"including {len(closed_paths)} file(s) not currently open:\n\n"
+            + "\n".join(file_lines)
+            + f"\n\nProceed with {action} across these files?"
+        )
+        ans = messagebox.askyesno(
+            f"Confirm Multi-File {action}",
+            msg,
+            default=messagebox.NO,
+            icon=messagebox.WARNING,
+        )
+        return bool(ans)
+
