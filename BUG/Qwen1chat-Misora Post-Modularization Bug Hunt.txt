@@ -1,0 +1,152 @@
+### ASSISTANT
+I'll start with **Phase -1: Access Check** — verifying I can actually reach the pinned commit `586e77ab` before making any claims. Let me probe both the sandbox network path and the web extraction path in parallel.
+Commit `586e77ab` is verified on GitHub as the MOD-13 commit (v1.4.15.32). Now let me probe sandbox network access separately to see if I can pull exact-source files.
+The sandbox has DNS, but outbound HTTPS is blocked — so I'll fetch the source via the web extractor at a **pinned SHA**, then do line number calculation and grep locally inside the sandbox. Commit `586e77ab` has been confirmed as the MOD-13 commit (v1.4.15.32, 2026-12-04). Currently fetching the main seam file as-is.
+**Access check — interim status (will be consolidated in the final report):**
+- ✅ Commit `586e77ab` verified on GitHub (MOD-13, v1.4.15.32, dated 2026-12-04).
+- ✅ `ui/legacy_seam.py` fetched **in full** via raw.githubusercontent at the pinned SHA.
+- ⚠️ `misora.py` raw fetch returns **head + middle sections only** (tool truncates ~1.2 MB files); I'll pull remaining zones via targeted extraction.
+- ❌ **`Misora-Reference/misora_part` fallback REJECTED as stale**: its `1_MANIFEST.json` declares `source_lines: 26543`, `source_bytes: 1233412` and its symbol table still contains `ToolTip`, `NguiColorPickerPopup`, `XuatCleanupDialog`, `BatchTranslateDialog` inside `misora.py` — that is the **pre-modularization 26.5k-line monolith**, not the pinned 12,950-line host. Using it would violate your anti-staleness rule, so I will not source findings from it.
+
+Continuing with the high-priority seam/concurrency files at the pinned SHA:
+# MISORA: STORY EDITOR — Independent Post-Modularization Bug Audit
+**Baseline:** `ImaterialC/Misora-Editor` @ `main` · commit `586e77ab4c27823f79f2208566128ad644483f4d` (v1.4.15.32, MOD-13) — commit existence and MOD-13 scope verified against the GitHub commit page before any source was read.
+
+---
+
+## 1. Files Inspected & Coverage Limits
+
+**Access method:** the Python sandbox has no outbound network (DNS resolves, HTTPS reset), so all source was fetched via the web extractor from `raw.githubusercontent.com` **at the pinned SHA**. Line anchors come from `docs/architecture/MISORA_SYMBOL_INDEX.md` **at the pinned SHA**, cross-validated three ways: `main()` indexed at L12927 ↔ the stated 12,950-line host; `search_replace.py` 22/22 indexed declarations match the fetched file (811 lines, ends at `_apply_compiled_replacement` L766); `mtl_drawer.py` 30/30 declarations match. Cited line numbers are **declaration-start lines from that index**, not invented offsets.
+
+**Read IN FULL at `586e77ab` (verbatim):**
+- `ui/legacy_seam.py` (52 lines)
+- `ui/mixins/search_replace.py` (811 lines)
+- `ui/mixins/mtl_drawer.py` (all 26 methods + 4 constants + 3 module helpers)
+- `ui/mixins/shell_integration.py` (through last symbol `on_register_unity3d_association`, L945+)
+- `core/search_engine.py`, `core/mtl_engine.py`, `core/story_ast.py`, `core/undo_journal.py`, `core/text_encoding.py`, `core/security.py`
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` (symbol tables + fingerprints)
+
+**Read PARTIALLY at `586e77ab`:**
+- `misora.py` — the fetch pipeline truncates the ~640 KB file to a fixed window: I obtained **L1–~870** (imports/facade, module helpers, `__init__`, splash/geometry) and **~L7155–8002** (`_commit_widget_edit`, `_on_dialogue_edited`, navigation, locks, measurement, `_build_xuat_batch_targets`). **Could NOT fetch at the pinned SHA:** `open_file` (L4082), `on_save` (L8525), the replace kernels (L9011–9873), `on_undo`/`on_redo`/`_apply_delta` (L9892–10581), `close_file` (L10778), MTL batch/`_poll_mtl_queue` (L11264–11788), teardown bodies (L919–1247). Two goal-directed attempts returned the identical window.
+
+**Authorized fallback (`Misora-Reference/misora_part`) — provenance warning:**
+- `1_MANIFEST.json` proves the split source is the **pre-modularization 26,543-line monolith** (`source_sha256 fca14ccd…`, created 2026-12-04T18:46Z) — **not** the pinned 12,950-line host. It is stale for audit purposes despite the recent upload date. **Recommend re-splitting from `586e77ab` before the next audit round.**
+- The `main` raw/blob URLs for the part files now **404** (branch appears to have moved); I recovered **`P15L16325-17356_misora.py`** (replace kernels) via the still-resolvable commit `7da04ef`. It was used **only** for hypothesis-grade leads, never as pinned evidence. `0_INDEX_misora.md` + manifest read for provenance only.
+
+**NOT inspected (no findings claimed there):** `ui/mixins/{chrome,panels,side_drawer,speaker_autocomplete,all_script_view}.py`, `ui/dialogs/{common,mtl,xuat}.py`, `ui/{geometry,theme_utils,widgets}.py`, `core/{bundle_io,script_codec,xunity_sync,xuat_index,xuat_cleanup,workspace,word_wrap,logger,font_manager,ngui_tags,perf_monitor}.py`, all tests, and the `misora.py` regions listed above.
+
+**Extractor artifact disclosed (anti-hallucination):** the fetch pipeline strips backslashes in some string literals (e.g., `escape_arg` renders as `s.replace("", "")`; `_TOKEN_RE` shows `|n|` where the source is `\\n` — confirmed via `game_to_xuat`'s `chr(92) + "n"` construction). I deliberately did **not** flag these and avoided quoting backslash-sensitive lines as evidence.
+
+**Bottom line:** no Critical/High bug was *confirmed* in the reachable source. The deepest data-safety kernels (`on_save`, `_apply_delta`, `close_file`) could not be byte-verified at the pin, so absence of Critical findings there is **not** a clean bill of health.
+
+---
+
+## 2. Summary Table of Findings
+
+| ID | Severity | Category | Evidence Tag | File:Line & Symbol | One-Line Root Cause |
+|---|---|---|---|---|---|
+| MIS-01 | Medium | Replace / wrong-target mutation | HYPOTHESIS / NEEDS-RUNTIME-CHECK | `misora.py:L9121` (`on_replace_next`) + `search_replace.py:L668` (`_select_result_index`) | Replace Next ignores `is_box0_active`; edits a dialogue box while the user is on a metadata match |
+| MIS-02 | Medium | UI state desync / lost edits | SOURCE-OBSERVED + CONCRETE-REPRO-PATH | `mtl_drawer.py:L975` (`_refresh_mtl_all_script_view`) → `L904` (`_load_mtl_all_scratchpad`) | Any incoming async MTL result reloads the shared scratchpad without flushing, wiping unflushed user typing + undo stack |
+| MIS-03 | Low | Lost scratchpad edits | SOURCE-OBSERVED + EDGE-CASE | `mtl_drawer.py:L584` (`_refresh_mtl_drawer_box`), `L343`, `L403` | Dialogue-mode scratchpads have no persistence analogue of `_flush_mtl_all_scratchpad` across box/mode/engine switches |
+| MIS-04 | Low | Search↔Replace divergence | SOURCE-OBSERVED + EDGE-CASE | `search_engine.py:L177` (`_compile_matcher`) + `search_replace.py:L766` (`_apply_compiled_replacement`) | Matcher skips zero-length regex matches; `rx.subn` includes them → replacements at unhighlighted positions |
+| MIS-05 | Low | Concurrency / permanent stall | SOURCE-OBSERVED + EDGE-CASE | `search_replace.py:L461` (`_process_search_queue`) + `L196` (`on_start_search`) | Only `queue.Empty` is caught; any other exception leaves `_search_poll_job` stale → search rendering wedged until restart |
+| MIS-06 | Low | Stale search results | SOURCE-OBSERVED + EDGE-CASE | `search_replace.py:L368` (`_run_background_search`) + `search_engine.py:L430` (`search_directory`) | `mem_docs.get(p) or mem_docs.get(resolved)` treats an emptied unsaved text doc (`""`) as absent → disk fallback |
+| MIS-07 | Low | OS / registry edge case | SOURCE-OBSERVED + EDGE-CASE | `shell_integration.py:L945` (`on_register_unity3d_association`) | Non-transactional `DeleteKey` sequence; mid-way failure leaves a dangling ProgID and deletes non-Misora `.unity3d` values |
+| MIS-08 | Low | Worker contract / leak (latent) | HYPOTHESIS / NEEDS-RUNTIME-CHECK | `mtl_engine.py:L377` (`translate_async`) + `mtl_drawer.py:L758` (`_poll_mtl_drawer_queue`) | Cancellation returns without posting a terminal message; pending-counter pollers can spin at 50 ms forever |
+
+---
+
+## 3. Detailed Finding Cards
+
+### MIS-01 — Replace Next mutates the wrong box while Box 0 (metadata) is active
+- **Exact Location:** `misora.py:L9121` (`MisoraApp.on_replace_next`, kernel body retained per MOD-13 changelog); pinned-verified trigger half: `ui/mixins/search_replace.py:L668` (`SearchReplaceMixin._select_result_index`).
+- **Evidence Tag:** `HYPOTHESIS / NEEDS-RUNTIME-CHECK` — the Box-0 jump behavior is pinned-verified; the kernel body was read only from the authorized pre-modularization part P15 (existence + identical signature confirmed at the pin via the symbol index). **Provenance disclosed; needs a 5-minute Windows repro.**
+- **Code Evidence:** pinned `_select_result_index` metadata branch:
+  ```python
+  if (res.box_index == -1 or res.line_number == 0) and self.current_doc and self.current_doc.has_metadata():
+      self.is_box0_active = True
+  ```
+  Kernel (part P15, retained method): `box = self.current_doc.boxes[self.current_box_idx]` — **no `is_box0_active` check anywhere** in `on_replace_next`.
+- **Concrete Trigger:** (1) Open a story with metadata; search a term present in both Title and dialogue box #1. (2) Click the `[Metadata: Title]` result → `is_box0_active = True`, `current_box_idx` unchanged. (3) Ctrl+H → Replace Next. (4) The kernel replaces in `boxes[current_box_idx]` (dialogue box #1); Title is untouched; status reports “Replaced 1 occurrence in Box #1”.
+- **Real Impact:** silent wrong-target document mutation (undoable, but the user believes they edited metadata). Metadata matches surfaced by search can never be replaced via Replace Next.
+- **Minimal Fix Direction:** Guard `is_box0_active` at the top of `on_replace_next`: either route to a metadata replacement path recording a `MetadataDelta`, or explicitly toast “Replace is not available on Box 0” and return. Verify the pinned body first.
+
+### MIS-02 — All-Script MTL scratchpad: incoming async results wipe unflushed user typing (and the undo stack)
+- **Exact Location:** `ui/mixins/mtl_drawer.py:L975-L1061` (`_refresh_mtl_all_script_view`) → `L904-L947` (`_load_mtl_all_scratchpad`); driver `L758-L863` (`_poll_mtl_drawer_queue`).
+- **Evidence Tag:** `SOURCE-OBSERVED + CONCRETE-REPRO-PATH` (all three methods read in full at `586e77ab`).
+- **Code Evidence:** poll, on *every* batch result:
+  ```python
+  if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+      self._refresh_mtl_all_script_view(preserve_scroll=True)
+  ```
+  `_refresh_mtl_all_script_view` ends with `self._load_mtl_all_scratchpad()` (no preceding flush), and `_load_mtl_all_scratchpad` does:
+  ```python
+  self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
+  if val:
+      self.txt_mtl_all_scratchpad.insert("1.0", val)
+  self.txt_mtl_all_scratchpad.edit_reset()
+  ```
+  `_flush_mtl_all_scratchpad` exists but is only invoked on selection click, engine change, and mode change — **never before the async-driven reload**.
+- **Concrete Trigger:** (1) All Script mode, Translate All running. (2) Click box #5, type a manual correction into the shared scratchpad. (3) A result for box #12 arrives → poll → full view refresh → scratchpad reloaded from `_mtl_all_results[ctx]`. (4) The typed correction is deleted; `edit_reset()` also wipes the widget-local Ctrl+Z stack, so it is unrecoverable.
+- **Real Impact:** deterministic loss of user-typed translation text during the normal “translate-all while editing” workflow; repeats on every arriving result.
+- **Minimal Fix Direction:** Call `_flush_mtl_all_scratchpad()` before any programmatic scratchpad reload, or skip the reload when the scratchpad has focus / its text differs from the stored value. Avoid `edit_reset()` when preserving user content.
+
+### MIS-03 — Dialogue-mode MTL scratchpad edits discarded on box navigation, mode switch, or engine toggle
+- **Exact Location:** `ui/mixins/mtl_drawer.py:L584-L643` (`_refresh_mtl_drawer_box`), `L343-L386` (`_set_mtl_drawer_mode`), `L403-L551` (`_rebuild_mtl_drawer_cards`).
+- **Evidence Tag:** `SOURCE-OBSERVED + EDGE-CASE`.
+- **Code Evidence:** on context change, per card: `w.delete("1.0", tk.END)` … `w.edit_reset()`; mode switch destroys all cards via `_destroy_mtl_drawer_child(child)` with no flush of their text.
+- **Concrete Trigger:** Type a correction into the Google card for box A → navigate to box B → return to A: the card is repopulated only from `_mtl_drawer_cache` (or cleared), discarding the typing. Same loss on Dialogue→All Script toggle or toggling an engine checkbox.
+- **Real Impact:** loss of user-typed MTL text (not document data); asymmetric with All-Script mode, which explicitly persists via `_flush_mtl_all_scratchpad`.
+- **Minimal Fix Direction:** Before context switches, persist dirty dialogue-card scratchpad text into the session cache keyed `(engine, src_hash)` (mirroring the All-Script flush), and reload from it on return.
+
+### MIS-04 — Regex Replace diverges from search on zero-length matches (executed repro)
+- **Exact Location:** `core/search_engine.py:L177` (`ProjectSearchEngine._compile_matcher` → `regex_matcher`) + `ui/mixins/search_replace.py:L766-L811` (`_apply_compiled_replacement`). Call sites (`count=1` / `count=0`) confirmed in the retained kernels via part P15 (disclosed).
+- **Evidence Tag:** `SOURCE-OBSERVED + EDGE-CASE` (both divergent halves are pinned source; caller link from the pre-mod part).
+- **Code Evidence:** matcher: `if m.end() > m.start(): matches.append(...)`; replacement: `new_text, num = rx.subn(replacement, text, count=count)`.
+- **Concrete Trigger (executed in sandbox):** pattern `a*`, text `"baa"` → search highlights **1** span `(1,3,"aa")`; `subn(count=1)` → `"Xbaa"` (inserts at a zero-length match at position 0, *not* the highlighted span); `subn(count=0)` → `"XbXX"` with **3** replacements reported.
+- **Real Impact:** Replace Next/All mutate positions the user never saw highlighted, and reported counts disagree with the result list — surprising, undoable text mutation for nullable regex patterns.
+- **Minimal Fix Direction:** Make the regex replacement path honor the same non-empty-span contract (iterate matcher spans, or filter empty `subn` matches), so search preview and replacement are provably identical.
+
+### MIS-05 — One non-`Empty` exception permanently wedges the search pipeline
+- **Exact Location:** `ui/mixins/search_replace.py:L461-L572` (`_process_search_queue`); re-arm gate in `on_start_search` (`L196-L343`).
+- **Evidence Tag:** `SOURCE-OBSERVED + EDGE-CASE`.
+- **Code Evidence:** the drain loop catches only `except queue.Empty: pass`; `self._search_poll_job = None` and the reschedule sit **after** it, outside any `finally`. Re-arm gate: `if getattr(self, "_search_poll_job", None) is None and self.winfo_exists():`.
+- **Concrete Trigger:** any non-`Empty` exception mid-drain (e.g., `TclError` from a widget destroyed between queue messages during teardown/rebuild, or a malformed message) propagates out → `_search_poll_job` keeps its stale after-id → the poller never reschedules **and** every future `on_start_search` skips arming a new one. Workers run, the queue fills, results never render until app restart.
+- **Real Impact:** permanent, silent search blackout after a single rare exception; narrow trigger but severe, sticky failure mode.
+- **Minimal Fix Direction:** Wrap the drain in `try/finally` that always clears `_search_poll_job` and reschedules when alive; handle per-message exceptions with logging instead of letting them escape.
+
+### MIS-06 — Emptied unsaved text document falls back to disk in search (`or` truthiness)
+- **Exact Location:** `ui/mixins/search_replace.py:L368-L460` (`_run_background_search`) and `core/search_engine.py:L430+` (`search_directory`).
+- **Evidence Tag:** `SOURCE-OBSERVED + EDGE-CASE` (executed repro).
+- **Code Evidence:** `mem_doc = mem_docs.get(target) or mem_docs.get(resolved_target)` (mixin) and `mem_doc = in_memory_docs.get(fp) or in_memory_docs.get(resolved_fp)` (engine).
+- **Concrete Trigger:** open `notes.txt` containing “foo”, select-all + delete (in-memory `""`, unsaved), search scope Current/Folder for “foo” → `"" or disk` selects the disk copy → matches appear for content that no longer exists in the open document; jumping to them targets lines absent from the widget. Bundles are unaffected (`StoryDocument` defines no `__len__`/`__bool__`, always truthy — verified).
+- **Real Impact:** stale, misleading results against unsaved state; no disk mutation.
+- **Minimal Fix Direction:** Replace both `or` chains with explicit `is None` checks so an intentionally empty in-memory document shadows the disk file.
+
+### MIS-07 — `.unity3d` association unregister is non-transactional and over-deletes
+- **Exact Location:** `ui/mixins/shell_integration.py:L945+` (`on_register_unity3d_association`).
+- **Evidence Tag:** `SOURCE-OBSERVED + EDGE-CASE`.
+- **Code Evidence:** five sequential `winreg.DeleteKey(...)` calls inside one `try`, ending with `winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d")`.
+- **Concrete Trigger:** if `.unity3d` has subkeys (e.g., `OpenWithList` created by Windows “Open with…”), `DeleteKey` on it raises `OSError` **after** the four `Misora.Unity3dBundle` keys were already removed → the `.unity3d` default still points at a deleted ProgID (broken double-click), with only an error dialog shown. The wholesale key deletion also discards any non-Misora values under `.unity3d`.
+- **Real Impact:** partially-removed, dangling file association; loss of unrelated registry values. User-triggered, recoverable by re-registering.
+- **Minimal Fix Direction:** Delete only the `.unity3d` default value (or restore the previous ProgID), tolerate subkeys, and order/verify steps so a failure leaves a consistent state.
+
+### MIS-08 — `translate_async` drops terminal notification on cancellation (latent pending-counter leak)
+- **Exact Location:** `core/mtl_engine.py:L377-L413` (`translate_async.worker`); consumer contract `ui/mixins/mtl_drawer.py:L758-L863` (`_poll_mtl_drawer_queue`).
+- **Evidence Tag:** `HYPOTHESIS / NEEDS-RUNTIME-CHECK`.
+- **Code Evidence:** worker: `if cancel_event is not None and cancel_event.is_set(): return` (no `out_queue.put` on any cancellation branch). Poller reschedules while `self._mtl_single_pending > 0 or any(self._mtl_batch_pending.values()) or not self._mtl_drawer_queue.empty()`.
+- **Trigger / caveat:** the verified drawer dispatchers (`_dispatch_mtl_drawer_engine`, `_dispatch_mtl_all_box`) do **not** pass `cancel_event`, so they are safe today. Any caller that *does* pass it (batch translate-all / `BatchTranslateDialog` — bodies not audited at the pin) and tracks pending counts will leak counters → perpetual 50 ms polling and stale “⏳ translating” rows after cancel.
+- **Real Impact (if reached):** bounded CPU leak + permanently stale UI status; no data loss.
+- **Minimal Fix Direction:** Post a `("cancelled", metadata, None)` terminal message on every cancellation path (or require callers to decrement pending on cancel), and audit `_cancel_mtl_all_batch` (`misora.py:L11264`) for counter reconciliation.
+
+---
+
+## 4. Checked & Found Clean (False-Alarm Preemption)
+
+1. **Legacy seam & `__main__` vs import** (`ui/legacy_seam.py`, full): `_get_legacy_host_module` correctly prefers `sys.modules["misora"]` when it has `MisoraApp`, else `__main__` guarded by `__file__` name; all `_fallback_*` helpers (`_put_queue_cancellable`, `_get_box_uid`, `_hash_mtl_source`) are logic-identical to the pinned `misora.py` originals. No divergence found.
+2. **Search cancellation / stale-seq race** (BUG-22): starting a new search while a cancelled worker is alive is safe — per-worker captured `cancel_event`, monotonic `_search_seq`, and seq-filtering of `batch/progress/finished` all check out; open-doc snapshotting on the UI thread (Grok-E02) correctly isolates worker inputs.
+3. **`inject_box` seg-text domain & DEC-17 validation** (`core/story_ast.py`, full): length validation happens **before** any mutation; the suspected raw-vs-clean `seg_texts` undo corruption did **not** reproduce — `xuat_to_game` is near-idempotent on raw game text (literal `\n` untouched, `{0}` preserved), so both capture domains converge. Do not re-flag without a concrete failing case.
+4. **Strict encoding & atomic writes** (`core/text_encoding.py`, full): BOM hierarchy, CP932 plausibility guard, EOL-preserving split, and `.tmp → os.replace` with bounded backoff + `finally` tmp-cleanup are solid. (Mixed-EOL files normalize to the dominant newline by design; not flagged.)
+5. **DPAPI & undo journal** (`core/security.py`, `core/undo_journal.py`, full): fail-closed `protect_secret`, preserve-on-failure `unprotect_secret` (no key wipe, no double-encryption via the `dpapi:` prefix guard); journal is lock-guarded with exception-safe batch contextmanager, per-file isolation, and bounded history.
+
+**Panel note:** the extractor’s backslash-stripping artifact (Section 1) is a live false-positive generator — any reviewer quoting `escape_arg`/`_TOKEN_RE` from fetched text should re-verify bytes before filing.

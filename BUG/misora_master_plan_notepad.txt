@@ -1,0 +1,353 @@
+================================================================================
+MISORA: STORY EDITOR — MASTER PLAN, BUG AUDIT, HUTANG & WISHLIST (NOTEPAD++)
+================================================================================
+Repositori      : ImaterialC/Misora-Editor
+Baseline Kode   : v1.4.15.32 (main @ 586e77ab4c27823f79f2208566128ad644483f4d)
+Status Monolit  : misora.py = 12,950 baris (reduksi -13,592 baris via MOD-01..13)
+Status Tes      : 713 discovered tests (targeted gate MOD-13: 196/196 PASS)
+Tanggal Susun   : 2026-12-05
+Format Dokumen  : Plain Text untuk Notepad++ (Flat Non-Nested Blocks, Non-Markdown)
+================================================================================
+
+
+[BLOCK 01] INDEX NAMA & DAFTAR BLOK
+--------------------------------------------------------------------------------
+BLOCK 01 : Index Nama & Daftar Blok
+BLOCK 02 : Ringkasan Sumber Audit & Penyaringan False Positive
+BLOCK 03 : Daftar Bug Prioritas Critical & High (CON-01 s.d. CON-09)
+BLOCK 04 : Daftar Bug Prioritas Medium & Low (CON-10 s.d. CON-24)
+BLOCK 05 : Hutang Teknis, Test Debt & Kontrak Tertunda (DEBT-01 s.d. DEBT-10)
+BLOCK 06 : Antrean Manual QA & Revalidasi (QA-01 s.d. QA-09)
+BLOCK 07 : Wishlist & Backlog Fitur (WISH-01 s.d. WISH-09)
+BLOCK 08 : Rencana Eksekusi Bertahap (FASE 0 s.d. FASE 6)
+BLOCK 09 : Aturan Main & Gate Verifikasi Wajib
+
+INDEX CEPAT ID ITEM:
+CON-01  : Multi-File on_replace_all project roots & .v2.txt cache desync
+CON-02  : on_replace_next meratakan multi-segmen & abaikan is_box0_active
+CON-03  : MasterUndoJournal.record coalescing melewati batas save & redo_stack
+CON-04  : xuat_cleanup CP932 gagal verifikasi saat file kosong/ASCII + UTF-16 EOL
+CON-05  : All-Script MTL poll menghapus ketikan user di scratchpad
+CON-06  : StoryDocument.inject_box menggabungkan 2 box speaker sama tanpa breaker
+CON-07  : MTL Drawer short-circuit ke XUAT Cache + LLM content null + test_conn
+CON-08  : on_start_search hidupkan removed_records, belum flush, empty "" fallback
+CON-09  : Search poll loop mati permanen saat TclError / Cancel saat queue penuh
+CON-10  : on_undo / on_redo gagal di tengah batch tidak atomik
+CON-11  : _cancel_mtl_all_batch bikin status translating macet + pool swallow error
+CON-12  : _select_result_index abaikan open_file False + spam scan per huruf
+CON-13  : Drift _modified_box_uids & on_save bypass undo_journal / cur_p lookup
+CON-14  : ShellIntegrationMixin path BepInEx, clipboard TclError, dirty tab, winreg
+CON-15  : search_engine .v2.txt, splitlines Unicode, CSV/TSV, regex a*, Turkish I
+CON-16  : View toggle & speaker jump lupa _flush_active_widget + MTL drawer sync
+CON-17  : Spinbox ukuran font di Customize menimpa Custom Font aktif
+CON-18  : MOD-02..05 belum pakai ui/legacy_seam.py (lewatkan __main__)
+CON-19  : CSIF sniffer vs parser beda perlakukan spasi di depan @@
+CON-20  : Cerita 0-box metadata tidak render Box 0 + F8 Box 0 + open_file env leak
+CON-21  : bundle_io mutasi TextAsset saat gagal save + backup 1 detik + multi-CAB
+CON-22  : _hide_search_bar fokus ke txt_continuous yang tersembunyi
+CON-23  : Autocomplete Down+Enter tinggalkan _suppress_speaker_popup = True
+CON-24  : Robustness minor (Dialogue scratchpad, Path mentah, lock, logger guard)
+DEBT-01 : Fixture proprietary storydata_1001005.unity3d tidak tersedia (DEF-02)
+DEBT-02 : Batas GDI Windows & ketiadaan GitHub Actions CI unittest
+DEBT-03 : Watch item Tcl_AsyncDelete & fragilitas metrik font (TEST_DEBT)
+DEBT-04 : Monolit residu misora.py 12,950 baris & dual-truth state tracking
+DEBT-05 : Duplikasi helper fallback di ui/dialogs & ui/mixins
+DEBT-06 : Bulk I/O sinkron di main thread (Replace All & XUAT Sync on Save)
+DEBT-07 : Kontrak teknis terkunci (DEF-01, DEF-03, DEF-04, DEF-06)
+DEBT-08 : Definisi historis hilang (DEF-05, DEF-07, DEF-08, DEF-09)
+DEBT-09 : Bug ledger aktif T-08b (narrow layout overflow)
+DEBT-10 : Bug ledger aktif T-16 (popup XUAT saat Save, belum reproduksi)
+WISH-01 : Paket A - T-08 Redesain Ribbon & T-08b Narrow Snap-Half Layout
+WISH-02 : Paket A - T-09 Penyatuan Kontrol Insert / Replace / Select
+WISH-03 : Paket A - T-10 Kontrak Visual Kartu All Script (Hover/Shift/Active)
+WISH-04 : Paket A - T-17 Konsistensi Terminologi, Tooltip & Gate Konfirmasi Scope
+WISH-05 : T-12 Asynchronous XUAT Sync saat Save (background worker)
+WISH-06 : Async Multi-File Replace All dengan progress bar & tombol Cancel
+WISH-07 : MOD-14 Opsional - Ekstraksi Replace Kernel (on_replace_next/all)
+WISH-08 : GitHub Actions Headless Unittest CI Workflow
+WISH-09 : Backlog Fitur Pasca-Freeze (T-18 s.d. T-22 di FEATURES.md)
+
+
+[BLOCK 02] RINGKASAN SUMBER AUDIT & PENYARINGAN FALSE POSITIVE
+--------------------------------------------------------------------------------
+SUMBER AUDIT : 8 berkas laporan AI (6 unik baca kode, 1 duplikat identik, 1 ledger)
+AI TERLIBAT  : Gemini Neon High (2 pass), Grok, Mistral, Codex/GPT, GPT Pack, Qwen
+
+ITEM DITOLAK / FALSE POSITIVE (JANGAN DIKERJAKAN SEBAGAI BUG):
+FP-01 : Grok R04 (DPAPI buffer lifetime di core/security.py)
+        Status : DITOLAK. ctypes.cast() menjaga buffer hidup via _objects.
+        Aksi   : Opsional hardening 1 baris jika security.py disentuh nanti.
+FP-02 : GPT MED-2 (seg_texts raw vs game_to_xuat di on_replace_next)
+        Status : KOSMETIK. xuat_to_game() idempotent pada teks game mentah.
+        Aksi   : Otomatis seragam saat CON-02 diperbaiki.
+FP-03 : GPT MED-1 (Mengetik di Page View meratakan multi-segmen)
+        Status : DESAIN EKSISTING. Page View memang 1 tk.Text gabungan.
+        Aksi   : Jangan ubah tanpa keputusan desain khusus.
+FP-04 : GPT HIGH-2 (Undo blokir saat segment count mismatch)
+        Status : GUARD SENGAJA (DEC-17). Mencegah pergeseran segmen salah.
+        Aksi   : Pertahankan guard; perbaiki penyebabnya di CON-02.
+
+
+[BLOCK 03] DAFTAR BUG PRIORITAS CRITICAL & HIGH (CON-01 s.d. CON-09)
+--------------------------------------------------------------------------------
+ID       : CON-01
+LEVEL    : CRITICAL (Konsensus: 3 AI — Gemini1, Grok, Codex)
+LOKASI   : misora.py (on_replace_all) & ui/mixins/search_replace.py
+MASALAH  : Project Replace All tidak pakai _resolve_project_search_roots sehingga
+           bisa merayapi BepInEx/plugins atau melewatkan RedirectedResources,
+           abaikan _is_excluded_xuat_file, dan menulis ulang .v2.txt terbuka
+           sebagai teks mentah tanpa reparse entry["doc"] (Save berikutnya
+           menimpa hasil replace di disk).
+ARAH FIX : Pakai _resolve_project_search_roots + _is_excluded_xuat_file;
+           reparse .v2.txt lewat _sync_open_text_after_disk_restore.
+
+ID       : CON-02
+LEVEL    : HIGH (Konsensus: 5 AI — Gemini1, Grok, Mistral, GPT, Qwen1)
+LOKASI   : misora.py (on_replace_next)
+MASALAH  : Memanggil inject_box(..., seg_texts=None) yang meratakan box
+           multi-segmen dan merusak batas pause (sehingga Undo terblokir
+           DEC-17). Tidak mengecek is_box0_active (mutasi Box #1 saat di Box 0).
+ARAH FIX : Rutekan ke _replace_box_preserving_segments(count=1) & guard Box 0.
+
+ID       : CON-03
+LEVEL    : HIGH (Konsensus: 2 AI — Gemini1, Gemini2)
+LOKASI   : core/undo_journal.py (MasterUndoJournal.record)
+MASALAH  : Coalescing 2 detik menggabungkan edit melewati saved_revision (tidak
+           naikkan revision, is_clean() salah True, state tersimpan hilang dari
+           Undo) dan melewati redo_stack non-kosong tanpa .clear().
+ARAH FIX : Matikan coalescing bila revision == saved_revision atau redo_stack ada.
+
+ID       : CON-04
+LEVEL    : HIGH (Konsensus: 2 AI — Gemini1, Gemini2)
+LOKASI   : core/xuat_cleanup.py (execute_cleanup, _write_per_source_archive)
+MASALAH  : _verify_source_tmp selalu gagal saat mengosongkan/menyisakan ASCII di
+           file CP932 karena terdeteksi sebagai utf-8 != cp932, membatalkan batch
+           setelah arsip terlanjur ditulis. Cek EOL b"\n"/b"\r" salah di UTF-16.
+ARAH FIX : Izinkan utf-8 jika sumber cp932 & hasil pure ASCII; cek EOL teks/UTF-16.
+
+ID       : CON-05
+LEVEL    : HIGH (Konsensus: 2 AI — Gemini2, Qwen1)
+LOKASI   : ui/mixins/mtl_drawer.py (_poll_mtl_drawer_queue, _refresh_mtl_all_script_view)
+MASALAH  : Setiap respons async All-Script MTL memanggil _load_mtl_all_scratchpad
+           tanpa flush, menghapus ketikan user yang sedang berlangsung dan
+           menghapus riwayat Ctrl+Z lokal via edit_reset().
+ARAH FIX : Tambah parameter reload_scratchpad=False saat poll atau flush dulu.
+
+ID       : CON-06
+LEVEL    : HIGH (Konsensus: 1 AI — Gemini2)
+LOKASI   : core/story_ast.py (StoryDocument.inject_box)
+MASALAH  : Mengubah speaker box "print" agar sama dengan box "print" sebelahnya
+           tanpa breaker membuat _rebuild_boxes() diam-diam menggabungkan 2 box
+           menjadi 1 dan mematahkan Undo.
+ARAH FIX : Jalankan penyisipan breaker tetangga saat speaker box "print" berubah.
+
+ID       : CON-07
+LEVEL    : HIGH (Konsensus: 2 AI — Gemini1, Gemini2)
+LOKASI   : core/mtl_engine.py & ui/mixins/mtl_drawer.py
+MASALAH  : use_xuat_cache=True men-short-circuit kartu Google/DeepL/Local/LLM ke
+           XUAT Cache meski klik Refresh. _translate_llm crash AttributeError
+           bila content: null. test_connection("XUAT Cache") selalu gagal.
+ARAH FIX : Set use_xuat_cache=(engine_name == "XUAT Cache"), guard (content or "").
+
+ID       : CON-08
+LEVEL    : HIGH (Konsensus: 3 AI — Gemini1, Codex, Qwen1)
+LOKASI   : ui/mixins/search_replace.py & core/search_engine.py
+MASALAH  : Snapshot mem_docs tidak menyaring orig_doc.removed_records (box hantu),
+           tidak memanggil _flush_active_widget(), dan lookup "or" menganggap
+           buffer kosong "" sebagai None sehingga jatuh membaca disk lama.
+ARAH FIX : Flush widget, filter removed_records, ganti "or" dengan cek "is None".
+
+ID       : CON-09
+LEVEL    : HIGH (Konsensus: 3 AI — Gemini2, Mistral, Qwen1)
+LOKASI   : ui/mixins/search_replace.py (_process_search_queue, on_cancel_search)
+MASALAH  : Exception non-Empty di drain loop keluar sebelum _search_poll_job=None
+           sehingga seluruh pencarian berikutnya terkunci sampai restart. Cancel
+           saat queue penuh membuang "finished" sehingga btn_find mati permanen.
+ARAH FIX : Bungkus drain loop dalam try/finally; aktifkan ulang btn_find di cancel.
+
+
+[BLOCK 04] DAFTAR BUG PRIORITAS MEDIUM & LOW (CON-10 s.d. CON-24)
+--------------------------------------------------------------------------------
+CON-10 [MED]  misora.py (on_undo/on_redo) : Kegagalan tengah batch tidak atomik;
+              cabang except selalu restore op meski applied_count > 0.
+CON-11 [MED]  misora.py & mtl_drawer.py : _cancel_mtl_all_batch tidak reset status
+              "translating" (terkunci setelah Ctrl+S); _worker_loop telan error.
+CON-12 [MED]  search_replace.py : _select_result_index abaikan open_file() False &
+              batas box_index; _on_folder_path_var_trace spam scan tiap ketikan.
+CON-13 [MED]  misora.py : 6 jalur mutasi lupa _modified_box_uids; on_save bypass
+              _commit_widget_edit/undo_journal & pakai cur_p bukan matched_k.
+CON-14 [MED]  shell_integration.py : Path opener lupa BepInEx/Translation/en;
+              _copy_to_clipboard bypass safe_clipboard_set; dirty tab; winreg.
+CON-15 [MED]  search_engine.py : .v2.txt terbuka baca disk; splitlines Unicode;
+              CSV/TSV hilang di recursive search; regex a*; offset Turkish I.
+CON-16 [MED]  all_script_view.py & speaker_autocomplete.py : View toggle & speaker
+              jump lupa _flush_active_widget; _focus_continuous_box lupa MTL sync.
+CON-17 [MED]  side_drawer.py : Spinbox ukuran font menimpa Custom Font aktif.
+CON-18 [MED]  ui/widgets.py & ui/dialogs/*.py : MOD-02..05 belum pakai legacy_seam.
+CON-19 [MED]  core/script_codec.py : CSIF sniffer strip @@ tapi parser tidak strip.
+CON-20 [MED]  misora.py & all_script_view.py : 0-box metadata tidak render Box 0;
+              F8 abaikan is_box0_active; open_file bocorkan staged["env"].
+CON-21 [MED]  core/bundle_io.py : Mutasi TextAsset saat gagal save; backup 1 detik
+              rawan timpa; multi-CAB filter path_id saja; storydata* tidak break.
+CON-22 [LOW]  ui/mixins/chrome.py : _hide_search_bar fokus ke txt_continuous hidden.
+CON-23 [LOW]  speaker_autocomplete.py : Down+Enter sisakan _suppress_speaker_popup.
+CON-24 [LOW]  mtl_drawer.py & misora.py : Dialogue scratchpad hilang pindah box;
+              _refresh_opened_files_list Path mentah; lock uid=None; logger guard.
+
+
+[BLOCK 05] HUTANG TEKNIS, TEST DEBT & KONTRAK TERTUNDA (DEBT-01 s.d. DEBT-10)
+--------------------------------------------------------------------------------
+DEBT-01 : Fixture Proprietary Hilang (DEF-02 / TEST_DEBT)
+          storydata_1001005.unity3d tidak tersedia di repo. Menyebabkan 3 fail +
+          2 error di test_s8b2_memory_guards dan 35 skip di tes berbasis fixture.
+          Blokir verifikasi command ID 35/32 pada bundel produksi nyata.
+
+DEBT-02 : Batas GDI Windows & Ketiadaan CI Otomatis
+          Menjalankan 713 tes dalam 1 proses memicu batas GDI bitmap Windows
+          sehingga wajib dipecah sub-batch. .github/workflows/ belum punya CI
+          headless unittest otomatis (hanya backup-to-gdrive.yml).
+
+DEBT-03 : Watch Item Stabilitas Tes (TEST_DEBT E.1 & E.2)
+          E.1 = Tcl_AsyncDelete cross-test teardown abort (observasi historis).
+          E.2 = Fragilitas metrik font di test_v15_s02_fonts_ruler_metrics.py.
+
+DEBT-04 : Monolit Residu & Dual-Truth State Tracking (misora.py)
+          misora.py masih 12,950 baris dengan cermin state ganda (_modified_boxes
+          vs _modified_box_uids, _locked_boxes vs _locked_box_uids, cur_p vs
+          _find_open_doc_key) yang menjadi sumber utama bug CON-13 & CON-20.
+
+DEBT-05 : Duplikasi Helper Fallback di ui/
+          _fallback_get_box_uid, _fallback_hash_mtl_source, dan resolver lokal
+          terduplikasi di ui/dialogs/mtl.py, xuat.py, widgets.py, dan mixins.
+
+DEBT-06 : Bulk Disk I/O Sinkron di Main Thread (BLK-01)
+          Multi-File Replace All & XUAT Sync saat Save berjalan sinkron di Tk
+          main thread (bekukan UI beberapa detik pada proyek besar).
+
+DEBT-07 : Kontrak Teknis Terkunci (DEFERRALS.md)
+          DEF-01 = Sentinel 1 spasi ASCII " " di to_binary() (jangan ubah).
+          DEF-03 = Multi-TextAsset selector ditunda.
+          DEF-04 = Box 0 Summary overflow belum diukur/ditunda.
+          DEF-06 = Perilaku _is_speaker_pinned dipertahankan apa adanya.
+
+DEBT-08 : Definisi Historis Hilang (DEF-05, DEF-07, DEF-08, DEF-09)
+          Phase_2.5_Canonical_Ledger_LOCKED.md tidak ada di Git object store.
+          Aturan: dilarang menebak atau mengarang definisi.
+
+DEBT-09 : Bug Ledger Aktif T-08b (P2 - CONFIRMED + PARTIAL-QA)
+          Overflow header/ribbon di layar snap-half ~960px / 768px @ 125% DPI.
+          M-3/M-4/M-5 PASS, M-1/M-2 NOT PASS. Terblokir oleh desain ulang T-08.
+
+DEBT-10 : Bug Ledger Aktif T-16 (P2 - REPORTED + NEEDS-REPRO)
+          Popup informasi XUAT low-character-count saat Save. Audit kode tidak
+          menemukannya; wajib tunggu screenshot, teks persis & misora_debug.log.
+
+
+[BLOCK 06] ANTREAN MANUAL QA & REVALIDASI (QA-01 s.d. QA-09)
+--------------------------------------------------------------------------------
+QA-01 : T-08b / M-1..M-2 — Revalidasi layout snap-half Windows 11 100% & 125% DPI.
+QA-02 : T-16 — Reproduksi popup XUAT saat Save + kumpulkan screenshot & log.
+QA-03 : Legacy Ribbon Cut — Verifikasi apakah Ribbon Cut revert setelah navigasi.
+QA-04 : Legacy Paste Box — Verifikasi Insert/Replace di Dialogue & All Script.
+QA-05 : S11c Undo setelah XUAT Import — Verifikasi Ctrl+Z sesudah Quick Edit.
+QA-06 : S11d Q-08 — Verifikasi Synopsis Undo/Redo sesudah Import from XUAT.
+QA-07 : S11d Q-11 — Verifikasi DeepL Globe di kartu DeepL & saat Box 0 aktif.
+QA-08 : Import from XUAT Smoke Test — Uji impor pada layout proyek nyata.
+QA-09 : Q-04.1.2 / Q-04.1.3 — Konfirmasi reproduksi laporan lama oleh Project Lead.
+
+
+[BLOCK 07] WISHLIST & BACKLOG FITUR (WISH-01 s.d. WISH-09)
+--------------------------------------------------------------------------------
+CATATAN : Feature Freeze masih AKTIF hingga gelombang perbaikan bug selesai dan
+          Project Lead mencabut freeze secara eksplisit.
+
+WISH-01 : Paket A / T-08 — Redesain Ribbon & Perbaikan T-08b (ui/mixins/panels.py)
+          Preferensi Lead: View-type label default OFF; visibilitas Title/Subtitle
+          digabung; pertimbangkan hapus toggle Select Box di ribbon; revisi ikon.
+
+WISH-02 : Paket A / T-09 — Penyatuan Kontrol Insert / Replace / Select (panels.py)
+
+WISH-03 : Paket A / T-10 — Kontrak Visual Kartu All Script (all_script_view.py)
+          Memperjelas pembedaan visual state Hover, Shift-Range Select, & Active.
+
+WISH-04 : Paket A / T-17 — Konsistensi Terminologi, Tooltip & Gate Konfirmasi Scope
+          Penyeragaman istilah UI + konfirmasi ruang lingkup sebelum bulk op.
+
+WISH-05 : T-12 — Asynchronous XUAT Sync saat Save
+          Memindahkan batch_sync() ke background worker agar Save tidak membeku.
+
+WISH-06 : Async Multi-File Replace All + Progress Bar + Cancel
+          Memindahkan pemindaian & penulisan bundel massal dari main thread.
+
+WISH-07 : MOD-14 (Opsional) — Ekstraksi Replace Kernel dari misora.py
+          Memisahkan _replace_box_preserving_segments, on_replace_next, dan
+          on_replace_all (~817 baris) jika ingin merampingkan misora.py lagi.
+
+WISH-08 : GitHub Actions Automated Headless Test Workflow
+          Menambahkan CI untuk menjalankan suite headless MOD-01..13 & core tests
+          secara otomatis di setiap PR.
+
+WISH-09 : Backlog Fitur Pasca-Freeze Lainnya (T-18 s.d. T-22)
+          Tercatat di docs/project/FEATURES.md (13 proposal aktif, 4 ditunda).
+
+
+[BLOCK 08] RENCANA EKSEKUSI BERTAHAP (FASE 0 s.d. FASE 6)
+--------------------------------------------------------------------------------
+FASE 0 : PONDASI DOKUMENTASI & CI (PR #18 + Opsional WISH-08)
+         Target  : Merge PR #18 (AI-first docs map + 4 polesan kecil) dan
+                   sinkronkan workspace lokal. Catat temuan CON-01..24 ke ledger.
+         Hasil   : Peta dokumen bersih, semua AI & developer satu acuan.
+
+FASE 1 : GELOMBANG BUG-1 — KESELAMATAN DATA, REPLACE & UNDO KERNEL
+         Cakupan : CON-01, CON-02, CON-03, CON-06, CON-10
+         File    : misora.py, core/undo_journal.py, core/story_ast.py
+         Tujuan  : Menutup seluruh risiko korupsi data, kehilangan segmen pause,
+                   false-clean save state, dan undo batch parsial.
+
+FASE 2 : GELOMBANG BUG-2 — SEARCH ENGINE & SEARCHREPLACEMIXIN
+         Cakupan : CON-08, CON-09, CON-12, CON-15
+         File    : ui/mixins/search_replace.py, core/search_engine.py
+         Tujuan  : Menghilangkan box hantu, empty-buffer fallback, search wedge
+                   permanen, spam scan per huruf, & selisih matcher vs replace.
+
+FASE 3 : GELOMBANG BUG-3 — MTL DRAWER, XUAT CLEANUP & CORE I/O
+         Cakupan : CON-04, CON-05, CON-07, CON-11, CON-19, CON-21
+         File    : ui/mixins/mtl_drawer.py, core/mtl_engine.py, core/xuat_cleanup.py,
+                   core/bundle_io.py, core/script_codec.py
+         Tujuan  : Menyelamatkan edit scratchpad MTL, memperbaiki CP932 cleanup,
+                   memperbaiki bypass XUAT Cache, dan mencegah status translating macet.
+
+FASE 4 : GELOMBANG BUG-4 — UI STATE, SHELL, SEAM & HYGIENE
+         Cakupan : CON-13, CON-14, CON-16, CON-17, CON-18, CON-20, CON-22,
+                   CON-23, CON-24
+         File    : ui/mixins/*, ui/dialogs/*, ui/widgets.py, misora.py
+         Tujuan  : Menyatukan seluruh seam ke ui/legacy_seam.py, memperbaiki
+                   Custom Font reset, path BepInEx, clipboard retry, & 0-box UI.
+
+FASE 5 : PENUTUPAN MANUAL QA, TEST DEBT & KONSOLIDASI RILIS STABIL
+         Cakupan : QA-01 s.d. QA-09, DEBT-02 (CI workflow WISH-08), DEBT-10 (T-16)
+         Tujuan  : Verifikasi menyeluruh Windows 11 / Python 3.12, tutup QA manual,
+                   dan siapkan kandidat rilis publik yang terverifikasi.
+
+FASE 6 : PENCABUTAN FEATURE FREEZE — RAPAT & EKSEKUSI PAKET A + WISHLIST
+         Cakupan : WISH-01 (T-08/T-08b), WISH-02 (T-09), WISH-03 (T-10),
+                   WISH-04 (T-17), lalu WISH-05 (T-12) & WISH-06 (Async Replace)
+         Tujuan  : Memulai desain & fitur baru di atas modul UI yang sudah bersih
+                   dari bug kritis dan terisolasi per file.
+
+
+[BLOCK 09] ATURAN MAIN & GATE VERIFIKASI WAJIB
+--------------------------------------------------------------------------------
+RULE 01 : Setiap gelombang bug dikerjakan dalam 1 PR kecil terisolasi dengan
+          regression test baru yang mereproduksi bug sebelum & sesudah fix.
+RULE 02 : Seluruh verifikasi lokal wajib memakai py -3.12 -B -W error::SyntaxWarning
+          dalam sub-batch terisolasi (mencegah batas GDI Windows & nol .pyc baru).
+RULE 03 : Project Lead memegang kendali penuh atas git commit, git push, dan
+          persetujuan merge (misora-safety.md Rule 2).
+RULE 04 : Regenerasi docs/architecture/MISORA_SYMBOL_INDEX.md (N-4) dan
+          verifikasi --check wajib lulus setiap kali file Python terindeks berubah.
+RULE 05 : Kebijakan versi tetap 4-bagian internal (1.4.15.33 dst.); v1.5.0 tetap
+          berstatus CANCELLED / NOT RELEASED.
+================================================================================
+AKHIR DOKUMEN — MISORA_MASTER_PLAN_NPP.txt
+================================================================================

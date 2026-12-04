@@ -1,0 +1,157 @@
+================================================================================
+MISORA-EDITOR — AUDIT BUG & BLOCKER (Reviewer Independen / GPT)
+================================================================================
+Target      : github.com/ImaterialC/Misora-Editor  (misora.py)
+Sumber baca : Misora-Reference/misora_part, pack Riri commit 7cccd2a
+              (misora.py = 12.950 baris, 26 part, hasil modularisasi MOD-13)
+Catatan     : Pack lama (26.543 baris / 23 part) sudah diganti saat audit
+              berlangsung; semua temuan di bawah merujuk pack TERBARU.
+Bagian dibaca penuh: P01, P10, P16, P18, P19, P20, P21, P22, P24 (+ lifecycle P03).
+Batasan     : core/ dan ui/mixins TIDAK diaudit pass ini. Temuan yang bergantung
+              pada kontrak core (inject_box, game_to_xuat) ditandai "verifikasi".
+Status      : BUKAN sign-off rilis. Daftar kandidat untuk Gemini/Antigravity.
+
+--------------------------------------------------------------------------------
+A. TEMUAN PRIORITAS TINGGI (integritas data / undo)
+--------------------------------------------------------------------------------
+
+[HIGH-1] Replace Next merusak batas pause (multi-segmen)
+Lokasi : P19 · MisoraApp.on_replace_next (L9121–9236), cabang current_doc
+Bukti  :
+    new_tx, _ = self._apply_compiled_replacement(
+        box.clean_text, matcher, replace_text, ..., count=1)
+    self.current_doc.inject_box(self.current_box_idx, None, new_tx)
+Masalah: Replace Next TIDAK memakai _replace_box_preserving_segments, padahal
+         Replace All (P20) memakainya khusus agar "pause boundaries are never
+         flattened". inject_box tanpa seg_texts membangun ulang segmen dari
+         teks flat → box multi-segmen kehilangan batas pause saat Replace Next.
+Dampak : Hilang data fidelitas skrip (pause/segmen) pada operasi replace tunggal.
+Fix    : Pakai _replace_box_preserving_segments(doc, idx, matcher, replace_text,
+         ...) dengan count=1, atau teruskan seg_texts hasil per-segmen.
+
+[HIGH-2] Undo diblokir untuk edit yang mengubah jumlah segmen (blocker fungsional)
+Lokasi : P22 · MisoraApp._apply_delta (L10225–10576), cabang BoxEditDelta
+Bukti  :
+    if target_segs is not None and len(target_segs) != len(target_box.segs):
+        ... "segment count mismatch" ...
+        return False
+Masalah: Jika edit mengubah jumlah segmen (mis. HIGH-1 mem-flatkan multi-segmen
+         jadi 1), old_seg_texts (jumlah lama) != segs box sekarang (jumlah baru)
+         → undo/redo DI-SKIP. Efek gabungan HIGH-1 + HIGH-2: Replace Next pada
+         box multi-segmen TIDAK BISA di-undo. Ini blocker alur kerja penerjemah.
+Dampak : Edit tidak dapat dibatalkan; pengguna terpaksa revert manual / reload.
+Fix    : Izinkan restore segmen lama meski jumlah berbeda (inject_box dengan
+         seg_texts lama seharusnya merekonstruksi jumlah segmen), atau simpan
+         snapshot struktural penuh untuk edit pengubah segmen.
+
+[HIGH-3] on_undo/on_redo: jalur exception memulihkan op walau sudah applied parsial
+Lokasi : P21 · MisoraApp.on_undo (L9892–9950) & on_redo (L9952–10010)
+Bukti  :
+    if self._apply_delta(delta, reverse=True, ...) is False:
+        if applied_count == 0:
+            self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+        ... return
+    ...
+    except Exception as exc:
+        self._restore_failed_undo_op(cur_fp, op, was_undo=True)   # tanpa guard
+Masalah: Cabang "is False" hanya restore bila applied_count==0, tetapi cabang
+         except SELALU restore. Bila beberapa delta sudah ter-reverse lalu delta
+         berikutnya melempar exception, op dikembalikan ke undo_stack padahal
+         dokumen sudah parsial ter-reverse → undo berikutnya me-reverse ganda /
+         jurnal & dokumen desync. Inkonsistensi dua jalur kegagalan.
+Dampak : Korupsi state undo/redo pada operasi multi-delta yang gagal di tengah.
+Fix    : Samakan guard: restore hanya bila applied_count==0; bila parsial,
+         roll-back delta yang sudah applied atau tandai op "inconsistent" dan
+         jangan kembalikan ke stack secara diam-diam.
+
+--------------------------------------------------------------------------------
+B. TEMUAN MENENGAH
+--------------------------------------------------------------------------------
+
+[MED-1] Mengetik di Page View pada box multi-segmen mem-flatkan pause + undo per-keystroke
+Lokasi : P16 · MisoraApp._on_dialogue_edited (L7303–7390)
+Bukti  :
+    self.current_doc.inject_box(idx, None, new_tx)      # tanpa seg_texts
+    ...
+    self.undo_journal.record(delta, label=f"Edit box #{idx+1}")  # tiap keystroke
+Masalah: (a) inject_box tanpa seg_texts → pause kolaps saat mengetik di box
+         multi-segmen (sama dgn HIGH-1); (b) undo dicatat per keystroke sehingga
+         Ctrl+Z hanya membatalkan 1 karakter (UX buruk, granularity tidak wajar).
+Fix    : Commit edit per sesi/blur, bukan per keystroke; pertahankan seg_texts.
+
+[MED-2] Inkonsistensi normalisasi seg_texts antar jalur (perlu verifikasi core)
+Lokasi : P20 on_replace_all vs P19 on_replace_next & P16 _on_dialogue_edited
+Bukti  :
+    # P20 (Replace All):
+    old_seg_texts = [game_to_xuat(s.text) for s in box.segs] ...
+    # P19/P16 (Replace Next / ketik):
+    old_segs = [s.text for s in box.segs] ...
+Masalah: Replace All menyimpan seg_texts bentuk XUAT/clean (konsisten dengan
+         _replace_box_preserving_segments yang menormalisasi via game_to_xuat
+         sebelum inject_box). Replace Next/ketik menyimpan s.text mentah. Bila
+         kontrak inject_box(seg_texts=...) mengharapkan bentuk clean, jalur
+         mentah akan salah saat restore. Saat ini tertutup oleh guard HIGH-2,
+         tapi tetap inkonsistensi laten.
+Fix    : Tetapkan SATU kontrak seg_texts (clean vs game) dan seragamkan semua
+         jalur. Tambah regresi: box multi-segmen → Replace All & Replace Next →
+         undo → assert seg_texts identik dengan kondisi awal.
+
+--------------------------------------------------------------------------------
+C. TEMUAN RENDAH / ROBUSTNESS
+--------------------------------------------------------------------------------
+
+[LOW-1] on_save memakai cur_p, bukan matched_k, untuk lookup open_documents
+Lokasi : P18 · on_save (L8525–8737)
+Bukti  : doc_entry = self.open_documents.get(cur_p, {})  # guard pakai matched_k
+Masalah: Bila kunci entry berbeda casing dari cur_p, fallback {} → encoding
+         default utf-8 / tanpa BOM / newline None, flag dirty tidak di-reset,
+         cache modified_uids tidak diperbarui. Dalam praktik kunci sudah
+         canonical (resolve()), jadi risiko rendah; tetap sebaiknya konsisten
+         pakai matched_k seperti jalur konflik.
+
+[LOW-2] Penanda file aktif di Opened Files pakai kesetaraan Path mentah
+Lokasi : P22 · _refresh_opened_files_list
+Bukti  : is_active = (fpath == self.current_file_path)
+Masalah: Bisa salah menandai aktif bila normalisasi path berbeda; gunakan
+         _find_open_doc_key / normcase.
+
+[LOW-3] Lock posisional (uid None) tidak dipersist ke entry
+Lokasi : P16 · on_toggle_lock_current_box
+Masalah: Hanya locked_box_uids disimpan ke entry; lock berbasis indeks (uid
+         None) hilang saat pindah dokumen. Kasus jarang.
+
+[LOW-4] _DaemonMTLPool.shutdown(cancel_futures=True) membuang antrean tanpa rilis
+Lokasi : P24 · _on_mtl_all_script_translate_all / _cancel_mtl_all_batch
+Masalah: Task yang di-drain tidak menjalankan _run_one → _mtl_batch_pending[gen]
+         tidak berkurang; baru dibersihkan pada cancel/batch berikutnya. Leak
+        计数 kecil, bukan deadlock.
+
+[LOW-5] report_callback_exception memakai self.logger tanpa guard
+Lokasi : P03 · report_callback_exception (L910–917)
+Masalah: Bila logger belum ada/None, handler exception Tk sendiri melempar
+         AttributeError. Bungkus getattr/try.
+
+--------------------------------------------------------------------------------
+D. YANG SUDAH DICEK & TIDAK TERBUKTI BUG (hindari false positive)
+--------------------------------------------------------------------------------
+- _hash_mtl_source sudah .strip() internal (P01) → guard MTL "source changed"
+  tidak salah untuk teks ber-whitespace. AMAN.
+- write_atomic_utf8 meneruskan encoding ke write_atomic_encoded (P01) → tidak
+  memaksa UTF-8. AMAN.
+- _on_app_exit memakai path resolve() + _find_open_doc_key → tidak ada KeyError
+  pada prompt save saat exit. AMAN.
+
+--------------------------------------------------------------------------------
+E. REKOMENDASI TINDAK LANJUT (untuk Gemini / Antigravity)
+--------------------------------------------------------------------------------
+1. Perbaiki HIGH-1 & HIGH-2 bersama-sama (satu paket "segment-preserving replace
+   + undo"), tambah regresi multi-segmen untuk Replace Next, ketik, dan undo.
+2. Perbaiki HIGH-3 (samakan guard restore pada on_undo/on_redo).
+3. Tetapkan kontrak seg_texts (MED-2) sebelum menyentuh core/story_ast.
+4. Jalankan: py -3.12 -m unittest discover -s tests -v  (catat pass/skip/fail).
+5. Rilis tetap DITAHAN sampai sign-off Project Lead (Cornelia).
+
+================================================================================
+Disusun oleh: GPT reviewer (independen). Scope: misora.py pack 7cccd2a.
+core/ & ui/mixins belum diaudit — jadwalkan pass terpisah bila diperlukan.
+================================================================================
