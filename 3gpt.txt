@@ -1,0 +1,25 @@
+# MOD-06 — INDEPENDENT TECHNICAL ARCHITECTURE REVIEW
+# Misora: Story Editor | Python 3.12 / Tkinter
+# Proposed version: v1.4.15.25
+# Review type: Pre-PR design and regression-risk assessment
+# Review posture: Conservative, behavior-preserving, read-only
+
+## 1. REVIEW BASELINE
+
+The supplied baseline commit is verifiable:
+
+- Repository: ImaterialC/Misora-Editor
+- Baseline: 39d7b128c8680fbae54bff5c9969e93deb7f0a64
+- Commit: MOD-05 v1.4.15.24
+- Commit date: 2026-12-03
+- Recorded test discovery: 673 tests
+- Recorded MOD-05 targeted verification: 104/104 PASS
+- Previous extraction sequence: MOD-01 through MOD-05
+
+The baseline commit is the MOD-05 merge, not an inferred or reconstructed revision.
+
+One important distinction: 673 is the recorded discovered-test count, not evidence that all 673 tests passed. The MOD-05 release record reports a separate targeted result of 104/104 PASS.
+
+The preceding extraction history establishes a useful convention: new modules own implementation, while `misora.py` remains a compatibility facade for legacy imports and dynamic patching.
+
+The new MOD-06 design should preserve that convention, but the transition to `MisoraApp` mixins introduces risks that are materially different from extracting standalone dialogs. In particular, Python method resolution, class-body name resolution, runtime module identity, and Tk widget ownership become part of the compatibility contract.

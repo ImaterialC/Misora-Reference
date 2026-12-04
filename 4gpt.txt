@@ -1,0 +1,1088 @@
+## 5. DETAILED FINDINGS — PRIORITY ORDER
+
+### [P1] Missing mock.patch compatibility for Path
+
+Location:
+- `misora.py:L33` — original `Path` import
+- `misora.py:L14764–L14783` — `_sync_recent_files_menu`
+- Proposed `ui/mixins/chrome.py`
+
+The plan imports `Path` directly into `chrome.py`:
+
+    from pathlib import Path
+
+However, the original implementation resolves `Path` through the `misora.py` module namespace.
+
+These are not equivalent under module-level monkey-patching.
+
+For example:
+
+    with mock.patch.object(misora, "Path", FakePath):
+        app._sync_recent_files_menu()
+
+Before extraction, the method sees `FakePath`.
+
+After extraction, the method sees the independently imported `chrome.Path`.
+
+The fact that `misora.Path` continues to exist as a re-export does not preserve replacement-patching behavior.
+
+This matters because DEC-09 explicitly requires maintaining historical `mock.patch` interception semantics.
+
+Recommended correction:
+
+Inside `_sync_recent_files_menu`, resolve the class dynamically:
+
+    path_cls = resolve_legacy_symbol("Path", Path)
+
+    valid_recents = [
+        p for p in recents
+        if isinstance(p, path_cls) and p.exists()
+    ]
+
+Add a regression test that patches `misora.Path` with a compatible fake class and verifies that the extracted method sees it.
+
+Also add identity checks:
+
+    self.assertIs(chrome.tk, misora.tk)
+    self.assertIs(chrome.ttk, misora.ttk)
+
+The latter two imports refer to shared Python module objects, so existing nested patches such as:
+
+    patch.object(misora.tk, "Menu", SpyMenu)
+
+continue working when both modules reference the same tkinter module.
+
+Do not confuse shared module-object identity with replacement of the `misora.tk` or `misora.ttk` module-level bindings.
+
+Verdict: REQUIRED REVIEW ITEM. The existing test inventory reporting zero `misora.Path` patches does not eliminate the DEC-09 compatibility requirement.
+
+
+### [P1] The MRO regression test is too weak
+
+Proposed test:
+
+    issubclass(misora.MisoraApp, ChromeMixin)
+
+This proves inheritance, but does not prove the intended extraction actually happened.
+
+For example, this situation would still satisfy that assertion:
+
+    class MisoraApp(ChromeMixin, tk.Tk):
+        def set_status(self, ...):
+            ...
+
+The original implementation could accidentally remain in MisoraApp, silently shadowing the mixin implementation.
+
+Recommended assertions:
+
+    self.assertIs(
+        misora.MisoraApp.__bases__[0],
+        ChromeMixin
+    )
+
+    self.assertIs(
+        misora.MisoraApp.__bases__[1],
+        tk.Tk
+    )
+
+    self.assertTrue(
+        issubclass(misora.MisoraApp, tk.Tk)
+    )
+
+For every extracted method:
+
+    self.assertIs(
+        getattr(misora.MisoraApp, method_name),
+        getattr(ChromeMixin, method_name)
+    )
+
+    self.assertNotIn(
+        method_name,
+        misora.MisoraApp.__dict__
+    )
+
+The second assertion is especially important. It confirms that the method is inherited, not still defined directly by MisoraApp.
+
+Use the complete list of 16 method names.
+
+Also verify that `_ReplaceRowProxy` is identical:
+
+    self.assertIs(
+        misora._ReplaceRowProxy,
+        chrome._ReplaceRowProxy
+    )
+
+This is the most useful structural regression guard for the first mixin extraction.
+
+
+### [P1] Symbol-index generation sequence needs clarification
+
+Location:
+- `tools/generate_symbol_index.py`
+- MOD-06 plan, Step 5
+
+There is an important operational detail in the existing index generator.
+
+Its `render()` function calls:
+
+    check_clean_indexed_sources(root)
+
+That function rejects dirty, untracked, and ignored Python source files in the indexed source paths.
+
+Consequently, generating the symbol index while the new Python files remain untracked or modified will fail.
+
+Additionally:
+
+    python tools/generate_symbol_index.py --check
+
+does not regenerate anything.
+
+It only compares the existing index with generated output.
+
+Recommended sequence:
+
+1. Commit the MOD-06 production source changes and version/documentation changes.
+2. Ensure the indexed source tree is clean.
+3. Run:
+
+       python tools/generate_symbol_index.py
+
+4. Run:
+
+       python tools/generate_symbol_index.py --check
+
+5. Commit the regenerated symbol index in the separate N-4 documentation-only follow-up.
+
+This is consistent with the existing extraction history.
+
+Keep the index update separate from the production extraction commit if that is the established N-4 workflow.
+
+The existing generator already recursively discovers:
+
+    ui/**/*.py
+
+Therefore the new files should be indexed without modifying the generator itself.
+
+The new test should continue using `indexed_paths()` directly rather than attempting a full generation while source files are dirty.
+
+
+### [P2] Direct launcher execution bypasses the canonical misora module seam
+
+Location:
+- `misora.bat`
+- Proposed `ui/legacy_seam.py`
+
+The actual Windows launcher executes:
+
+    py -3.12 "%~dp0misora.py" %*
+
+This runs the file as:
+
+    __main__
+
+rather than importing it as:
+
+    misora
+
+Therefore:
+
+    sys.modules.get("misora")
+
+normally returns None during a direct launcher execution.
+
+Consequently, all calls to the new legacy seam will use their fallbacks in the ordinary `.bat` startup path.
+
+This does not automatically mean the application will malfunction.
+
+The proposed fallbacks are generally equivalent to the existing original imports and constants.
+
+However, it means the dynamic patch compatibility mechanism only operates when the application module is registered under the canonical `misora` name.
+
+That distinction should be explicit.
+
+There are two reasonable options:
+
+OPTION A — Keep the existing contract.
+
+Document that dynamic legacy patch interception applies when the application is imported under the canonical `misora` module name. Direct script execution uses the standalone fallbacks.
+
+Add a regression test confirming fallback behavior when `sys.modules["misora"]` is absent.
+
+OPTION B — Preserve the seam during direct execution.
+
+Register the running module under the canonical name early in `misora.py`:
+
+    if __name__ == "__main__":
+        sys.modules.setdefault("misora", sys.modules[__name__])
+
+This must happen before the application begins constructing UI components.
+
+Alternatively, the helper can perform a carefully guarded lookup of `__main__` when its file is the actual Misora entry point.
+
+I slightly prefer OPTION A for this low-risk extraction unless there is an explicit requirement to support monkey-patching of `__main__` globals.
+
+Do not silently assume that the helper has identical interception behavior in both startup modes.
+
+
+### [P2] Legacy seam tests should verify actual consumers, not just the helper
+
+The planned `test_03_legacy_seam_resolves_mocked_misora_symbols` is useful, but insufficient on its own.
+
+For example, this test:
+
+    with mock.patch.object(misora, "best_contrast_fg", sentinel):
+        self.assertIs(
+            resolve_legacy_callable("best_contrast_fg", fallback),
+            sentinel
+        )
+
+proves that the helper works.
+
+It does NOT prove that `_build_menu` or `_display_toast` actually use the helper.
+
+An implementation could accidentally leave:
+
+    best_contrast_fg(...)
+
+without resolving the legacy symbol, while `test_03` still passes.
+
+Recommended improvement:
+
+Add source-level AST assertions or narrowly scoped functional tests confirming the following mapping.
+
+| Consumer | Required runtime resolution |
+|---|---|
+| `_build_menu` | `THEME_PRESETS` |
+| `_build_menu` | `best_contrast_fg` |
+| `_build_menu` | `ALWAYS_ON_CATEGORY` |
+| `_build_menu` | `LOG_CATEGORIES` |
+| `_build_menu` | `LOG_LEVELS` |
+| `_build_search_bar` | `create_tooltip` |
+| `_build_search_bar` | `_ReplaceRowProxy` |
+| `_build_status_bar` | `create_tooltip` |
+| `_display_toast` | `best_contrast_fg` |
+| `_sync_debug_menu_states` | `DEBUG_LOG_PATH` |
+| `_sync_recent_files_menu` | `Path` (recommended correction above) |
+
+Specifically, `_ReplaceRowProxy` must be covered.
+
+It is deliberately re-exported through `misora.py`, and the plan explicitly wants legacy patches of that object to remain effective.
+
+Add a test equivalent to:
+
+    fake_proxy = mock.Mock()
+
+    with mock.patch.object(
+        misora,
+        "_ReplaceRowProxy",
+        return_value=fake_proxy
+    ):
+        # Invoke the relevant search-bar construction path.
+        # Verify self.row_replace is fake_proxy.
+
+The actual UI construction can be mocked or exercised in a Tk-enabled test.
+
+At minimum, verify the AST contains the appropriate resolver call inside `_build_search_bar`.
+
+Do not rely on checking that the helper exists somewhere in the file.
+
+
+### [P2] The advertised teardown parity test does not actually specify teardown parity
+
+Proposed test:
+
+    test_04_tk_vars_master_and_teardown_parity
+
+Its current description covers:
+
+- AST inspection of Tk variables.
+- Verification of `master=self`.
+- Verification that variable names exist in `_TK_VAR_ATTRS`.
+
+Those are valuable checks, but they are not teardown checks.
+
+The important lifecycle relationships are:
+
+    _status_after_id
+    _toast_after_id
+    _toast_queue
+    _toast_widget
+    _toast_active
+
+The baseline already handles these in `MisoraApp._teardown_app_resources()`.
+
+Specifically:
+- `_status_after_id` and `_toast_after_id` are included in the pending-job cancellation sweep.
+- The toast queue is cleared.
+- The toast widget is destroyed.
+- Toast active state is reset.
+
+Do NOT move this lifecycle responsibility into ChromeMixin.
+
+Recommended additions:
+
+1. Assert both timer IDs remain in the teardown cancellation inventory.
+2. Assert toast queue/widget cleanup remains present.
+3. Keep the existing real integration test:
+
+       tests/test_s8b1_notification_manager.py
+
+4. Retain:
+
+       tests/test_stab_w0_02_teardown_lifecycle.py
+       tests/test_stab_w0_03_timer_dialog_hygiene.py
+
+The existing notification manager suite is particularly valuable because it exercises actual Tk behavior rather than only inspecting AST structure.
+
+The new mixin must continue to work with the unchanged teardown implementation.
+
+
+### [P2] `_ReplaceRowProxy` deserves its own behavior contract
+
+The proxy is small, but its compatibility role is nontrivial.
+
+Its existing behavior is:
+
+| Method | Expected behavior |
+|---|---|
+| `pack()` | Call `_show_replace_row()` |
+| `grid()` | Call `_show_replace_row()` |
+| `pack_forget()` | Call `_hide_replace_row()` |
+| `grid_remove()` | Call `_hide_replace_row()` |
+| `winfo_viewable()` | Return `_replace_row_visible` |
+| `winfo_manager()` | Return `grid` or empty string |
+
+Moving the class verbatim is appropriate.
+
+However, the proposed tests only explicitly establish its re-export identity.
+
+Add a small headless test using a fake app object:
+
+- Verify show/hide callbacks.
+- Verify the visibility result.
+- Verify manager result.
+- Verify no unexpected Tk root or widget is created.
+
+This is inexpensive and protects the unusual compatibility adapter from accidental simplification.
+
+
+### [P2] The extraction is cohesive, but it is not a particularly small canary
+
+The design has a sound domain grouping:
+
+- Application menus.
+- Search-bar construction.
+- Status/action bar.
+- Status notifications.
+- Toast notifications.
+
+All are arguably application chrome.
+
+However, the extraction transfers approximately:
+
+- `_build_menu`: 416 lines.
+- `_build_search_bar`: 173 lines.
+- Status/toast methods: approximately 158 lines.
+- Remaining synchronization and helper methods.
+- `_ReplaceRowProxy`.
+
+That is a substantial first MRO migration.
+
+The two biggest complexity concentrations are `_build_menu` and `_build_search_bar`.
+
+`_build_menu` has many connections to:
+- Debug settings.
+- Theme presets.
+- File operations.
+- MTL configuration.
+- External editor configuration.
+- Menu synchronization.
+- Recent file state.
+
+`_build_search_bar` has many connections to:
+- Search and replacement operations.
+- Editor widgets.
+- Search scopes.
+- Project preferences.
+- Tooltips.
+- Tk variables.
+- Existing search action methods.
+
+Neither is a particularly independent module.
+
+This is acceptable for a Strangler Fig extraction because the purpose is to relocate ownership without redesigning the application.
+
+Nevertheless, I would not describe the complete 16-method extraction as a minimal-risk canary.
+
+Two acceptable strategies exist.
+
+STRATEGY A — Keep the current MOD-06 scope.
+
+Advantages:
+- One coherent application-chrome extraction.
+- Exercises the MRO mechanism across several real UI subsystems.
+- Avoids introducing multiple small version increments for closely related functionality.
+- Provides a substantial foundation for subsequent panel extraction.
+
+This is viable provided the full targeted regression gate is completed.
+
+STRATEGY B — Introduce a smaller MOD-06A.
+
+First move the status/toast methods and status-bar construction.
+
+Then move menus and search-bar methods in the next extraction.
+
+Advantages:
+- Smaller failure surface.
+- Easier attribution if a regression appears.
+- Easier to validate the new mixin mechanism independently.
+
+Disadvantages:
+- Additional PR and version bookkeeping.
+- More intermediate architectural states.
+- The generic legacy seam must be justified by the first slice.
+
+My preference is STRATEGY A if the team is comfortable with the existing test coverage. The boundary is reasonable; the risk characterization should simply be more honest.
+
+
+## 6. REVIEW OF ui/legacy_seam.py
+
+### What is good
+
+The proposed two-function API is sufficient:
+
+    resolve_legacy_symbol(name, fallback)
+
+    resolve_legacy_callable(name, fallback)
+
+There is no need for a complicated registry or dependency-injection framework.
+
+The expected behavior should be:
+
+    misora_mod = sys.modules.get("misora")
+
+    candidate = (
+        getattr(misora_mod, name, None)
+        if misora_mod is not None
+        else None
+    )
+
+    return candidate if candidate is not None else fallback
+
+The callable helper should retain the additional callable check.
+
+Important design rules:
+
+1. Never import `misora`.
+2. Never cache the module reference.
+3. Never cache resolved symbols.
+4. Resolve on method invocation.
+5. A missing module means fallback.
+6. A missing attribute means fallback.
+7. An attribute explicitly set to None means fallback.
+8. A non-callable patched object must not be returned by `resolve_legacy_callable`.
+
+Dynamic lookup is the entire point of this compatibility mechanism.
+
+### What should be avoided
+
+Do not add:
+
+- A global registry of legacy symbols.
+- A callback subscription system.
+- A custom import loader.
+- A metaclass.
+- A new application context object.
+- A generic service locator.
+- A second independent mechanism for resolving every module dependency.
+
+Two small functions are sufficient.
+
+### Recommended tests
+
+Test these cases independently:
+
+A. No `misora` entry in sys.modules.
+
+B. `sys.modules["misora"]` is None.
+
+C. Module exists, attribute missing.
+
+D. Module exists, attribute explicitly None.
+
+E. Module exists, attribute replaced with a sentinel.
+
+F. Callable resolver receives a callable sentinel.
+
+G. Callable resolver receives a non-callable sentinel.
+
+H. Verify lookup happens after importing the helper, not only at import time.
+
+The last case is especially important because it proves the helper preserves late monkey-patching.
+
+
+## 7. REVIEW OF ui/mixins/chrome.py
+
+### Recommended class structure
+
+The proposed structure is sound:
+
+    class ChromeMixin:
+        ...
+
+Avoid adding an initializer to ChromeMixin.
+
+The mixin should remain stateless. Application state belongs to MisoraApp.
+
+In particular, do not move these responsibilities:
+
+- `_TK_VAR_ATTRS`
+- Application startup initialization.
+- Toast queue initialization.
+- Status/toast timer initialization.
+- `_teardown_app_resources()`
+- Application destruction.
+- Undo/transactional state.
+
+The mixin consumes those attributes but should not own their lifecycle.
+
+### Exact MRO
+
+The proposed inheritance is correct:
+
+    class MisoraApp(ChromeMixin, tk.Tk):
+
+This results in:
+
+    MisoraApp
+        |
+    ChromeMixin
+        |
+    tk.Tk
+        |
+    Tkinter base classes
+        |
+    object
+
+This is a valid flat-mixin approach.
+
+Importantly, `MisoraApp.__init__()` calls:
+
+    super().__init__()
+
+Since ChromeMixin does not define `__init__`, resolution continues to `tk.Tk.__init__()`.
+
+That behavior must remain true.
+
+For MOD-07 and future mixins, establish one convention:
+
+    class MisoraApp(
+        ChromeMixin,
+        PanelsMixin,
+        tk.Tk
+    ):
+
+All mixins should appear before `tk.Tk`.
+
+Avoid conflicting method names between mixins.
+
+If a future mixin needs an initializer, require cooperative `super()` behavior across the entire MRO rather than introducing a second initialization pathway.
+
+Do not introduce a custom mixin base class merely to enforce this convention. Documentation and regression tests are sufficient for now.
+
+### Keep the extraction behavior-preserving
+
+The following details deserve particular attention.
+
+**Tk variable ownership**
+
+Every moved `tk.BooleanVar`, `tk.StringVar`, and other Tk variable must retain:
+
+    master=self
+
+Do not change the master to `search_frame`, `row2`, `menubar`, or another child widget.
+
+The current root ownership is deliberate.
+
+**Search bar construction**
+
+Preserve:
+
+- Widget creation order.
+- Widget parent relationships.
+- Grid and pack configuration.
+- Existing row visibility behavior.
+- Search variable initialization.
+- Trace registration.
+- Key bindings.
+- Tooltip attachment.
+- Existing callback targets.
+- `_ReplaceRowProxy` assignment.
+
+Do not combine extraction with widget cleanup or layout improvements.
+
+**Menus**
+
+Preserve:
+
+- Menu ordering.
+- Menu labels.
+- Accelerators.
+- Checkbutton/radiobutton state.
+- Postcommand callbacks.
+- Menu indices stored on `self`.
+- Existing command bindings.
+- Theme behavior.
+
+Be especially careful with callbacks inside loops.
+
+For example:
+
+    command=lambda p=fp: self.open_file(p)
+
+The default argument captures the current path. Replacing it with a lambda that captures the loop variable by reference would introduce a real behavioral regression.
+
+Likewise, preserve the existing `e=eng` pattern for MTL engine menu callbacks.
+
+**Toast and status**
+
+Move these methods without changing:
+
+- Timer scheduling.
+- Timer cancellation.
+- Queue ordering.
+- Duplicate-toast coalescing.
+- Error styling.
+- Status synchronization.
+- Click-to-dismiss binding.
+- Toast placement.
+- Exception handling.
+
+The existing broad exception-handling behavior may not be ideal in isolation, but MOD-06 is not the place to change it.
+
+**Debug path fallback**
+
+The proposed expression:
+
+    Path(__file__).resolve().parents[2] / "misora_debug.log"
+
+is structurally correct for:
+
+    ui/mixins/chrome.py
+
+because `parents[2]` resolves to the repository root.
+
+It should be tested against:
+
+    Path(misora.__file__).resolve().parent / "misora_debug.log"
+
+The dynamic `DEBUG_LOG_PATH` resolution should remain runtime-based.
+
+Do not resolve the path once and cache the result of the legacy lookup globally.
+
+### Do not move `_show_file_context_menu`
+
+I agree with this decision.
+
+It is located at:
+
+    misora.py:L17251-L17303
+
+The existing test patches:
+
+    misora.tk.Menu
+
+and exercises the file-context menu.
+
+Keeping this method in the monolith preserves the established patch target and keeps the dock/file-operation boundary intact.
+
+There is no architectural benefit to forcing it into ChromeMixin merely because it creates a menu.
+
+Likewise, keep these methods untouched:
+
+- `_build_main_panels`
+- `_sweep_cstyle_tags`
+- `_apply_delta`
+- `_apply_compiled_replacement`
+
+These are important kernel or neighboring-domain boundaries.
+
+
+## 8. TEST PLAN — RECOMMENDED FINAL CONTRACT
+
+I would retain five top-level test methods, as proposed, but strengthen their assertions.
+
+### Test 01 — Standalone imports
+
+Import in a fresh subprocess:
+
+    ui.legacy_seam
+    ui.mixins
+    ui.mixins.chrome
+
+Assert:
+
+    "misora" not in sys.modules
+
+Also verify that the modules do not introduce an import-time Tk root.
+
+Continue using:
+
+    sys.executable
+    -B
+    -c
+
+with the repository root as the working directory.
+
+Do not use the main test process for this test because it already imports `misora`.
+
+### Test 02 — Re-export and MRO compatibility
+
+Assert:
+
+- `ChromeMixin` is the first base.
+- `tk.Tk` is the second base.
+- `MisoraApp` remains a subclass of `tk.Tk`.
+- All 16 extracted methods are inherited from ChromeMixin.
+- None of those 16 methods remains in `MisoraApp.__dict__`.
+- `_ReplaceRowProxy` has object identity across both import paths.
+- Package exports work if `ui/mixins/__init__.py` provides them.
+
+### Test 03 — Legacy seam behavior
+
+Test missing, present, None, patched, callable and non-callable cases.
+
+Additionally verify that the actual consumer methods perform the expected dynamic resolution.
+
+Include:
+
+- `_ReplaceRowProxy`
+- `DEBUG_LOG_PATH`
+- `Path`
+- `best_contrast_fg`
+- `create_tooltip`
+- `THEME_PRESETS`
+- `ALWAYS_ON_CATEGORY`
+- `LOG_CATEGORIES`
+- `LOG_LEVELS`
+
+Do not stop at testing the helper in isolation.
+
+### Test 04 — Tk variables and teardown
+
+AST-verify the exact expected set of 16 Tk-variable attributes.
+
+Expected variables:
+
+    var_continuous_view
+    var_preview_compiled
+    var_show_ngui_ribbon
+    var_show_left_panel
+    var_show_line_numbers
+    var_show_column_ruler
+    search_var
+    replace_var
+    var_case
+    var_regex
+    var_ignore_ws
+    var_inc_bundles
+    var_inc_text
+    scope_var
+    folder_path_var
+    var_sync_xuat
+
+Assertions:
+
+- All have `master=self`.
+- All are listed in `_TK_VAR_ATTRS`.
+- The extracted methods did not duplicate variable creation.
+- Existing teardown timer IDs remain registered for cancellation.
+- Toast queue/widget cleanup is retained in the original lifecycle method.
+
+A useful additional guard is that the AST-discovered set equals the expected set, rather than merely being a subset.
+
+### Test 05 — Symbol index coverage
+
+Verify:
+
+    ui/legacy_seam.py
+    ui/mixins/__init__.py
+    ui/mixins/chrome.py
+
+appear in `indexed_paths()`.
+
+Optionally also verify the indexer discovers the expected ChromeMixin method names after source generation.
+
+Do not rewrite the index generator for this extraction.
+
+
+## 9. REGRESSION GATE ASSESSMENT
+
+The proposed regression suite selection is generally good.
+
+I specifically support retaining the following groups.
+
+### Batch A — Extraction and import compatibility
+
+MOD-06 extraction test plus MOD-01 through MOD-05 extraction tests.
+
+This validates that the new package structure does not break prior work.
+
+### Batch B — Menus, tooltips and search bar
+
+The following are particularly relevant:
+
+- `test_v15_s11e_polish_splash_menu_tooltips`
+- `test_v15_s04_layout_drawer_controls`
+- `test_v15_s06_tools_word_wrap`
+- `test_v15_s11b_scanner_save_preview`
+- `test_s7_undo_speaker_safety`
+- `test_p3_s14_toolbar_search_ui`
+- `test_s8b4_ui_polishing`
+- `test_t02_next_tooltip`
+- `test_t08a_tooltip_clamping`
+
+Keep `test_v15_s11b_scanner_save_preview` because it protects the existing `_show_file_context_menu` / `misora.tk.Menu` patch path.
+
+### Batch C — Status, toast and lifecycle
+
+Especially important:
+
+- `test_s8b1_notification_manager`
+- `test_stab_w2_03_t08b1_narrow_reachability`
+- `test_stab_w0_02_teardown_lifecycle`
+- `test_stab_w0_03_timer_dialog_hygiene`
+- `test_s8b2_memory_guards`
+- `test_p3_s23_dead_code_cleanup`
+
+`test_s8b1_notification_manager` is one of the strongest tests in the entire proposed gate because it tests actual Tk notification behavior, not simply method existence.
+
+### Test-process isolation
+
+Run the three batches as separate Python processes.
+
+For example:
+
+    py -3.12 -B -W error::SyntaxWarning -m unittest ...
+
+Do not run all three batches inside one persistent interpreter.
+
+The existing project verification history has recorded Windows GDI bitmap-allocation problems during broad suite execution. Separate processes reduce cross-batch Tk resource accumulation.
+
+Record the following for each batch independently:
+
+- Exact command.
+- Run count.
+- PASS count.
+- SKIP count.
+- FAIL count.
+- ERROR count.
+- Exit code.
+
+Do not combine counts from separate runs without documenting the calculation.
+
+### Full discovery
+
+The baseline reports:
+
+    673 discovered tests
+
+The proposed MOD-06 extraction test has five test methods.
+
+Expected discovery after the new test file is added:
+
+    678 discovered tests
+
+This is an expectation, not a test result.
+
+It must be verified using:
+
+    py -3.12 -B -m unittest discover -s tests
+
+Discovery count is not a pass count.
+
+Do not claim a full-suite pass merely because discovery succeeds.
+
+### Other verification guards
+
+Retain:
+
+    py -3.12 -B -W error::SyntaxWarning
+
+Also require:
+
+- BOM-safe in-memory compilation using UTF-8-sig.
+- `git diff --check`.
+- No unrelated files in the diff.
+- No changes to `core/**`.
+- No modifications to existing dialog implementations.
+- No modifications to `_show_file_context_menu`.
+- `pre_pyc_count == post_pyc_count`.
+
+One additional consideration: `.gitattributes` currently specifies `*.py text`, but does not explicitly force CRLF. Record the actual Windows checkout line-ending convention and verify that the new files are consistent. Do not introduce mixed LF/CRLF files or an accidental whole-file EOL diff.
+
+The reference split index records a byte size differing from the GitHub source blob by 20,634 bytes while reporting the same 20,634 source lines. This is consistent with a CRLF/LF representation difference.
+
+The line numbers remain useful, but raw byte counts and SHA-256 fingerprints must be compared using the same EOL representation.
+
+
+## 10. OVER-ENGINEERING TO AVOID
+
+I would explicitly prohibit the following during MOD-06:
+
+1. Rewriting any menu implementation.
+2. Changing search behavior.
+3. Refactoring toast queue logic.
+4. Reworking status-bar timers.
+5. Moving timer teardown into ChromeMixin.
+6. Introducing an AppContext class.
+7. Introducing a custom Tk base class.
+8. Introducing a metaclass.
+9. Building a mixin registration framework.
+10. Migrating the existing dialog seam helpers in the same PR.
+11. Moving `_show_file_context_menu`.
+12. Changing `_apply_delta` or `_apply_compiled_replacement`.
+13. Removing allegedly unused imports or methods.
+14. Reorganizing unrelated imports in `misora.py`.
+15. Performing opportunistic dead-code cleanup.
+
+One compatibility helper file and one mixin are enough.
+
+The purpose of MOD-06 is to prove that a state-consuming UI slice can move into a separate module without changing runtime behavior.
+
+
+## 11. FINAL RECOMMENDATION
+
+<ASSESSMENT>
+
+ARCHITECTURAL DIRECTION: APPROVE
+
+EXTRACTION BOUNDARY: APPROVE WITH MINOR CORRECTIONS
+
+FLAT-MRO APPROACH: APPROVE
+
+LEGACY SEAM DESIGN: APPROVE WITH ADDITIONAL COMPATIBILITY GUARDS
+
+REGRESSION TEST PLAN: APPROVE WITH ADDITIONS
+
+CURRENT PR READINESS: CONDITIONAL
+
+</ASSESSMENT>
+
+I would not reject the overall design.
+
+The architecture is a reasonable continuation of MOD-01 through MOD-05.
+
+There are several particularly good decisions:
+
+- Keeping `MisoraApp` as the real Tk root.
+- Using a simple mixin rather than introducing another application abstraction.
+- Moving the implementation while preserving the legacy facade.
+- Avoiding top-level imports of `misora` in the new modules.
+- Using runtime lookup for patched legacy symbols.
+- Keeping state initialization and teardown in the original application.
+- Keeping the editor and transactional kernels untouched.
+- Keeping the dock context menu outside the extraction.
+- Preserving the existing symbol-index generation mechanism.
+
+The most important changes before opening the PR are:
+
+[ ] Preserve the `misora.Path` replacement-patching contract.
+
+[ ] Strengthen the MRO test to assert exact base order and method identity.
+
+[ ] Ensure the extracted methods actually use the legacy resolvers.
+
+[ ] Explicitly cover `_ReplaceRowProxy` dynamic patching and behavior.
+
+[ ] Clarify the `__main__` versus `misora` lookup behavior.
+
+[ ] Make the teardown parity assertions real rather than implied by the test name.
+
+[ ] Correct the symbol-index generation sequence: generate first, then `--check`, after source commit.
+
+[ ] Run the regression batches in separate processes and record their actual results.
+
+Once these points are addressed, I would be comfortable reviewing the implementation PR.
+
+I would not add any additional abstraction or architectural redesign to MOD-06.
+
+The strongest outcome is a mechanically extracted ChromeMixin with preserved behavior, demonstrable MRO correctness, verified patch compatibility, and unchanged lifecycle ownership.
+
+That is what will make MOD-07 safer.
+
+---
+
+## 12. REFERENCES EXAMINED
+
+### Primary implementation plan
+
+MOD-06 Implementation Plan:
+
+https://github.com/ImaterialC/Misora-Reference/blob/main/MOD_06_Implementation_Plan.md
+
+### Corrected split-index location
+
+The URL supplied in the request points to an outdated filename/path.
+
+Current reference index:
+
+https://github.com/ImaterialC/Misora-Reference/blob/main/misora_part/INDEX.md
+
+The source line numbers in the plan match the recorded 20,634-line baseline.
+
+### Editor baseline
+
+MOD-05 baseline commit:
+
+https://github.com/ImaterialC/Misora-Editor/commit/39d7b128c8680fbae54bff5c9969e93deb7f0a64
+
+Main branch was verified at the same SHA during this review.
+
+Relevant implementation:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/misora.py
+
+Launcher:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/misora.bat
+
+Existing XUAT legacy seam:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/ui/dialogs/xuat.py
+
+Existing MTL legacy seam:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/ui/dialogs/mtl.py
+
+Notification regression tests:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/tests/test_s8b1_notification_manager.py
+
+Existing extraction-test convention:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/tests/test_mod_05_ui_dialogs_xuat_extract.py
+
+Symbol-index generator:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/tools/generate_symbol_index.py
+
+Binding architecture decisions:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/docs/project/DECISIONS.md
+
+Technical invariants:
+
+https://github.com/ImaterialC/Misora-Editor/blob/39d7b128c8680fbae54bff5c9969e93deb7f0a64/docs/specs/TECHNICAL_SPEC.md
+
+---
+
+## REVIEW LIMITATIONS
+
+This is a pre-implementation architecture review based on the actual MOD-05 baseline, existing source, existing tests, project decisions, and the published MOD-06 implementation plan.
+
+No MOD-06 implementation diff or PR existed in the material reviewed.
+
+I did not execute the Windows 11 / Python 3.12 test suite or claim fresh test results.
+
+The recommendations above are design and regression requirements to apply before implementation approval.
