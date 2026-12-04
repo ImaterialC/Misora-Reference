@@ -19,7 +19,6 @@ Read a `.context.md` only when scope/boundary detail is needed. Original sources
 - `from core.xuat_index import _is_excluded_xuat_file`
 - `from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget`
 - `from ctypes import wintypes`
-- `from ctypes import wintypes as _wt`
 - `from dataclasses import dataclass`
 - `from datetime import datetime`
 - `from misora.assets.icon import THEME, apply_window_icon, get_icon, prune_icon_cache`
@@ -33,8 +32,21 @@ Read a `.context.md` only when scope/boundary detail is needed. Original sources
 - `from pathlib import Path`
 - `from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk`
 - `from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union`
+- `from ui.dialogs.common import safe_grab_release, ProjectDiffDialog, SupportMeDialog, ScriptPastePreviewDialog, AutoWordWrapDialog, DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES, SUPPORT_URL_KOFI, SUPPORT_URL_PATREON, SUPPORT_URL_PAYPAL, SUPPORT_CAPTION_EN, SUPPORT_CAPTION_ID`
+- `from ui.dialogs.mtl import MTLSettingsDialog, AIPromptSettingsDialog, TranslatorAssistantDialog, BatchTranslateDialog`
+- `from ui.dialogs.xuat import ImportFromXUATDialog, XuatCleanupSettingsDialog, XuatCleanupDialog, _XuatBoxSnapshot, _XuatDocSnapshot`
+- `from ui.geometry import _get_work_area, init_process_dpi_awareness, _parse_tk_geometry, _resolve_persistable_window_geometry, sanitize_window_geometry`
+- `from ui.mixins.all_script_view import AllScriptViewMixin, _AllScriptPoolCard, _AllScriptBox0Card`
+- `from ui.mixins.chrome import ChromeMixin, _ReplaceRowProxy`
+- `from ui.mixins.mtl_drawer import MtlDrawerMixin`
+- `from ui.mixins.panels import PanelsMixin`
+- `from ui.mixins.search_replace import SearchReplaceMixin`
+- `from ui.mixins.shell_integration import ShellIntegrationMixin`
+- `from ui.mixins.side_drawer import SideDrawerMixin, NGUI_GLOSSARY_ITEMS`
+- `from ui.mixins.speaker_autocomplete import SpeakerAutocompleteMixin`
+- `from ui.theme_utils import HEX_COLOR_RE, THEME_PRESETS, wcag_relative_luminance, wcag_contrast_ratio, best_contrast_fg, _ensure_wcag_fg, _wcag_muted_fg`
+- `from ui.widgets import ToolTip, create_tooltip, NguiColorPickerPopup, _ProgressTask, _ProgressTaskManager, PRICONNE_SWATCHES`
 - `import __init__ as _root_init`
-- `import bisect`
 - `import collections`
 - `import colorsys`
 - `import concurrent.futures`
@@ -54,7 +66,6 @@ Read a `.context.md` only when scope/boundary detail is needed. Original sources
 - `import threading`
 - `import time`
 - `import tkinter as tk`
-- `import traceback`
 - `import weakref`
 - `import webbrowser`
 - `import winreg`
