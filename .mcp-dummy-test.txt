@@ -1,2 +1,0 @@
-Dummy file for GitHub MCP Server connectivity and PR test.
-Created on: 2026-12-08
