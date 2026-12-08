@@ -1,0 +1,560 @@
+{
+  "host_dpi_px_per_inch": 96.0,
+  "host_dpi_scale": 1.0,
+  "host_tk_scaling": 1.3333333333333333,
+  "01_dialogue_raw_text_light": {
+    "window_geom": "1280x760+20+20",
+    "window_w": 1280,
+    "window_h": 760,
+    "bottom_view_h": 200,
+    "bottom_tab_bar_w": 898,
+    "bottom_tab_bar_h": 23,
+    "collapsed": false,
+    "active_tab": "raw_text",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": false,
+        "manager": "",
+        "x_rel": null,
+        "right_rel": null,
+        "width": 0,
+        "height": 0,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 294,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 778,
+        "right_rel": 862,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 866,
+        "right_rel": 896,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "txt_raw_text_bg": "#f2f0f6",
+    "txt_dialogue_bg": "#faf8fe",
+    "restore_state": "normal",
+    "raw_text_preview": "ペコリーヌ\n\nおはようございます！今日もいい天気ですね♪"
+  },
+  "02_all_script_quick_edit_light": {
+    "window_geom": "1280x760+20+20",
+    "window_w": 1280,
+    "window_h": 760,
+    "bottom_view_h": 200,
+    "bottom_tab_bar_w": 898,
+    "bottom_tab_bar_h": 23,
+    "collapsed": false,
+    "active_tab": "raw_text",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 266,
+        "width": 77,
+        "height": 23,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 270,
+        "right_rel": 375,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 778,
+        "right_rel": 862,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 866,
+        "right_rel": 896,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "current_box_idx": 1,
+    "quick_edit_synced_text": "ふふっ、朝から元気いっぱいだね。",
+    "raw_text_synced_preview": "ミソラ\n\nふふっ、朝から元気いっぱいだね。"
+  },
+  "03_dialogue_box0_meta_raw_text": {
+    "window_geom": "1280x760+20+20",
+    "window_w": 1280,
+    "window_h": 760,
+    "bottom_view_h": 200,
+    "bottom_tab_bar_w": 898,
+    "bottom_tab_bar_h": 23,
+    "collapsed": false,
+    "active_tab": "raw_text",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": false,
+        "manager": "",
+        "x_rel": null,
+        "right_rel": null,
+        "width": 0,
+        "height": 0,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 294,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 778,
+        "right_rel": 862,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 866,
+        "right_rel": 896,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "is_box0_active": true,
+    "restore_state": "disabled",
+    "raw_text_message": "Meta (Box 0) is metadata, not a dialogue box. Restore is disabled."
+  },
+  "04_debug_console_docked_and_popout_light": {
+    "window_geom": "1280x760+20+20",
+    "window_w": 1280,
+    "window_h": 760,
+    "bottom_view_h": 200,
+    "bottom_tab_bar_w": 898,
+    "bottom_tab_bar_h": 23,
+    "collapsed": false,
+    "active_tab": "debug_console",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": false,
+        "manager": "",
+        "x_rel": null,
+        "right_rel": null,
+        "width": 0,
+        "height": 0,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 294,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 778,
+        "right_rel": 862,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 866,
+        "right_rel": 896,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "dock_warn_bg": "#7b42bc",
+    "dock_all_bg": "#ffffff",
+    "popout_bg": "#ffffff",
+    "popout_view_bg": "#ffffff",
+    "popout_redock_text": "↙ Re-dock"
+  },
+  "05_bottom_dock_collapsed": {
+    "window_geom": "1280x760+20+20",
+    "window_w": 1280,
+    "window_h": 760,
+    "bottom_view_h": 32,
+    "bottom_tab_bar_w": 898,
+    "bottom_tab_bar_h": 23,
+    "collapsed": true,
+    "active_tab": "debug_console",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": false,
+        "manager": "",
+        "x_rel": null,
+        "right_rel": null,
+        "width": 0,
+        "height": 0,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 294,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 778,
+        "right_rel": 862,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 866,
+        "right_rel": 896,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "collapse_btn_text": "^",
+    "collapse_tooltip": "Expand Bottom Dock"
+  },
+  "06_dark_theme_raw_text_and_console": {
+    "window_geom": "1280x760+20+20",
+    "window_w": 1280,
+    "window_h": 760,
+    "bottom_view_h": 200,
+    "bottom_tab_bar_w": 898,
+    "bottom_tab_bar_h": 23,
+    "collapsed": false,
+    "active_tab": "raw_text",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": false,
+        "manager": "",
+        "x_rel": null,
+        "right_rel": null,
+        "width": 0,
+        "height": 0,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 294,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 778,
+        "right_rel": 862,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 866,
+        "right_rel": 896,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "txt_raw_text_bg": "#202028",
+    "txt_raw_text_fg": "#ffffff",
+    "txt_dialogue_bg": "#181820",
+    "popout_bg": "#1e1e26",
+    "popout_view_bg": "#1e1e26",
+    "popout_info_fg": "#68b5f3",
+    "popout_warn_fg": "#f5c26b",
+    "popout_error_fg": "#ff7da7"
+  },
+  "07_snap_768_125dpi": {
+    "window_geom": "768x720+20+20",
+    "window_w": 768,
+    "window_h": 720,
+    "bottom_view_h": 200,
+    "bottom_tab_bar_w": 664,
+    "bottom_tab_bar_h": 23,
+    "collapsed": false,
+    "active_tab": "raw_text",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": false,
+        "manager": "",
+        "x_rel": null,
+        "right_rel": null,
+        "width": 0,
+        "height": 0,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 294,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 544,
+        "right_rel": 628,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 632,
+        "right_rel": 662,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "tk_scaling_applied": 1.6683087027914612
+  },
+  "07_min_620": {
+    "window_geom": "620x560+20+20",
+    "window_w": 620,
+    "window_h": 560,
+    "bottom_view_h": 200,
+    "bottom_tab_bar_w": 516,
+    "bottom_tab_bar_h": 23,
+    "collapsed": false,
+    "active_tab": "raw_text",
+    "tabs": {
+      "raw_commands": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 0,
+        "right_rel": 109,
+        "width": 109,
+        "height": 23,
+        "clipped": false
+      },
+      "raw_text": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 113,
+        "right_rel": 185,
+        "width": 72,
+        "height": 23,
+        "clipped": false
+      },
+      "quick_edit": {
+        "mapped": false,
+        "manager": "",
+        "x_rel": null,
+        "right_rel": null,
+        "width": 0,
+        "height": 0,
+        "clipped": false
+      },
+      "debug_console": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 189,
+        "right_rel": 294,
+        "width": 105,
+        "height": 23,
+        "clipped": false
+      },
+      "popout": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 396,
+        "right_rel": 480,
+        "width": 84,
+        "height": 21,
+        "clipped": false
+      },
+      "collapse": {
+        "mapped": true,
+        "manager": "pack",
+        "x_rel": 484,
+        "right_rel": 514,
+        "width": 30,
+        "height": 21,
+        "clipped": false
+      }
+    },
+    "tk_scaling_applied": 1.3333333333333333
+  }
+}

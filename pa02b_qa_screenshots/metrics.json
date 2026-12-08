@@ -1,0 +1,112 @@
+{
+  "01_dialogue_dual_1280_light": {
+    "window_w": 1280,
+    "window_h": 800,
+    "dual_active": true,
+    "box1_intact_after_on_open_file": true,
+    "is_dirty_after_open": false,
+    "mecab_button_text": "MeCab",
+    "mecab_button_class": "Button",
+    "mecab_var_value": "Original",
+    "mecab_mgr_on_dual_raw": "pack",
+    "restore_mgr_on_dual_raw": "pack",
+    "restore_text": "↺",
+    "preview_state_on_box1": "normal"
+  },
+  "08_dialogue_box0_dual_1280_light": {
+    "is_box0_active": true,
+    "preview_var_on_box0": false,
+    "preview_state_on_box0": "disabled",
+    "restore_state_on_box0": "disabled",
+    "source_header": "Meta (Box 0)",
+    "target_header": "Meta (Box 0)"
+  },
+  "02_all_script_dual_1280_light": {
+    "pool_len": 7,
+    "box0_src_meta_text": "第1章 美食殿堂の朝  ·  始まりの挨拶",
+    "box0_tgt_meta_text": "Chapter 1: Misora Guildhouse  ·  Morning Greeting",
+    "box0_has_title_prefix": false,
+    "mecab_active_var": "MeCab",
+    "mecab_active_relief": "sunken",
+    "mecab_mgr_on_dual_quick_edit": "pack",
+    "restore_mgr_on_dual_quick_edit": "pack"
+  },
+  "bottom_dock_mode_sync_back_to_dialogue": {
+    "bottom_tab": "raw",
+    "quick_edit_tab_mgr": "",
+    "quick_edit_frame_mgr": ""
+  },
+  "03_options_modal_appearance_light": {
+    "title": "Options & Settings",
+    "categories": [
+      "Appearance & Customize",
+      "Paths & Folders",
+      "MTL & XUAT Settings",
+      "Log"
+    ],
+    "preview_font_initial": "Nunito 11 bold",
+    "preview_font_after_live_toggle": "Nunito 11 bold",
+    "preview_font_jump_px": 0
+  },
+  "04_options_modal_paths_mtl_debug": {
+    "categories_captured": [
+      "paths",
+      "mtl",
+      "debug"
+    ],
+    "composite_w": 2706,
+    "ext_editor_entry_text": "C:\\Program Files\\Notepad++\\notepad++.exe",
+    "ext_editor_clear_state": "normal"
+  },
+  "05_dialogue_dual_1280_dark": {
+    "app_bg_panel": "#1e1e26",
+    "dual_active": true,
+    "bottom_tab": "debug_console",
+    "popout_mgr_on_log": "pack",
+    "collapse_mgr_on_log": "pack",
+    "mecab_mgr_on_dual_log": "",
+    "restore_mgr_on_dual_log": ""
+  },
+  "06_snap_960_and_768_dual_125dpi": {
+    "simulated_tk_scaling": 1.6683087027914612,
+    "widths": {
+      "960": {
+        "actual_w": 960,
+        "row1_h": 37,
+        "row3_h": 30,
+        "row4_h": 1,
+        "dual_active": true,
+        "dual_state": "normal",
+        "top_y_delta_px": 0,
+        "bottom_y_delta_px": 0
+      },
+      "768": {
+        "actual_w": 768,
+        "row1_h": 37,
+        "row3_h": 30,
+        "row4_h": 1,
+        "dual_active": true,
+        "dual_state": "normal",
+        "top_y_delta_px": 0,
+        "bottom_y_delta_px": 0
+      }
+    }
+  },
+  "07_min_620_dual_auto_collapsed": {
+    "actual_w": 620,
+    "actual_h": 560,
+    "dual_active": false,
+    "dual_state": "disabled",
+    "raw_text_tab_mgr": "pack",
+    "lbl_dual_target_mgr": ""
+  },
+  "09_multi_file_open_box1_intact": {
+    "active_file": "storydata_1001012.v2.txt",
+    "file_b_box1_target": "主さま、こちらの資料をご確認くださいませ。",
+    "file_b_box1_source": "主さま、こちらの資料をご確認くださいませ。",
+    "file_b_box1_matches_source": true,
+    "file_b_is_dirty": false,
+    "file_b_actor": "コッコロ",
+    "preview_state_on_box1": "normal"
+  }
+}
