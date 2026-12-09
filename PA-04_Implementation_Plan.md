@@ -10,36 +10,44 @@
 
 ---
 
-## Live-Source Pre-Audit Findings
+## Live-Source Pre-Audit & Tempered Root-Cause Resolutions
 
-Before authoring the plan, all affected live modules and contract tests were inspected directly:
+Before implementing, all affected live modules, contract tests, and all 6 external tempering findings (Qwen & GPT) were verified directly against live source:
 
-1. **AST Span & Breaker Mechanics (`core/story_ast.py`):**
-   - `StoryDocument._get_box_record_span(box)` (lines 493–515) returns `(start_idx, last_seg_idx, voice_rec)`. `last_seg_idx` is the exact index of `box.segs[-1].record` in `doc.records`.
-   - `StoryDocument.insert_box(index, snapshot)` (lines 759–811) anchors at `dest_start` of `boxes[index]` (AFTER intervening staging/control-flow commands). Therefore `insert_continuation_box()` MUST NOT delegate to `StoryDocument.insert_box(i + 1, ...)` and MUST instead splice directly at `anchor = last_seg_idx + 1`.
-   - `StoryDocument._rebuild_boxes()` (lines 348–400) merges consecutive `print`/`tag` records only when `(kind, speaker)` match without an intervening `cmd_id in DEFAULT_BREAKER_IDS` (`{0, 1, 4, 10, 36}`), and resets `cur = None; cur_voice = ""; cur_voice_rec = None` on `cmd_id == 10` (`touch#10`).
-   - **UID-preservation subtlety with `_collapse_duplicate_breakers()` (lines 517–530):** If we blindly inserted `[NEW_touch#10, new_rec, NEW_touch#10]` before an existing `OLD_touch#10` at `end_idx + 1`, `_collapse_duplicate_breakers()` would drop `OLD_touch#10` and break its `Record.uid`. Instead, inserting `[Record(cmd_id=10, cmd_name="touch", args=[]), new_rec]` at `anchor = end_idx + 1` places `NEW_touch#10` between `source_box.segs[-1]` (a text command, never a breaker) and `new_rec` (a text command), preserving any existing `OLD_touch#10` immediately following `end_idx` with its original `Record.uid` intact and zero stacked empty breakers! A trailing `touch#10` is appended ONLY in the rare edge case where a malformed `print("", ...)` normalized to `tag` would otherwise merge with an immediately following unseparated `tag` record. `_collapse_duplicate_breakers()` and `_rebuild_boxes()` then run unconditionally.
-   - **Voice-cue firewall:** Even if a multi-segment source box had an interleaved `touch#12("vo_*")` or `voice#9` between segments, inserting `NEW_touch#10` (`cmd_id=10 in DEFAULT_BREAKER_IDS`) immediately before `new_rec` clears `cur_voice` and `cur_voice_rec` in `_rebuild_boxes()`, guaranteeing `voice_cue == ""` and `voice_record is None` on the continuation box.
-   - **DEF-01 / DEF-02 serialization:** `Record.render_v2()` uses `escape_arg("") -> "\\e"` (lossless v2 round-trip to `""`), while `StoryDocument.to_binary()` (line 1078) encodes `""` as `" "` (`DEF-01` / `DEC-07`), preserving argument arity and preventing premature length-0 termination. Narration records strictly use `cmd_id=35` (`tag`), never colliding with Box 0 subtitle `cmd_id=32` (`cmd_32`, `DEF-02`).
+1. **`_collapse_duplicate_breakers()` Tombstones + Global Scan + Trailing Breaker Before `end#125` (`core/story_ast.py` & `core/continuation_box.py`):**
+   - **Verified live bug:** `StoryDocument._collapse_duplicate_breakers()` (`core/story_ast.py` lines 517–530) does NOT skip `r.uid in self.removed_records` (a tombstoned `touch#10` can drop a live `touch#10`, and a tombstoned `print`/`tag` falsely resets `last_was_empty_tap`) and scans the entire document globally (risking silent removal of unrelated `touch#10` records/UIDs elsewhere in the script).
+   - **Root-cause fix:**
+     - Fix `core/story_ast.py:_collapse_duplicate_breakers()` so records with `r.uid in self.removed_records` pass through untouched without altering `last_was_empty_tap`.
+     - In `core/continuation_box.py:insert_continuation_box()`, avoid global breaker scanning; instead perform localized boundary analysis strictly at `anchor = last_seg_idx + 1` (skipping `doc.removed_records` tombstones): always emit a leading `touch#10` before `new_rec` (which also acts as a voice-cue firewall), preserve any existing `touch#10` immediately after `end_idx` with its original `Record.uid` intact, and append a trailing `touch#10` ONLY when (a) the next active record is `end#125` (so the player can read the continuation box before script termination), or (b) the next active text command with no intervening breaker would otherwise merge with `new_rec`.
 
-2. **Chrome Mixin Contract Constraints (`ui/mixins/chrome.py` & `tests/test_mod_06_ui_mixins_chrome_extract.py`):**
-   - `test_mod_06` strictly enforces **exactly 16 callables** on `ChromeMixin` (line 83) and **exactly 16 `tk.*Var`s** (line 226), plus zero `super()`, zero `after_idle()`, and zero module-scope `import misora`.
-   - Therefore, PA-04 adds zero new methods and zero new Tk vars to `ChromeMixin`. It modifies only `_build_menu()` (adding `Edit -> Insert Continuation Box (Experimental)...` and caching `self._idx_edit_insert_continuation`) and `_sync_edit_menu_states()` (toggling that entry's `state` based on `current_doc`, `current_doc.boxes`, and `not is_box0_active`).
+2. **Blank-Speaker `print` Routed to Narration (`tag#35`) Extra-Args Slicing (`core/continuation_box.py`):**
+   - **Verified live hazard:** When a malformed `print` record has `args == ["", "source text", "extra"]`, routing it to `tag#35` and slicing `first_rec.args[1:]` would leak `"source text"` into `tag`'s extra arguments.
+   - **Root-cause fix:** Always slice `extra_args` by the **source record's** command name (`first_rec.args[2:]` if `first_rec.cmd_name == "print"` else `first_rec.args[1:]`), then construct `[source.speaker, ""] + extra_args` for spoken `print#6` or `[""] + extra_args` for narration `tag#35`.
 
-3. **Host Undo / Selection / `_widget_owners` / `DEC-19` / Dual View Interactions (`misora.py`, `ui/dual_view.py`, `ui/mixins/bottom_dock.py`):**
-   - `MisoraApp._apply_delta` for `DocumentRecordsDelta` (lines 10850–10892) deep-copies `old_records`/`new_records` (preserving exact `Record.uid`s for byte-exact `to_binary()` Insert → Undo → Redo), restores `_locked_box_uids` and `_original_jp_by_uid`, updates `sync_manager` and `open_documents`, and calls `_resync_box_indices_from_uids()`.
-   - **Three critical safety hardenings needed in `MisoraApp._apply_delta(DocumentRecordsDelta)`** (without altering `core/undo_journal.py` or `DocumentRecordsDelta`'s dataclass signature):
-     1. Call `self._clear_widget_owners()` before replacing `self.current_doc.records` so stale widget ownership cannot bleed during Undo/Redo.
-     2. Remap `self._selected_boxes` by surviving box UID (plus `-1` if Box 0 was selected and metadata remains) and sync `open_documents[open_k]["selected_boxes"]`, preventing out-of-range or shifted selection indices after Undo/Redo.
-     3. Maintain `_modified_box_uids` accurately on Undo/Redo without leaving orphan UIDs: discard `outgoing_box_uids = prev_box_uids - new_box_uids` on Undo/Redo and on Redo (`not reverse`) add `incoming_box_uids = new_box_uids - prev_box_uids` (syncing `open_documents[open_k]["modified_box_uids"]`). Verified compatible with `test_stab_w1_09` Override 6(a).
-   - **Tier-1 Raw Text Snapshot & Dual View (`core/raw_text_snapshot.py`, `ui/dual_view.py`, `ui/mixins/bottom_dock.py`):**
-     - `resolve_raw_text_snapshot` already matches shifted original boxes by `(DialogueBoxIdentity, seg_texts)` (Pass 1) and unique actor/structure (Pass 2), while leaving the newly inserted continuation box unmatched (`original_for_current_index -> None`).
-     - `_update_views()` -> `_update_raw_view()` -> `_refresh_raw_text_view()` disables `btn_restore_dialogue_box` when `original is None` and invokes `dual.refresh_source()`. Calling `dual.refresh_source()` (and `dual._sync_pool_cards()` in All Script mode) explicitly after `_update_views()` in `on_insert_continuation_box()` ensures Dual View updates in all layout states.
-   - **Governance & Test Migration (`docs/project/FEATURES.md`, `docs/project/MILESTONES.md`, `tests/test_pa03_headless_contract.py`):**
-     - `PA-03` is already canonically recorded in `docs/project/MILESTONES.md` (line 39: `PR #36`, `f20d33c990336e48aa94e98847d5c0705aa8f997`, `Issue #35`, closure comment `#7539533133`).
-     - `tests/test_pa03_headless_contract.py` (lines 402–407) currently asserts the temporary `PA-03` pointer in `FEATURES.md`; we will migrate that governance assertion to `MILESTONES.md` when removing the temporary `PA-03` pointer from `FEATURES.md`.
-   - **Dialog Package Isolation (`ui/dialogs/__init__.py`):**
-     - Following `options_modal.py` and `debug_console.py`, `ui/dialogs/continuation_warning.py` will NOT modify `ui/dialogs/__init__.py` (preserving MOD-03/04/05 extraction assertions untouched).
+3. **`DocumentRecordsDelta` `removed_records` on Redo & Reversible `_modified_box_uids` (`core/undo_journal.py` & `misora.py`):**
+   - **Verified live behavior:** Adding backward-compatible optional fields `old_modified_uids: Optional[Set[int]] = None` and `new_modified_uids: Optional[Set[int]] = None` to `DocumentRecordsDelta` (default `None`) preserves 100% compatibility with all existing producers (Raw Commands v2, speaker-merge, paste-merge, `test_stab_w1_08`, `test_stab_w1_09`).
+   - `on_insert_continuation_box()` records exact `old_removed_records`, `new_removed_records`, `old_modified_uids`, and `new_modified_uids`. `_apply_delta(DocumentRecordsDelta)` restores `removed_records` on both Undo and Redo, restores `_modified_box_uids` (and syncs `open_documents`) ONLY when the delta provides non-`None` sets, calls `_clear_widget_owners()` before mutating records, and remaps `_selected_boxes` by surviving UID.
+
+4. **Warning Modal & Race Hardening (`ui/dialogs/continuation_warning.py` & `misora.py`):**
+   - **Canonical Dark Theme:** `"Misora Classic (Dark)"` (verified in `ui/theme_utils.py:25`).
+   - **Strictly Synchronous Modal:** `transient(parent)`, `grab_set()`, `parent.wait_window(dialog)`, `safe_grab_release(self)`, and reference cleanup on destroy so `weakref.ref(dialog)()` and `weakref.ref(app)()` both resolve to `None`.
+   - **Hazards Never Bypassed by Session-Skip:** When `hazards` is non-empty, the warning modal ALWAYS displays even if `self._pa04_skip_warning_session` is `True`.
+   - **Active Undo Batch Guard:** Fail closed if `undo_journal._batch_depth > 0` before opening the modal or mutating.
+   - **Mid-Modal State Drift Guard:** Capture `(id(doc), file_path, source_idx, source_uid, len(boxes), len(records), frozenset(removed_records), is_box0_active)` before `wait_window()` and re-verify after confirmation; abort fail-closed if anything drifted during modal event pumping.
+   - **All Script Pending Edits Flush:** Flush `_flush_quick_edit_session()`, `_flush_continuous_card_edits()` (when `var_continuous_view.get()` is active), AND `_flush_active_widget()` BEFORE hazard scanning/modal/mutation.
+
+5. **`ChromeMixin._sync_edit_menu_states()` & `_update_views()` Sync (`ui/mixins/chrome.py` & `misora.py`):**
+   - `test_mod_06` enforces **exact 16 callables** and **exact 16 `tk.*Var`s** on `ChromeMixin`. `_sync_edit_menu_states()` (already bound to `edit_menu` `postcommand`) verifies live `doc`, non-empty `doc.boxes`, `0 <= current_box_idx < len(doc.boxes)`, and `not is_box0_active`.
+   - Call `self._sync_edit_menu_states()` on all exit paths of `MisoraApp._update_views()` (no-doc, empty-doc, Box 0, dialogue box) so menu states stay synchronized immediately across Box 0 transitions even before menu posting.
+
+6. **Tier-1 Snapshot Fail-Closed Guarantee & Dual View / `L-03` Cache (`core/raw_text_snapshot.py`, `ui/dual_view.py`, `misora.py`):**
+   - **Verified live hazard:** In `core/raw_text_snapshot.py:resolve_raw_text_snapshot()`, if another box's structure changes (e.g. converted `print` ↔ `tag` or deleted), Pass 0 (unchanged-length fast path) or Pass 2 (unique actor/structure fallback) could falsely claim a newly inserted continuation box and enable Restore on it.
+   - **Root-cause fix:** `insert_continuation_box()` tags the newly created `Record` in memory with `_pa04_continuation = True` (ephemeral, preserved by `copy.deepcopy` across Undo/Redo, never serialized to binary/v2, zero runtime UIDs in `RawTextLoadSnapshot`). `resolve_raw_text_snapshot()` detects synthetic continuation boxes, skips the unchanged-structure fast path whenever any synthetic box exists, and excludes synthetic boxes from all candidate pools—guaranteeing continuation boxes ALWAYS fail closed (Restore disabled) regardless of edits/deletions/conversions on other boxes.
+   - **Dual View Sync & `L-03` $O(\text{cards} \cdot N^2)$ Fix:** Cache the per-document resolved snapshot map inside `DualViewController._snapshot_for_index()` (keyed on snapshot/doc/box structural signature, keeping `original_for_current_index` fallback and `test_pa02b_headless_contract` parity), clear cache on `destroy()`, and ensure `_update_views()` calls `dual._sync_pool_cards()` in All Script + Dual mode plus `_refresh_raw_text_panel()` after index clamping so Dual View and All Script pool cards stay 100% synced on Insert, Undo, and Redo.
+
+7. **Governance & Dialog Package Isolation:**
+   - `PA-03` is canonically recorded in `docs/project/MILESTONES.md` (line 39). `tests/test_pa03_headless_contract.py` migrates its `PA-03` governance assertion from `FEATURES.md` to `MILESTONES.md`.
+   - `ui/dialogs/__init__.py` remains untouched (`MOD-03/04/05`).
 
 ---
 
@@ -80,13 +88,19 @@ Pure-Python module importing ONLY stdlib + `core.story_ast` (`DEFAULT_BREAKER_ID
       - `new_rec = Record(cmd_id=6, cmd_name="print", args=[source_box.speaker, ""] + list(first_rec.args[2:]), category=first_rec.category)`
     - Narration (`source_box.kind == "tag"` or blank speaker):
       - `new_rec = Record(cmd_id=35, cmd_name="tag", args=[""] + list(first_rec.args[1:]), category=first_rec.category)` (strictly `cmd_id=35`, leaving `cmd_id=32` metadata untouched per `DEF-02`).
-  - **Breaker Insertion & UID Preservation:**
+  - **Breaker Insertion & UID Preservation (Localized — No Global Collapse):**
     - Prepare `insert_recs = [Record(cmd_id=10, cmd_name="touch", args=[]), new_rec]`.
-    - Check if the next active text record after `end_idx` (with no intervening `DEFAULT_BREAKER_IDS`) would merge with `new_rec` (only possible if a malformed `print("", ...)` normalized to `tag` directly precedes an unseparated `tag`); append a trailing `Record(cmd_id=10, cmd_name="touch", args=[])` ONLY in that edge case.
-    - Splice `doc.records[anchor:anchor] = insert_recs`.
-    - Call `doc._collapse_duplicate_breakers()` and `doc._rebuild_boxes()`.
+    - Tag `new_rec._pa04_continuation = True` (ephemeral in-memory marker for Tier-1 snapshot fail-closed protection).
+    - Inspect active records starting at `anchor` (skipping `doc.removed_records`): append a trailing `Record(cmd_id=10, cmd_name="touch", args=[])` ONLY when (a) the first active record after `end_idx` is `end#125`, or (b) the next active text record (with no intervening `DEFAULT_BREAKER_IDS`) would merge with `new_rec`. Never remove unrelated `touch#10` records elsewhere in `doc.records`.
+    - Splice `doc.records[anchor:anchor] = insert_recs` and call `doc._rebuild_boxes()`.
     - Verify `0 < target_idx < len(doc.boxes)` and `doc.boxes[target_idx].uid == new_rec.uid` (and `doc.boxes[target_idx].voice_cue == ""` and `len(doc.boxes[target_idx].segs) == 1`).
     - Return `target_idx`.
+
+### 1b. Surgical Core & Dual View Hardening (Tempered Root-Cause Fixes)
+- **`core/story_ast.py:_collapse_duplicate_breakers()`:** Skip tombstoned `r.uid in self.removed_records` without dropping them or mutating `last_was_empty_tap`.
+- **`core/undo_journal.py:DocumentRecordsDelta`:** Add optional backward-compatible fields `old_modified_uids: Optional[Set[int]] = None` and `new_modified_uids: Optional[Set[int]] = None`.
+- **`core/raw_text_snapshot.py:resolve_raw_text_snapshot()`:** Detect `_pa04_continuation` synthetic boxes, bypass the unchanged-structure fast path when any synthetic box exists, and exclude synthetic boxes from all candidate pools so continuation boxes ALWAYS fail closed even when other boxes are deleted/converted.
+- **`ui/dual_view.py:DualViewController`:** Add per-document resolved snapshot map caching in `_snapshot_for_index()` (resolving `L-03` $O(\text{cards} \cdot N^2)$ lag while retaining `original_for_current_index` fallback) and clear cache on `destroy()`.
 
 ### 2. CREATE `ui/dialogs/continuation_warning.py`
 Standalone modal dialog with zero module-scope `import misora`, resolving legacy callables/symbols dynamically via `ui.legacy_seam`.
@@ -94,7 +108,7 @@ Standalone modal dialog with zero module-scope `import misora`, resolving legacy
 - **Class `ContinuationWarningDialog(tk.Toplevel)`** and helper **`ask_continuation_box_confirmation(...) -> tuple[bool, bool]`**:
   - `master=self` on `self.var_skip_session = tk.BooleanVar(master=self, value=False)`.
   - Calls `resolve_legacy_callable("apply_window_icon", apply_window_icon)(self)`.
-  - Uses `best_contrast_fg`, `_ensure_wcag_fg`, `_wcag_muted_fg` from `ui.theme_utils` (resolved via legacy seam where appropriate) to guarantee **WCAG >= 4.5:1** contrast across both Light (`Misora Purple & White`) and Dark (`Misora Dark`) themes for every text element:
+  - Uses `best_contrast_fg`, `_ensure_wcag_fg`, `_wcag_muted_fg` from `ui.theme_utils` (resolved via legacy seam where appropriate) to guarantee **WCAG >= 4.5:1** contrast across both Light (`Misora Purple & White`) and Dark (`Misora Classic (Dark)`) themes for every text element:
     - Experimental header banner + title
     - Priconne runtime freeze / dialogue desync risk warning
     - Backup recommendation (back up `.unity3d` / script before patching)
@@ -200,12 +214,11 @@ Minimal host wiring; `on_box_new()`, `Ctrl+N`, and `btn_box_new` remain 100% unt
 - `ui/mixins/panels.py`
 - `ui/dialogs/options_modal.py`
 - `ui/dialogs/__init__.py`
-- `assets/icons/**`
+- `assets/icons/**` (`DEC-04`)
 - `docs/architecture/MISORA_SYMBOL_INDEX.md`
 - `AGENTS.md`, `CHANGELOG.md`, `docs/archive/**`
 - `misora_config.json`, `misora_boot_crash.log`
 - Legacy `on_box_new()` / `Ctrl+N` / `btn_box_new`
-- `core/story_ast.py`, `core/raw_text_snapshot.py`, `core/undo_journal.py`
 
 ---
 
