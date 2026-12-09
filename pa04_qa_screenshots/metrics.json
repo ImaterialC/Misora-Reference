@@ -1,0 +1,116 @@
+{
+  "slice": "PA-04",
+  "dpi_percent": 125,
+  "captures": [
+    {
+      "capture": "pa04_warning_dialog_hazards_light_125dpi.png",
+      "kind": "warning_dialog_with_hazards",
+      "dpi_percent": 125,
+      "theme": "Misora Purple & White",
+      "window_png_size": {
+        "width": 580,
+        "height": 466
+      },
+      "hazards_count": 2,
+      "buttons_unclipped": true,
+      "wcag_contrast": {
+        "badge": 6.27,
+        "title": 16.85,
+        "context": 6.1,
+        "risk": 16.85,
+        "hazard_title": 7.08,
+        "hazard_body": 15.36,
+        "skip_checkbox": 14.79,
+        "btn_cancel": 14.59,
+        "btn_confirm": 6.27
+      },
+      "wcag_min_ratio": 6.1,
+      "wcag_all_pass_4_5": true
+    },
+    {
+      "capture": "pa04_dual_view_inserted_light_125dpi.png",
+      "kind": "dual_view_inserted_box",
+      "dpi_percent": 125,
+      "theme": "Misora Purple & White",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "active_box_index": 1,
+      "total_boxes": 3,
+      "dual_source_text": "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed).",
+      "restore_button_state": "disabled",
+      "fail_closed_verified": true
+    },
+    {
+      "capture": "pa04_dual_view_shifted_light_125dpi.png",
+      "kind": "dual_view_shifted_original_box",
+      "dpi_percent": 125,
+      "theme": "Misora Purple & White",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "active_box_index": 2,
+      "total_boxes": 3,
+      "dual_source_text": "主さま、ペコリーヌ様のおにぎりを召し上がりますか？",
+      "restore_button_state": "normal",
+      "shifted_resolution_verified": true
+    },
+    {
+      "capture": "pa04_warning_dialog_hazards_dark_125dpi.png",
+      "kind": "warning_dialog_with_hazards",
+      "dpi_percent": 125,
+      "theme": "Misora Classic (Dark)",
+      "window_png_size": {
+        "width": 588,
+        "height": 606
+      },
+      "hazards_count": 2,
+      "buttons_unclipped": true,
+      "wcag_contrast": {
+        "badge": 7.64,
+        "title": 14.57,
+        "context": 5.83,
+        "risk": 14.57,
+        "hazard_title": 11.08,
+        "hazard_body": 13.86,
+        "skip_checkbox": 16.15,
+        "btn_cancel": 13.95,
+        "btn_confirm": 7.64
+      },
+      "wcag_min_ratio": 5.83,
+      "wcag_all_pass_4_5": true
+    },
+    {
+      "capture": "pa04_dual_view_inserted_dark_125dpi.png",
+      "kind": "dual_view_inserted_box",
+      "dpi_percent": 125,
+      "theme": "Misora Classic (Dark)",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "active_box_index": 1,
+      "total_boxes": 3,
+      "dual_source_text": "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed).",
+      "restore_button_state": "disabled",
+      "fail_closed_verified": true
+    },
+    {
+      "capture": "pa04_dual_view_shifted_dark_125dpi.png",
+      "kind": "dual_view_shifted_original_box",
+      "dpi_percent": 125,
+      "theme": "Misora Classic (Dark)",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "active_box_index": 2,
+      "total_boxes": 3,
+      "dual_source_text": "主さま、ペコリーヌ様のおにぎりを召し上がりますか？",
+      "restore_button_state": "normal",
+      "shifted_resolution_verified": true
+    }
+  ]
+}
