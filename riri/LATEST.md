@@ -1,15 +1,16 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- **Updated:** 2026-12-10 19:35 WIB
+- **Updated:** 2026-12-10 20:22 WIB
 - **Active Baseline (ImaterialC/Riri-the-splitter main):** 8e83450ffd4ebd3530bb13f70d81065c1a03277f (v4.0.66)
 - **Active Branch / PR:** fix/p1-security-gitignore-pii-engine / PR #81 (draft)
-- **Head SHA:** 27e04e0f965eb4e5549b5e2701c0b50c3715c458
+- **Head SHA:** a478cd9c7e42acba1d7acae572e0567581c9ac93
 - **Status:** READY_FOR_REVIEW
-- **Latest File:** riri/2026-12-10_1935_report_p1-security-engine-fix.md
+- **Latest File:** riri/2026-12-10_2022_report_pr81-audit-fixes.md
 
 ---
 
 ## Recent Entries (Newest First)
+- 2026-12-10 20:22 WIB — riri/2026-12-10_2022_report_pr81-audit-fixes.md — Applied Lead Gemini audit fixes to PR #81; 508 tests passed (43 skipped); new-head CI queued (READY_FOR_REVIEW).
 - 2026-12-10 19:35 WIB — riri/2026-12-10_1935_report_p1-security-engine-fix.md — Issue #80 implementation verified; draft PR #81 opened (READY_FOR_REVIEW).
 - 2026-12-10 19:33 WIB — riri/2026-12-10_1933_progress_p1-security-engine-fix.md — Implementation and full verification complete; branch commit/PR pending.
 - 2026-12-10 19:07 WIB — riri/2026-12-10_1907_plan_p1-security-engine-fix.md — Issue #80 implementation plan (PLANNING).
