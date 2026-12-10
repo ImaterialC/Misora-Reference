@@ -1,16 +1,18 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- **Updated:** 2026-12-11 03:02 WIB
+- **Updated:** 2026-12-11 03:18 WIB
 - **Active Baseline (`ImaterialC/Riri-the-splitter` `main`):** `d9416639` (`v4.0.68`, post PR #83 squash-merge `0d8fa69e` — Issue #82 closed)
 - **Active Open Issues:**
   - Issue #75 — `[Paket 1] Packaging (pyproject.toml), README SHA-256 (LF) alignment & regression tests` (Neon web tab via MCP or Codex)
-- **Active Branch / PR:** `chore/packaging-readme-lf-sha-and-ci` / Issue #75 (PR not yet opened)
-- **Status:** `IN_PROGRESS`
-- **Latest File:** `riri/2026-12-11_0302_progress_paket1-packaging-readme.md`
+- **Active Branch / PR:** `chore/packaging-readme-lf-sha-and-ci` / draft PR #84
+- **Status:** `READY_FOR_REVIEW`
+- **Latest File:** `riri/2026-12-11_0318_report_paket1-packaging-readme.md`
 
 ---
 
 ## Recent Entries (Newest First)
+- `2026-12-11 03:18 WIB` — `riri/2026-12-11_0318_report_paket1-packaging-readme.md` — Issue #75 implementation at `04d3384`; draft PR #84. Local suite 522 tests, 43 skips, 0 failures/errors; CI 8/12 passed, macOS queued.
+
 - `2026-12-11 03:02 WIB` — `riri/2026-12-11_0302_progress_paket1-packaging-readme.md` — implementation progress; user approved minimal `cli.py` wrapper to satisfy Issue #75 entry point and importability requirement.
 
 - `2026-12-11 02:55 WIB` — `riri/2026-12-11_0255_plan_paket1-packaging-readme.md` — Issue #75 plan; base `d9416639` (`v4.0.68`), branch `chore/packaging-readme-lf-sha-and-ci`.
