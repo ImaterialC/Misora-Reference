@@ -1,16 +1,18 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- **Updated:** 2026-12-11 01:58 WIB
+- **Updated:** 2026-12-11 02:55 WIB
 - **Active Baseline (`ImaterialC/Riri-the-splitter` `main`):** `d9416639` (`v4.0.68`, post PR #83 squash-merge `0d8fa69e` — Issue #82 closed)
 - **Active Open Issues:**
   - Issue #75 — `[Paket 1] Packaging (pyproject.toml), README SHA-256 (LF) alignment & regression tests` (Neon web tab via MCP or Codex)
-- **Active Branch / PR:** *(none — PR #83 merged; stabilization tracks Paket 2–5 complete, Paket 1 remaining)*
-- **Status:** `MERGED_READY_FOR_NEXT`
-- **Latest File:** `riri/2026-12-11_0141_report_pr83-audit-fixes.md`
+- **Active Branch / PR:** `chore/packaging-readme-lf-sha-and-ci` / Issue #75 (PR not yet opened)
+- **Status:** `PLANNING`
+- **Latest File:** `riri/2026-12-11_0255_plan_paket1-packaging-readme.md`
 
 ---
 
 ## Recent Entries (Newest First)
+- `2026-12-11 02:55 WIB` — `riri/2026-12-11_0255_plan_paket1-packaging-readme.md` — Issue #75 plan; base `d9416639` (`v4.0.68`), branch `chore/packaging-readme-lf-sha-and-ci`.
+
 - `2026-12-11 01:58 WIB` — PR #83 (`0d8fa69e`) audited & squash-merged (11/12 CI PASS + `macos-latest, 3.15` cancelled by GitHub runner queue after 15m, 0 failures; 518 local tests); auto-bumped to `v4.0.68` (`d9416639`), Issue #82 closed.
 - `2026-12-11 01:41 WIB` — `riri/2026-12-11_0141_report_pr83-audit-fixes.md` — Codex completed PR #83 audit fixes (`bd8a42b2`).
 - `2026-12-11 01:27 WIB` — `riri/2026-12-11_0127_report_gui-hardening-cancel.md` — Codex initial Paket 5 delivery (`c9b5b8ab`).
