@@ -1,14 +1,16 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- **Updated:** 2026-12-10 19:33 WIB
+- **Updated:** 2026-12-10 19:35 WIB
 - **Active Baseline (ImaterialC/Riri-the-splitter main):** 8e83450ffd4ebd3530bb13f70d81065c1a03277f (v4.0.66)
-- **Active Branch / PR:** fix/p1-security-gitignore-pii-engine / Issue #80 (PR pending)
-- **Status:** IN_PROGRESS
-- **Latest File:** riri/2026-12-10_1933_progress_p1-security-engine-fix.md
+- **Active Branch / PR:** fix/p1-security-gitignore-pii-engine / PR #81 (draft)
+- **Head SHA:** 27e04e0f965eb4e5549b5e2701c0b50c3715c458
+- **Status:** READY_FOR_REVIEW
+- **Latest File:** riri/2026-12-10_1935_report_p1-security-engine-fix.md
 
 ---
 
 ## Recent Entries (Newest First)
+- 2026-12-10 19:35 WIB — riri/2026-12-10_1935_report_p1-security-engine-fix.md — Issue #80 implementation verified; draft PR #81 opened (READY_FOR_REVIEW).
 - 2026-12-10 19:33 WIB — riri/2026-12-10_1933_progress_p1-security-engine-fix.md — Implementation and full verification complete; branch commit/PR pending.
 - 2026-12-10 19:07 WIB — riri/2026-12-10_1907_plan_p1-security-engine-fix.md — Issue #80 implementation plan (PLANNING).
 - `2026-12-10 19:05 WIB` — Opened Issue #80 (Paket 4 — P1 security & engine bugs) on baseline `v4.0.66` (`8e83450f`).
