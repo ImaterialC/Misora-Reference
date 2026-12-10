@@ -1,16 +1,14 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- **Updated:** 2026-12-10 09:10 WIB
-- **Active Baseline (`ImaterialC/Riri-the-splitter` `main`):** `ccbcb634` (`v4.0.64`, post PR #73 cleanup + PR #74 root `AGENTS.md` & Codex sub-agents)
-- **Active Open Issues:**
-  - Issue #75 — `[Paket 1] Packaging (pyproject.toml), README SHA-256 (LF) alignment & regression tests` (Neon web tab via MCP or Codex)
-  - Issue #76 — `[Paket 2] Fix heavy Clean Output latency (eliminate redundant 4x-6x scans & batch Recycle Bin)` (Codex GPT-6 Luna / `riri-fixer`)
-- **Active Branch / PR:** *(none — ready for Paket 1 & Paket 2 execution)*
-- **Status:** `READY_FOR_EXECUTION`
-- **Latest File:** `riri/README.md` (mandatory reporting protocol active)
+- **Updated:** 2026-12-10 09:30 WIB
+- **Active Baseline (`ImaterialC/Riri-the-splitter` `main`):** `ccbcb634` (`v4.0.64`)
+- **Active Branch:** `fix/clean-output-latency-and-batch-trash` (planning from `origin/main`)
+- **Commit SHA:** `ccbcb63433f11e1310fb01b3cbec069f06c2f7c8` (base)
+- **Related Issue/PR:** [Issue #76](https://github.com/ImaterialC/Riri-the-splitter/issues/76); no open PRs found
+- **Status:** `PLANNING`
+- **Latest File:** `riri/2026-12-10_0930_plan_clean-latency-fix.md`
 
----
-
-## Recent Entries (Newest First)
-- `2026-12-10 09:10 WIB` — PR #74 (`39e0f516`) squash-merged (`v4.0.64` @ `ccbcb634`); opened Issue #75 (Paket 1) and Issue #76 (Paket 2).
-- `2026-12-10 07:00 WIB` — `riri/README.md` — Established mandatory plan/progress reporting rules for `D:\Reference\Misora-Reference\riri\` (`v4.0.63`).
+## Summary
+- Reduce redundant Repository Mode and Normal Mode Clean verification work.
+- Add batched, fail-closed Recycle Bin moves and regression coverage.
+- Plan published before implementation; verification remains pending.
