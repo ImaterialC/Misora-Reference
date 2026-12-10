@@ -1,7 +1,7 @@
 # Latest Riri Splitter Report
 
-- Latest file: `2026-12-10_1727_progress_pr79-macos-fixes.md`
+- Latest file: `2026-12-10_1759_report_pr79-macos-fixes.md`
 - Branch: `fix/p0-stability-macos-staging-recovery-ledger`
-- Commit SHA: `b466c6a9f60c7d769cf1c68cda92d0dcb47a3d59` (feature head; follow-up uncommitted)
-- Related: Issue #78; PR #79
-- Status: `IN_PROGRESS`
+- Commit SHA: `138838646dd9e2004f023f057243ce34418d20cc`
+- Related: Issue #78; PR #79 (draft)
+- Status: `READY_FOR_REVIEW`
