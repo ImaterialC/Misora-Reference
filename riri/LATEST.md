@@ -1,15 +1,16 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- **Updated:** 2026-12-11 22:44 WIB
+- **Updated:** 2026-12-11 23:14 WIB
 - **Active Baseline (`ImaterialC/Riri-the-splitter` `main`):** `7d25a406` (`v4.0.71`)
 - **Active Open Issue:** [Issue #88](https://github.com/ImaterialC/Riri-the-splitter/issues/88) — authorized reusable AI slices publisher
-- **Active Branch / PR:** `feat/reusable-workflow-publish-ai-slices` / PR pending
-- **Active Live Test Target:** `ImaterialC/Kyouka-Asset-Explorer-Beta` — owner pre-merge smoke test against PR head SHA
-- **Status:** `IN_PROGRESS`
-- **Latest File:** `riri/2026-12-11_2244_progress_reusable-workflow-publish-ai-slices.md`
+- **Active Branch / PR:** `feat/reusable-workflow-publish-ai-slices` / [draft PR #89](https://github.com/ImaterialC/Riri-the-splitter/pull/89) at `ee1d1d16`
+- **Active Live Test Target:** `ImaterialC/Kyouka-Asset-Explorer-Beta` — owner pre-merge publish/skip/teardown/republish smoke test
+- **Status:** `READY_FOR_REVIEW`
+- **Latest File:** `riri/2026-12-11_2314_report_reusable-workflow-publish-ai-slices.md`
 
 ---
-## Recent Entries (Newest First)
+
+## Recent Entries (Newest First)- `2026-12-11 23:14 WIB` — Completed Issue #88 on eat/reusable-workflow-publish-ai-slices; draft PR #89 is open, local verification passed, and all 12 CI matrix jobs are green. Awaiting owner live smoke test before merge.
 - `2026-12-11 22:44 WIB` — Implementing Issue #88; reusable workflow/orchestrator and regression coverage are in place, local verification is underway.
 ## Recent Entries (Newest First)
 - `2026-12-11 22:16 WIB` — Opened locked [Issue #88](https://github.com/ImaterialC/Riri-the-splitter/issues/88) (`[FINAL BRIEF]`) after 2 rounds of 3-AI adversarial tempering (ChatGPT, Fresh Gemini 0-Bias, Qwen) closing all P0/P1 blockers (transient `GIT_CONFIG_COUNT` auth, 5-target `.gitignore` + completeness gate, stale-run rewind guard + `cat-file -p` parent verification, strict event/ref allowlist, `job.workflow_sha` single pin, `teardown` CAS delete). Ready for Codex `/plan`.
