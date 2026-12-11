@@ -1,0 +1,226 @@
+{
+  "captures": [
+    {
+      "capture": "pa03_drawer_light_100dpi.png",
+      "dpi_percent": 100,
+      "theme": "Misora Purple & White",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "drawer_size": {
+        "width": 330,
+        "height": 749
+      },
+      "tab_order_rootx": {
+        "mtl": 995,
+        "ai_prompt": 1037,
+        "glossary": 1109
+      },
+      "tab_order_valid": true,
+      "preset_row_reqwidth": 205,
+      "preset_button_widths": {
+        "0": 48,
+        "1": 47,
+        "2": 47,
+        "3": 47,
+        "4": 47,
+        "5": 47
+      },
+      "quick_launch_reqwidth": 234,
+      "quick_launch_unclipped": true,
+      "quick_launch_icons_present": true,
+      "quick_launch_button_widths": {
+        "ChatGPT": 106,
+        "Gemini": 104,
+        "Claude": 104,
+        "Qwen": 106,
+        "Local AI": 104
+      },
+      "tip_fits_in_drawer": true,
+      "tip_wraplength": 304,
+      "wcag_contrast": {
+        "txt_ai_prompt": 15.98,
+        "lbl_quick_launch": 16.85,
+        "lbl_usage_tip": 5.79,
+        "preset_active_btn": 6.27,
+        "preset_inactive_btn": 15.73
+      }
+    },
+    {
+      "capture": "pa03_drawer_dark_100dpi.png",
+      "dpi_percent": 100,
+      "theme": "Misora Classic (Dark)",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "drawer_size": {
+        "width": 330,
+        "height": 749
+      },
+      "tab_order_rootx": {
+        "mtl": 995,
+        "ai_prompt": 1037,
+        "glossary": 1109
+      },
+      "tab_order_valid": true,
+      "preset_row_reqwidth": 205,
+      "preset_button_widths": {
+        "0": 48,
+        "1": 47,
+        "2": 47,
+        "3": 47,
+        "4": 47,
+        "5": 47
+      },
+      "quick_launch_reqwidth": 234,
+      "quick_launch_unclipped": true,
+      "quick_launch_icons_present": true,
+      "quick_launch_button_widths": {
+        "ChatGPT": 106,
+        "Gemini": 104,
+        "Claude": 104,
+        "Qwen": 106,
+        "Local AI": 104
+      },
+      "tip_fits_in_drawer": true,
+      "tip_wraplength": 304,
+      "wcag_contrast": {
+        "txt_ai_prompt": 17.64,
+        "lbl_quick_launch": 16.55,
+        "lbl_usage_tip": 6.21,
+        "preset_active_btn": 7.64,
+        "preset_inactive_btn": 12.87
+      }
+    },
+    {
+      "capture": "pa03_drawer_light_125dpi.png",
+      "dpi_percent": 125,
+      "theme": "Misora Purple & White",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "drawer_size": {
+        "width": 330,
+        "height": 749
+      },
+      "tab_order_rootx": {
+        "mtl": 995,
+        "ai_prompt": 1037,
+        "glossary": 1109
+      },
+      "tab_order_valid": true,
+      "preset_row_reqwidth": 205,
+      "preset_button_widths": {
+        "0": 48,
+        "1": 47,
+        "2": 47,
+        "3": 47,
+        "4": 47,
+        "5": 47
+      },
+      "quick_launch_reqwidth": 246,
+      "quick_launch_unclipped": true,
+      "quick_launch_icons_present": true,
+      "quick_launch_button_widths": {
+        "ChatGPT": 106,
+        "Gemini": 104,
+        "Claude": 104,
+        "Qwen": 106,
+        "Local AI": 104
+      },
+      "tip_fits_in_drawer": true,
+      "tip_wraplength": 304,
+      "wcag_contrast": {
+        "txt_ai_prompt": 15.98,
+        "lbl_quick_launch": 16.85,
+        "lbl_usage_tip": 5.79,
+        "preset_active_btn": 6.27,
+        "preset_inactive_btn": 15.73
+      }
+    },
+    {
+      "capture": "pa03_drawer_dark_125dpi.png",
+      "dpi_percent": 125,
+      "theme": "Misora Classic (Dark)",
+      "window_png_size": {
+        "width": 1296,
+        "height": 859
+      },
+      "drawer_size": {
+        "width": 330,
+        "height": 745
+      },
+      "tab_order_rootx": {
+        "mtl": 995,
+        "ai_prompt": 1041,
+        "glossary": 1123
+      },
+      "tab_order_valid": true,
+      "preset_row_reqwidth": 231,
+      "preset_button_widths": {
+        "0": 48,
+        "1": 47,
+        "2": 46,
+        "3": 47,
+        "4": 46,
+        "5": 47
+      },
+      "quick_launch_reqwidth": 267,
+      "quick_launch_unclipped": true,
+      "quick_launch_icons_present": true,
+      "quick_launch_button_widths": {
+        "ChatGPT": 106,
+        "Gemini": 104,
+        "Claude": 104,
+        "Qwen": 106,
+        "Local AI": 104
+      },
+      "tip_fits_in_drawer": true,
+      "tip_wraplength": 304,
+      "wcag_contrast": {
+        "txt_ai_prompt": 17.64,
+        "lbl_quick_launch": 16.55,
+        "lbl_usage_tip": 6.21,
+        "preset_active_btn": 7.64,
+        "preset_inactive_btn": 12.87
+      }
+    }
+  ],
+  "options_modal": [
+    {
+      "capture": "pa03_options_ai_quick_launch_light_100dpi.png",
+      "theme": "Misora Purple & White",
+      "dpi_percent": 100,
+      "geometry": "900x650+80+60",
+      "window_png_size": {
+        "width": 916,
+        "height": 689
+      },
+      "category_count": 5,
+      "target_icons_present": true,
+      "save_btn_bottom": 438,
+      "window_bottom": 741,
+      "fits_within_window": true,
+      "feedback_wcag": 7.87
+    },
+    {
+      "capture": "pa03_options_ai_quick_launch_dark_125dpi_760x520.png",
+      "theme": "Misora Classic (Dark)",
+      "dpi_percent": 125,
+      "geometry": "760x520+80+60",
+      "window_png_size": {
+        "width": 776,
+        "height": 559
+      },
+      "category_count": 5,
+      "target_icons_present": true,
+      "save_btn_bottom": 415,
+      "window_bottom": 611,
+      "fits_within_window": true,
+      "feedback_wcag": 8.75
+    }
+  ]
+}
