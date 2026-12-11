@@ -1,15 +1,17 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- **Updated:** 2026-12-11 10:47 WIB
+- **Updated:** 2026-12-11 22:16 WIB
 - **Active Baseline (`ImaterialC/Riri-the-splitter` `main`):** `7d25a406` (`v4.0.71`, all stabilization packages + CI mirror recipe + complete `CHANGELOG.md` shipped)
-- **Active Branch / PR:** *(none — 0 open issues, 0 open PRs)*
-- **Active Live Test Target:** `ImaterialC/Kyouka-Asset-Explorer-Beta` (`ai-slices` live verified @ `eeb10fba`, `main + 1 commit`, `--force-with-lease` + `Riri-Mirror-Branch: true`)
-- **Status:** `IDLE / READY_FOR_NEXT_DESIGN`
+- **Active Open Issue:** [Issue #88](https://github.com/ImaterialC/Riri-the-splitter/issues/88) (`[FINAL BRIEF — AUTHORIZED FOR IMPLEMENTATION]` — Hardened GitHub.com Reusable Workflow `publish-ai-slices.yml` + Stdlib Python Orchestrator `.github/scripts/publish_ai_slices.py`)
+- **Active Branch / PR:** *(awaiting Codex `/plan` on `feat/reusable-workflow-publish-ai-slices`)*
+- **Active Live Test Target:** `ImaterialC/Kyouka-Asset-Explorer-Beta` (`ai-slices` live verified @ `eeb10fba`; pre-merge E2E smoke test target for Issue #88)
+- **Status:** `READY_FOR_PLAN`
 - **Latest File:** `riri/2026-12-11_0524_report_ci-mirror-docs.md`
 
 ---
 
 ## Recent Entries (Newest First)
+- `2026-12-11 22:16 WIB` — Opened locked [Issue #88](https://github.com/ImaterialC/Riri-the-splitter/issues/88) (`[FINAL BRIEF]`) after 2 rounds of 3-AI adversarial tempering (ChatGPT, Fresh Gemini 0-Bias, Qwen) closing all P0/P1 blockers (transient `GIT_CONFIG_COUNT` auth, 5-target `.gitignore` + completeness gate, stale-run rewind guard + `cat-file -p` parent verification, strict event/ref allowlist, `job.workflow_sha` single pin, `teardown` CAS delete). Ready for Codex `/plan`.
 - `2026-12-11 10:47 WIB` — Squash-merged PR #86 (`a5f22643`, 12/12 CI green, Issue #85 closed, `v4.0.70` @ `d6361089`) and PR #87 (`73070d82`, complete `CHANGELOG.md` v1–v4.0.69, `v4.0.71` @ `7d25a406`). Next design track queued: GUI Repository Mode `.yml` Injector + `Turn Off` / `Uninstall` + Pop-up UX & Reusable Workflow (~15 lines) / PyPI distribution.
 - `2026-12-11 05:24 WIB` — Completed Issue #85 docs recipe verification; draft PR #86 opened on `docs/ci-mirror-branch-recipe` at `903ea280` (audited & patched `d10ac1e9` for git bot author identity).
 - `2026-12-11 05:15 WIB` — Implemented the three-file Issue #85 docs recipe; verification pending on `docs/ci-mirror-branch-recipe`.
