@@ -1,16 +1,18 @@
 # Riri Splitter — Latest Plan / Progress Pointer
 
-- Updated: 2026-12-12 08:27 WIB
-- Active Baseline (ImaterialC/Riri-the-splitter main): 1dbc0fe0 (v4.0.72; 1.png–4.png untouched)
-- Active Open Issue: Issue #90
-- Active Branch / PR: feat/reusable-workflow-v1.1-budgets / Draft PR #91
-- Head SHA: 858c00abd3cd9c56e0c2a117e981658c5c9badd5
-- Status: IN_PROGRESS
-- Latest File: riri/2026-12-12_0827_progress_issue-90-pr1-reusable-workflow-v1-1.md
+- **Updated:** 2026-12-12 14:19 WIB
+- **Active Baseline (`ImaterialC/Riri-the-splitter` `main`):** `97549811df0987dc9c6c6df9344dcd8d604e1d53` (`v4.0.73`, Reusable Workflow v1.1 + `Riri-Config-Hash` v2 shipped; `1.png`–`4.png` retained on `main` until PR 2)
+- **Active Open Issue / PR:** *(none — 0 open issues, 0 open PRs)*
+- **Immutable Workflow Pin for PR 2:** `97549811df0987dc9c6c6df9344dcd8d604e1d53` (`# v4.0.73`, pending annotated tag push + Kyouka live smoke test)
+- **Active Live Test Target:** `ImaterialC/Kyouka-Asset-Explorer-Beta` (ready to re-pin to `97549811df0987dc9c6c6df9344dcd8d604e1d53 # v4.0.73`)
+- **Status:** `MERGED_READY_FOR_TAG_AND_PR2`
+- **Latest File:** `riri/2026-12-12_1419_report_issue-90-pr1-reusable-workflow-v1-1.md`
 
 ---
 
 ## Recent Entries (Newest First)
-- 2026-12-12 08:27 WIB — Corrected test is pushed; local verification passes and the worktree/diff remain clean with exactly five allowed files. PR matrix is 11/12 successful; macOS Python 3.15 has been running for over an hour, so final verification remains pending.
-- 2026-12-12 08:04 WIB — Implemented and verified Issue #90 locally (554 tests, 0 failures/errors, 43 skips), pushed the five-file feature branch, and opened Draft PR #91. PR matrix run is queued; waiting for all 12 jobs before final report.
-- 2026-12-12 07:31 WIB — Synced plan and verified baseline before implementation.
+- `2026-12-12 14:19 WIB` — Squash-merged PR #91 (`d2491ee7`, Issue #90 closed), auto-bumped to `v4.0.73` @ `97549811df0987dc9c6c6df9344dcd8d604e1d53`. Next: cut annotated tag `v4.0.73`, live-verify `Kyouka-Asset-Explorer-Beta` v1→v2 upgrade, and open locked `[FINAL BRIEF]` for PR 2 (GUI 2-Workspace Redesign + `repo_ci_workflow.py`).
+- `2026-12-12 08:27 WIB` — Codex checkpoint on Draft PR #91 (`858c00ab`, 554 local tests pass, 11/12 CI green).
+- `2026-12-12 06:14 WIB` — Completed 3-AI adversarial pre-lock evaluation of Issue #90 and locked `[FINAL BRIEF]` for PR 1 (`v4.0.73`).
+- `2026-12-12 02:44 WIB` — Archived 8-AI UX/UI critique consensus and opened Issue #90 for 3-AI adversarial evaluation.
+- `2026-12-12 00:18 WIB` — Squash-merged PR #89 (`482cdfa3`, Issue #88 closed, `v4.0.72` @ `b657498d`).
