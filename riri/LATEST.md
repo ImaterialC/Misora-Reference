@@ -1,8 +1,7 @@
-# Riri Splitter latest plan
+# Riri Splitter latest progress
 
-- [Slice 2A plan](2026-12-13_2315_plan_issue-92-slice-2a-pin-policy.md)
-- Status — PLANNING
+- [Slice 2A progress](2026-12-14_0232_progress_issue-92-slice-2a.md)
+- Status — IN_PROGRESS
 - Repository — ImaterialC/Riri-the-splitter
-- Active branch — main at 831c3d87683a829404791e4dfbf9c84654531ae9
-- Planned branch — feat/gui-v4.1-ci-mirror-workspace
+- Active branch — feat/gui-v4.1-ci-mirror-workspace at 831c3d87683a829404791e4dfbf9c84654531ae9
 - [Issue #92](https://github.com/ImaterialC/Riri-the-splitter/issues/92). No PR yet.
