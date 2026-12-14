@@ -1,8 +1,8 @@
 # Riri Splitter latest report
 
-- [Slice 2B report](2026-12-14_1055_report_issue-92-slice-2b.md)
-- Status: BLOCKED (code/tests/docs/100% DPI QA complete; 125%/150% real Windows scaling QA and gh auth pending)
+- [Slice 2C report](2026-12-14_1745_report_issue-92-slice-2c.md)
+- Status: READY_FOR_REVIEW (Slice 2C committed and pushed; 590/590 local tests green excluding 44 platform-only skips; pending 12-job CI matrix, independent re-audit, and Windows 125%/150% DPI sign-off)
 - Branch: feat/gui-v4.1-ci-mirror-workspace
-- Commit SHA: 13f6637e22017db26f1370386964c5560ac380e4
+- Commit SHA: 3050f7a3b2eda346c625716d95ac4cfbb9adc7d9
 - Issue: #92
-- PR: none yet (blocked on 125%/150% DPI QA delivery gate and `gh` auth).
+- PR: #95 (Draft)
