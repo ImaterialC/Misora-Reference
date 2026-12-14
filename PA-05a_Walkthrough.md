@@ -1,8 +1,70 @@
 # PA-05a · Read-only XUAT cache provenance
 
-## PA-05a-R1 · Provenance freshness and fail-closed translation
+## PA-05a-R2 · External-result provenance gating, Fetch All cancellation, and coverage hardening
 
-Verified locally on 2026-12-14 against the working tree of [PR #42](https://github.com/ImaterialC/Misora-Editor/pull/42), `codex/pa-05a-xuat-provenance` at `df32d46e3d6bb6cc221034f8e9b4e9ef8a7d8f38`. Internal version stays `1.4.15.38`. The Reference checkout is on `main` at `0cf7cc0`. The Project Lead owns the two commits, N-4 regeneration and its check. This report records local evidence before those steps.
+Verified locally on 2026-12-14 against the uncommitted working tree of [PR #42](https://github.com/ImaterialC/Misora-Editor/pull/42), `codex/pa-05a-xuat-provenance` on top of `cac296b` (`cac296b9`), internal version `1.4.15.38`. The Reference checkout is on `main` at `406c3de`. The Project Lead owns editor commits, N-4 regeneration, and its check.
+
+### What changed in PA-05a-R2
+
+1. **External-result provenance binding & invalidation (`ui/xuat_cache.py`, `ui/mixins/mtl_drawer.py`, `misora.py`, `ui/dialogs/mtl.py`)**:
+   - Cache-gated external provider results (`Google`, `DeepL`, `Local / Sugoi`, `LLM / OpenAI` when `mtl_config.use_xuat_cache=True` on a XUAT-enabled host) are bound to `(xuat_revision, verified_miss_match)` in `_mtl_drawer_cache_provenance`, `_mtl_all_provenance`, and `card["provenance"]` (plus `(_xuat_index_seq, miss_decision)` on in-flight requests).
+   - `_publish_xuat` calls `xuat_cache.invalidate_external(self)` whenever `snapshot != self.xuat_entries` or `not xuat_cache.usable(self)`, clearing stale external entries from `_mtl_drawer_cache`, `_mtl_all_results` / `_mtl_all_statuses` / `_mtl_all_errors`, Dialogue external card scratchpads, and `txt_mtl_all_scratchpad`, and refreshing All Script mode even when `var_mtl_all_engine` is an external engine.
+   - `xuat_cache.cached_external`, `all_result_valid`, and `external_card_valid` revalidate current `usable(self)` + verified miss (`not match.problem and not match.rows`) + matching provenance before cache reuse, scratchpad flush, `_on_mtl_drawer_apply_engine`, `_on_mtl_all_script_apply_selected`, and `_on_mtl_all_script_apply_all`.
+   - `MTLConfig.use_xuat_cache=False` preserves existing non-XUAT behavior unchanged; toggling `use_xuat_cache` from `False` to `True` immediately gates prior unverified entries.
+2. **Fetch All cancellation & stale UI cleanup (`ui/dialogs/mtl.py`)**:
+   - `TranslatorAssistantDialog._on_fetch_all` workers emit `("fetch_all_cancelled", ...)` when `cancelled.is_set()` instead of returning silently.
+   - `_poll_worker_queue()`, `_prepare_sources()`, and `refresh_box()` transition affected comparison rows out of `"Fetching..."` (`"Cancelled — refresh required"` or `"Refresh required (XUAT changed)"`) with `Use` kept disabled, guarded by `_comp_seq` and `.winfo_exists()` checks.
+3. **Dynamic coverage & metadata hygiene (`tests/test_pa05a_headless_contract.py`, `tests/test_pa05a_live_tk.py`, `docs/specs/TIER2_BACKUP_CONTRACT.md`)**:
+   - Added `test_same_file_final_handle_path_substitution_rejected` directly exercising the Windows `GetFinalPathNameByHandleW` rejection branch on the same open file handle (passing `os.path.samestat`).
+   - Added `test_ntfs_symlink` testing real Windows NTFS file + directory symlink containment (honestly calling `skipTest` with exact `winerror` if symlink privilege `5`/`1314` is unavailable).
+   - Added `test_stale_external_results_invalidated_and_blocked_across_apply_paths` and `test_fetch_all_cancellation_and_supersession_clears_fetching_rows`.
+   - Updated `docs/specs/TIER2_BACKUP_CONTRACT.md` line 3 baseline to `cac296b9` and `PA-05a-R2` scope.
+
+### PA-05a-R2 verification
+
+Environment: Windows 11 (`Windows-11-10.0.26100-SP0`), NTFS, CPython `3.12.10` x64, Tcl/Tk `8.6.15` (Tk `120.118` DPI under test scaling override, Win32 native `96` DPI). All runs below executed after the final edit with `-B -W error::SyntaxWarning`.
+
+| PA-05a-R2 local run | Pass | Skip | Fail | Error | Notes |
+|---|---:|---:|---:|---:|---|
+| Step D, 34 suites (286 tests incl. 30 PA-05a headless cases) | 286 | 0 | 0 | 0 | `Ran 286 tests in 8.733s`, `.pyc` count `163 -> 163` |
+| Focused MTL/drawer/Import/security/scanner + MOD-12/W1B (12 suites) | 63 | 0 | 0 | 0 | `Ran 63 tests in 62.492s` |
+| Focused R1 10-suite MTL/Import/callback/security/scanner run | 51 | 0 | 0 | 0 | `Ran 51 tests in 61.427s` |
+| Windows live Tk, NTFS & shutdown (`tests.test_pa05a_live_tk`) | 3 | 1 | 0 | 0 | `test_ntfs_symlink` skipped with `winerror=1314` (client lacks SeCreateSymbolicLinkPrivilege); `test_ntfs_junction`, `test_cache`, `test_review_shutdown` (`weakref.ref(app)() is None`) passed (`Ran 4 tests in 25.652s`) |
+
+Exact commands run from `D:\Misora-Editor`:
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE='1'
+$env:PYTHONUTF8='1'
+$taskSuites = @(Get-Content .github/workflows/ci-headless.yml | ForEach-Object { if ($_ -match '^\s+(tests\.test_\w+)') { $Matches[1] } })
+if ($taskSuites.Count -ne 34) { throw $taskSuites.Count }
+python -B -W error::SyntaxWarning -m unittest -v @taskSuites
+
+python -B -W error::SyntaxWarning -m unittest -v tests.test_p3_s11_mtl_threading tests.test_p3_s20_mtl_drawer_dialogue tests.test_p3_s21_mtl_drawer_all_script tests.test_p3_s22_import_xuat tests.test_stab_w1_10_batch_rawbytes_mock_deepcopy tests.test_mod_04_ui_dialogs_mtl_extract tests.test_bugfix_w2b_mtl_concurrency_drawer tests.test_stab_w0_03_timer_dialog_hygiene.TestMAP006XuatCallbackRace tests.test_phase5_mtl_security_preview tests.test_v15_s11b_scanner_save_preview.TestV15S11bScannerSavePreview.test_probe_1_xuat_strict_en_text_roots_exclusions_and_canonical_metrics tests.test_mod_12_ui_mixins_mtl_drawer_extract tests.test_bugfix_w1b_replace_undo_save_kernel
+
+python -B -W error::SyntaxWarning -m unittest -v tests.test_pa05a_live_tk
+```
+
+Invariants & static hygiene on top of `cac296b9`:
+- `__init__.py` remains `__version__ = "1.4.15.38"`; `git diff --exit-code HEAD -- __init__.py assets/icons core/xunity_sync.py core/xuat_cleanup.py` returned `0`.
+- AST comparison confirmed `core/xuat_index.py:resolve_xuat_text_roots` and `misora.py:_clearable_xuat_sets` unchanged vs `HEAD`.
+- All 6 modified `.py` files (`misora.py`, `tests/test_pa05a_headless_contract.py`, `tests/test_pa05a_live_tk.py`, `ui/dialogs/mtl.py`, `ui/mixins/mtl_drawer.py`, `ui/xuat_cache.py`) compiled via `utf-8-sig` / raw bytes with `-W error::SyntaxWarning`.
+- `ruff check --no-cache --select F,E9` reported `67` baseline findings on `cac296b9` and `67` in the working tree (`0` new findings; all 67 are pre-existing in `misora.py`).
+- `git -c core.safecrlf=false diff --check` exited `0`; `.pyc` count stayed `163` (`0` new bytecode files).
+- `python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check` exited `2` because `D:\Misora-Editor` remains uncommitted per delivery rules (regenerate and recheck after editor commit).
+
+### PA-05a-R2 changed paths and rollback
+
+- `ui/xuat_cache.py`, `ui/mixins/mtl_drawer.py`, `misora.py`, `ui/dialogs/mtl.py`
+- `docs/specs/TIER2_BACKUP_CONTRACT.md`
+- `tests/test_pa05a_headless_contract.py`, `tests/test_pa05a_live_tk.py`
+- Rollback (Editor): reverse uncommitted R2 hunks against `cac296b9` (preserving untracked `PA-05a_Walkthrough.md`).
+
+---
+
+## Historical PA-05a-R1 pre-commit local verification · df32d46e (prior to cac296b9)
+
+The section below preserves the earlier pre-commit PA-05a-R1 local verification recorded against the working tree on `df32d46e` before the `095db71` / `cac296b9` commits. Its test counts (e.g., 283 Step D / 27 PA-05a cases) reflect that historical snapshot.
 
 ### What to expect
 
