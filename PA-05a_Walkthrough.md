@@ -1,5 +1,56 @@
 # PA-05a · Read-only XUAT cache provenance
 
+## PA-05a-R3 · F8 queue provenance rejection & settings-save sequence invalidation
+
+Verified locally on 2026-12-15 against the uncommitted working tree of [PR #42](https://github.com/ImaterialC/Misora-Editor/pull/42), `codex/pa-05a-xuat-provenance` on top of `168aaca` (`168aacab8beb823ede1eb13e410ff1d6622cf2ab`), internal version `1.4.15.38`. The Reference checkout is on `main` at `c9f0f49`. The Project Lead owns editor commits, N-4 regeneration, and its check.
+
+### What changed in PA-05a-R3 (`NEW-MAJOR-01` resolution)
+
+1. **Reject ungated F8 queue results when XUAT gating is active (`misora.py`)**:
+   - In `MisoraApp._poll_mtl_queue()`, replaced the `elif external_gated(self) and engine_name != "XUAT Cache": if external_miss_decision(...) is None: continue` fallback with `elif external_gated(self): continue` so any F8 queue result lacking originating XUAT provenance (`len(req_meta) <= 5`) is rejected whenever XUAT cache gating is active, even if an already-usable snapshot currently has a miss for the target box.
+   - Added `self._mtl_min_request_seq: int = 0` on `MisoraApp` (read via `vars(self).get("_mtl_min_request_seq", 0)` to preserve uninitialized `tk.Tk` stub hosts) and enforced `req_seq >= min_seq` in `box_success` Identity guard 5 and `box_error` handling (alongside rejecting `len(req_meta) <= 5 and external_gated(self)` in `box_error`).
+   - Preserved `use_xuat_cache=False` F8 delivery and isolated stub-host tests without `_xuat_index_seq`.
+2. **Invalidate outstanding F8 sequences on `False -> True` settings save (`ui/dialogs/mtl.py`)**:
+   - In `MTLSettingsDialog._on_save()`, when `use_xuat_cache` transitions `False -> True`, incremented `self.app._mtl_request_seq` (when `int` and not `bool`, inspected via `vars(self.app)` to avoid `tk.Tk.__getattr__` recursion on stub hosts) and set `self.app._mtl_min_request_seq = self.app._mtl_request_seq` before calling `xuat_cache.invalidate_external(self.app)`.
+3. **Headless regression coverage (`tests/test_pa05a_headless_contract.py`)**:
+   - Added `test_f8_pre_toggle_response_rejected_after_xuat_enable_and_settings_save` verifying a delayed F8 response dispatched under `use_xuat_cache=False` against an already-usable miss snapshot is rejected both via `_poll_mtl_queue()` guard and via `MTLSettingsDialog._on_save()` sequence invalidation (including after reverting `use_xuat_cache` back to `False`), while subsequent gated and ungated F8 requests still apply.
+
+### PA-05a-R3 verification
+
+Environment: `Windows-11-10.0.26100-SP0`, CPython `3.12.10`, Tk `8.6`. All runs below executed after the final edit with `-B -W error::SyntaxWarning`.
+
+| PA-05a-R3 local run | Pass | Skip | Fail | Error | Notes |
+|---|---:|---:|---:|---:|---|
+| `tests.test_pa05a_headless_contract` | 31 | 0 | 0 | 0 | `Ran 31 tests in 0.412s` (includes new F8 pre-toggle regression) |
+| Step D, 34 headless suites | 287 | 0 | 0 | 0 | `Ran 287 tests in 7.602s` |
+| Focused MTL/W1B/W2B/Import/drawer/security/scanner (12 suites) | 63 | 0 | 0 | 0 | `Ran 63 tests in 55.085s` |
+
+Exact commands run from `D:\Misora-Editor`:
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE='1'
+$env:PYTHONUTF8='1'
+python -B -W error::SyntaxWarning -m unittest -v tests.test_pa05a_headless_contract
+$taskSuites = @(Get-Content .github/workflows/ci-headless.yml | ForEach-Object { if ($_ -match '^\s+(tests\.test_\w+)') { $Matches[1] } })
+python -B -W error::SyntaxWarning -m unittest -v @taskSuites
+python -B -W error::SyntaxWarning -m unittest -v tests.test_p3_s11_mtl_threading tests.test_p3_s20_mtl_drawer_dialogue tests.test_p3_s21_mtl_drawer_all_script tests.test_p3_s22_import_xuat tests.test_stab_w1_10_batch_rawbytes_mock_deepcopy tests.test_mod_04_ui_dialogs_mtl_extract tests.test_bugfix_w2b_mtl_concurrency_drawer tests.test_stab_w0_03_timer_dialog_hygiene.TestMAP006XuatCallbackRace tests.test_phase5_mtl_security_preview tests.test_v15_s11b_scanner_save_preview.TestV15S11bScannerSavePreview.test_probe_1_xuat_strict_en_text_roots_exclusions_and_canonical_metrics tests.test_mod_12_ui_mixins_mtl_drawer_extract tests.test_bugfix_w1b_replace_undo_save_kernel
+```
+
+Invariants & static hygiene on top of `168aacab`:
+- `__init__.py` remains `__version__ = "1.4.15.38"`; `git diff --exit-code HEAD -- __init__.py assets/icons core/xunity_sync.py core/xuat_cleanup.py` returned `0`.
+- AST comparison confirmed `core/xuat_index.py:resolve_xuat_text_roots` and `misora.py:_clearable_xuat_sets` unchanged vs `HEAD`.
+- All 3 modified `.py` files (`misora.py`, `ui/dialogs/mtl.py`, `tests/test_pa05a_headless_contract.py`) compiled via `utf-8-sig` with `-B -W error::SyntaxWarning`.
+- `ruff check --no-cache --select F,E9 ui/dialogs/mtl.py tests/test_pa05a_headless_contract.py misora.py --output-format concise` reported `0` findings in `ui/dialogs/mtl.py` and `tests/test_pa05a_headless_contract.py`, and `67` pre-existing findings in `misora.py` (`0` new findings).
+- `git -c core.safecrlf=false diff --check` exited `0`; `.pyc` count stayed `163` (`0` new bytecode files).
+- `python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check` exited `2` because `D:\Misora-Editor` remains uncommitted per delivery rules (`misora.py`, `ui/dialogs/mtl.py`).
+
+### PA-05a-R3 changed paths and rollback
+
+- `misora.py`, `ui/dialogs/mtl.py`, `tests/test_pa05a_headless_contract.py`
+- Rollback (Editor): reverse uncommitted R3 hunks against `168aacab` (preserving untracked `PA-05a_Walkthrough.md`).
+
+---
+
 ## PA-05a-R2 · External-result provenance gating, Fetch All cancellation, and coverage hardening
 
 Verified locally on 2026-12-14 against the uncommitted working tree of [PR #42](https://github.com/ImaterialC/Misora-Editor/pull/42), `codex/pa-05a-xuat-provenance` on top of `cac296b` (`cac296b9`), internal version `1.4.15.38`. The Reference checkout is on `main` at `406c3de`. The Project Lead owns editor commits, N-4 regeneration, and its check.
