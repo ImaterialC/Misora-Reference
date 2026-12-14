@@ -1,5 +1,107 @@
 # PA-05a · Read-only XUAT cache provenance
 
+## PA-05a-R1 · Provenance freshness and fail-closed translation
+
+Verified locally on 2026-12-14 against the working tree of [PR #42](https://github.com/ImaterialC/Misora-Editor/pull/42), `codex/pa-05a-xuat-provenance` at `df32d46e3d6bb6cc221034f8e9b4e9ef8a7d8f38`. Internal version stays `1.4.15.38`. The Reference checkout is on `main` at `0cf7cc0`. The Project Lead owns the two commits, N-4 regeneration and its check. This report records local evidence before those steps.
+
+### What to expect
+
+With XUAT enabled, F8, Translate, Fetch All, Batch and the drawer check enabled dictionaries in a worker before contacting a provider. The UI binds each request to its document, box, text and refresh generation. The request finishes once, including after cancellation, failure or supersession. A newer request retains control of its buttons.
+
+| Scan result | Available action | Provider calls |
+|---|---|---|
+| Uninitialized or loading | Wait for discovery. | Blocked |
+| Agreed match | Use the preferred row. | Blocked |
+| Conflict | Choose in Review or skip. | Blocked |
+| Failed enabled category | Inspect the surviving rows. Fix or disable the source and refresh. | Blocked |
+| Cancelled or superseded | Retry or wait for the newer request. | Blocked |
+| Successful current miss, including an empty scan | Use the selected external engine. | Allowed |
+
+**Try a sharing violation.** Lock an indexed backup export against reads while Active Game still contains a match. Refresh. The pill names the incomplete scan and the tooltip identifies BackUp Translation. Review still shows the active row. Both choice buttons, Open File and Apply are disabled. Config and Refresh remain available. Release the lock and refresh again to restore the eligible match. The live test reproduced this on NTFS with a Win32 handle that denied sharing.
+
+**Path policy.** Normalize ordinary drive and UNC spellings, including extended Windows prefixes. Case variants share one Windows identity. Reject links, junctions, other reparse ancestors, redirected aliases, hard-linked files and unsafe category crossings. An absent optional directory and a deliberate unsafe exclusion are distinct from a failed read or traversal. Recheck the opened file identity, root containment and final Windows handle path before consuming bytes. The viewer verifies the indexed digest in a worker. A real NTFS junction redirected the original folder to a different directory containing identical bytes. The viewer refused the old row and discovery excluded the junction.
+
+**Freshness.** Every request rediscovers files and checks access. The file stamp includes device, file ID, size, write time and change time. A test exposed two writes sharing a clock tick. The index now retains bytes for recent writes to compare when stamps coincide. Unchanged rows can reuse the existing SHA-256. This is a request-time check. A subsequent external edit requires a new refresh.
+
+**Compatibility.** The progress summary reports enabled category totals. The legacy Import callback still receives the active index. Synchronous Import does not scan auxiliary sources. The five settings categories, PNG assets, root resolver, sync tiers and clearable-set rules remain in place. The [Tier-2 specification](https://github.com/ImaterialC/Misora-Editor/blob/codex/pa-05a-xuat-provenance/docs/specs/TIER2_BACKUP_CONTRACT.md) changes are local pending commit. The three golden vectors cover an actual LF, a literal backslash followed by n and an empty member. This correction adds no backup writes, Restore implementation, runtime JSON reader, offline plugins or subprocess launchers.
+
+### Verification
+
+Windows 11 build 26100, NTFS, PowerShell 7.7.0, CPython 3.12.10 x64 and Tcl/Tk 8.6.15. Native DPI was 96. Tk measured 120.12 DPI under the test scaling override. All stories and dictionaries were temporary test data. Provider spies verified dispatch without sending story text to paid services.
+
+| Local run | Pass | Skip | Fail | Error |
+|---|---:|---:|---:|---:|
+| Step D, 34 suites including 27 PA-05a headless cases | 283 | 0 | 0 | 0 |
+| Focused MTL, drawer, Import, callback, security and scanner checks | 51 | 0 | 0 | 0 |
+| Windows Tk, NTFS and shutdown | 3 | 0 | 0 | 0 |
+
+The runs overlap. These are separate counts. Both themes exercised the 20-conflict review and its individual override, 23 applied boxes, legacy previews, batch completion, read-only inspection, settings and tooltip behavior. Closing Review, its parent or the app during the modal wait caused no callback errors. After teardown and garbage collection the weak reference returned `None`. The four pill contrast ratios were 6.492, 7.149, 6.367 and 4.524 to 1 for Active Game, backup, archive and no match respectively.
+
+The first Step D run caught a mismatch in the fixed drawer mixin method list. The shared helper now lives in `ui/xuat_cache.py`. The initial focused run inherited a real game path and failed during teardown. The revised tests isolate discovery in temporary folders and wait for the async callback. The table reports the final runs. No hosted CI or full repository suite was run.
+
+Run from `D:\Misora-Editor` in PowerShell. Logs go to the current user's temporary directory.
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE='1'
+$env:PYTHONUTF8='1'
+$taskSuites = @(Get-Content .github/workflows/ci-headless.yml | ForEach-Object { if ($_ -match '^\s+(tests\.test_\w+)') { $Matches[1] } })
+if ($taskSuites.Count -ne 34) { throw $taskSuites.Count }
+python -B -W error::SyntaxWarning -m unittest -v @taskSuites *> "$env:TEMP\pa05ar1-stepd.log"
+
+python -B -W error::SyntaxWarning -m unittest -v tests.test_p3_s11_mtl_threading tests.test_p3_s20_mtl_drawer_dialogue tests.test_p3_s21_mtl_drawer_all_script tests.test_p3_s22_import_xuat tests.test_stab_w1_10_batch_rawbytes_mock_deepcopy tests.test_mod_04_ui_dialogs_mtl_extract tests.test_bugfix_w2b_mtl_concurrency_drawer tests.test_stab_w0_03_timer_dialog_hygiene.TestMAP006XuatCallbackRace tests.test_phase5_mtl_security_preview tests.test_v15_s11b_scanner_save_preview.TestV15S11bScannerSavePreview.test_probe_1_xuat_strict_en_text_roots_exclusions_and_canonical_metrics *> "$env:TEMP\pa05ar1-focused.log"
+
+$env:PA05A_CAPTURE_DIR='D:\Reference\Misora-Reference\pa05a_qa_screenshots'
+python -B -W error::SyntaxWarning -m unittest -v tests.test_pa05a_live_tk *> "$env:TEMP\pa05ar1-live.log"
+```
+
+All 14 modified Python files compiled with syntax warnings treated as errors. Ruff 0.17.6 reported 85 findings both at the baseline and in the working tree with zero differences by file, code and message. The findings remain open. The editor whitespace check passed.
+
+```powershell
+$changed = @(git -c core.safecrlf=false diff --name-only -- '*.py')
+$before = foreach ($file in $changed) {
+    git show "df32d46e:$file" | ruff check --no-cache --select F,E9 --output-format json --stdin-filename $file - | ConvertFrom-Json | ForEach-Object { "$file $($_.code) $($_.message)" }
+}
+$after = foreach ($file in $changed) {
+    ruff check --no-cache --select F,E9 --output-format json $file | ConvertFrom-Json | ForEach-Object { "$file $($_.code) $($_.message)" }
+}
+"$($before.Count) baseline findings, $($after.Count) working tree"
+Compare-Object $before $after
+python -B -W error::SyntaxWarning -c "import sys,pathlib; [compile(pathlib.Path(f).read_bytes(), f, 'exec') for f in sys.argv[1:]]; print('Compiled', len(sys.argv)-1)" @changed
+git -c core.safecrlf=false diff --check
+```
+
+### Win32 PrintWindow evidence
+
+The 20 R1 captures below use separate names so the earlier eight captures remain available.
+
+| View | Light | Dark |
+|---|---|---|
+| Conflict Review | [Light](pa05a_qa_screenshots/r1-light-conflict.png) | [Dark](pa05a_qa_screenshots/r1-dark-conflict.png) |
+| Read-only Review after sharing failure | [Light](pa05a_qa_screenshots/r1-light-incomplete.png) | [Dark](pa05a_qa_screenshots/r1-dark-incomplete.png) |
+| Read-only archive viewer | [Light](pa05a_qa_screenshots/r1-light-viewer.png) | [Dark](pa05a_qa_screenshots/r1-dark-viewer.png) |
+| Active Game | [Light](pa05a_qa_screenshots/r1-light-pill-0.png) | [Dark](pa05a_qa_screenshots/r1-dark-pill-0.png) |
+| Backup | [Light](pa05a_qa_screenshots/r1-light-pill-1.png) | [Dark](pa05a_qa_screenshots/r1-dark-pill-1.png) |
+| Archive | [Light](pa05a_qa_screenshots/r1-light-pill-2.png) | [Dark](pa05a_qa_screenshots/r1-dark-pill-2.png) |
+| No match | [Light](pa05a_qa_screenshots/r1-light-pill-3.png) | [Dark](pa05a_qa_screenshots/r1-dark-pill-3.png) |
+| Source tooltip | [Light](pa05a_qa_screenshots/r1-light-tooltip-0.png) | [Dark](pa05a_qa_screenshots/r1-dark-tooltip-0.png) |
+| Open File tooltip | [Light](pa05a_qa_screenshots/r1-light-tooltip-1.png) | [Dark](pa05a_qa_screenshots/r1-dark-tooltip-1.png) |
+| Settings | [Light](pa05a_qa_screenshots/r1-light-settings.png) | [Dark](pa05a_qa_screenshots/r1-dark-settings.png) |
+
+### Changed paths and rollback
+
+- Index and engine changes are in `core/xuat_index.py` and `core/mtl_engine.py`.
+- Request and UI changes are in `misora.py`, `ui/xuat_cache.py`, `ui/dialogs/mtl.py`, `ui/dialogs/xuat.py` and `ui/mixins/mtl_drawer.py`.
+- The specification is `docs/specs/TIER2_BACKUP_CONTRACT.md`.
+- Under `tests/`, the changed suites are `test_pa05a_headless_contract.py`, `test_pa05a_live_tk.py`, `test_bugfix_w2b_mtl_concurrency_drawer.py`, `test_p3_s11_mtl_threading.py`, `test_p3_s20_mtl_drawer_dialogue.py`, `test_p3_s21_mtl_drawer_all_script.py` and `test_stab_w1_10_batch_rawbytes_mock_deepcopy.py`. The isolated MAP-017 harness explicitly disables cache discovery for its provider and undo tests. The PA-05a tests exercise that same harness with discovery enabled.
+
+Before commit, reverse only the R1 hunks in these 15 editor files against `df32d46e`. Preserve unrelated edits and the untracked editor walkthrough. For Reference, reverse this addition against `0cf7cc0` and remove only the linked R1 images if unchanged. After commit, revert the corresponding commits in reverse order.
+
+---
+
+## Earlier PA-05a evidence · 04e46c8b
+
+The remainder records the original review. Its version, test counts, limitations and rollback apply to that earlier snapshot.
+
 Reviewed 2026-12-14 on Windows 11 build 26100, Python 3.12.10, Tk 8.6, PowerShell. The editor working tree is on `codex/pa-05a-xuat-provenance` at `04e46c8b6f58e0712bec577249050f385821b808`, internal version `1.4.15.38`. [Issue #40, contract lock](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) authorizes PA-05a. The editor changes are local, unstaged and unmerged. Publication covers only the walkthrough and eight captures in `Misora-Reference` on `main`.
 
 ## What changed
