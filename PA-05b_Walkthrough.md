@@ -83,3 +83,40 @@ py -3.12 -B -W error::SyntaxWarning -m unittest -v tests.test_pa05a_live_tk
 The live ATLAS verifier was run as a temporary script under `%TEMP%` with `py -3.12 -B -W error::SyntaxWarning`; it was deleted after the run. Final source compilation and zero-bytecode checks were repeated after GUI/ATLAS validation.
 
 
+
+
+## PA-05b-R1 Verification (Pre-Commit on top of 4840fe25)
+
+**Date/environment:** 2026-12-16, live Windows 11, ATLAS V14.0L10; 32-bit Python `C:\Users\Cornelia\AppData\Local\Python\pythoncore-3.12-32\python.exe`, ATLAS directory `C:\Program Files (x86)\ATLAS V14`. S1 consent was enabled and bound to the configured Python/ATLAS identity. The repository remained at `4840fe25` on `feat/pa-05b-offline-mtl-plugins`; preflight and post-smoke status both showed the same ten modified files plus untracked `PA-05a_Walkthrough.md`, with `0` `.pyc` files.
+
+**Modified files (10):** `core/mtl_plugins/atlas_supervisor.py`, `core/mtl_plugins/http_transport.py`, `core/mtl_plugins/sugoi_plugin.py`, `core/mtl_plugins/custom_http_plugin.py`, `ui/dialogs/mtl.py`, `ui/xuat_cache.py`, `ui/mixins/mtl_drawer.py`, `tests/test_pa05b_headless_contract.py`, `docs/project/DECISIONS.md`, `docs/specs/TECHNICAL_SPEC.md`.
+
+**Step D (35 CI headless suites, `py -3.12 -B -W error::SyntaxWarning`):** `Ran 327 tests in 24.337s — OK (skipped=1)` (`326 PASS, 0 FAIL, 0 ERROR, 1 platform-only SKIP: test_non_windows_token_is_not_persisted`; `test_real_launcher_job_object_terminates_grandchild` PASSED).
+
+**UTF-8-SIG in-memory compile & hygiene:** `178` tracked `.py` files PASS, `0` `.pyc` files, `__version__ = "1.4.15.38"` unchanged.
+
+**Live ATLAS smoke:** one run via temporary `%TEMP%` script using `py -3.12 -B -W error::SyntaxWarning`; stdout was reconfigured to UTF-8 with `backslashreplace`, and all output values/exceptions were ASCII-escaped. `OfflinePluginRuntime` + `MTLEngine` exercised `ATLAS V14 (32-bit Bridge)` with live S1 consent.
+
+| Step | Result |
+|---|---|
+| a. Japanese cold translate | PASS — `433.87 ms`, worker PID `2880`; `これは日本語の翻訳テストです。` → `This is a Japanese translation proof. ` |
+| b. Warm translate with newline | PASS — `47.52 ms`, same worker PID `2880`; newline preserved; `これは\n二行目のテストです。` → `This\nThe test of the second line. ` |
+| c. Tagged text | PASS — `[b]ありがとう[/b]！` → `[b]Thank you. [/b]！`; `[b]`, `[/b]`, and `！` preserved |
+| d. Wave Dash | PASS — `おはよ〜！` → `[Ohayo]-. ` with clean translation and no CP932 console error |
+| e. Strict unmappable emoji | PASS — `テスト😀` rejected with `ValueError`: `Character '\U0001f600' (U+1F600) cannot be encoded in CP932 for ATLAS.` |
+| f. Tier-2 cancel / Job Object kill | PASS — cancellation fired after the active translate frame was flushed; worker PID `2880` terminated, `alive=False`; raised `ATLAS translation cancelled.` |
+| g. Shutdown/process inventory | PASS — `runtime.shutdown()` completed; `0` leftover 32-bit `atlas_worker.py` / `python.exe` child processes |
+
+Exact smoke output:
+
+```text
+"STEP a PASS cold_ms=433.87 worker_pid=2880 translation='This is a Japanese translation proof. ' "
+"STEP b PASS warm_ms=47.52 worker_pid=2880 newline_preserved=True translation='This\\nThe test of the second line. ' "
+"STEP c PASS translation='[b]Thank you. [/b]\\uff01' "
+"STEP d PASS wave_dash_translation='[Ohayo]-. ' "
+'STEP e PASS strict_rejection="Character \'\\U0001f600\' (U+1F600) cannot be encoded in CP932 for ATLAS." '
+"STEP f PASS tier2_cancel=active_translate_frame worker_pid=2880 terminated=True alive=False exception='ATLAS translation cancelled.' "
+'STEP g PASS runtime_shutdown=True leftover_32bit_atlas_worker_processes=0 '
+```
+
+The temporary `%TEMP%` smoke script was deleted (`TEMP_SCRIPT_EXISTS=False`). N-4 regeneration and the 2-commit push follow manually.
